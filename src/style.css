@@ -978,3 +978,36 @@ form footer {
     flex: none;
   }
 }
+
+.coordinate select {
+  font-size: 12px;
+  padding: 5px 3px;
+}
+.coordinate {
+  margin-bottom: 10px;
+}
+.coordinate .row {
+  gap: 7px;
+}
+
+.member > div {
+  min-width: 0;
+}
+.member select {
+  font-size: 12px;
+  max-width: 155px;
+  padding: 2px;
+  background: var(--rail);
+  border: 0;
+  color: var(--muted);
+}
+.mobileActions {
+  display: none;
+}
+@media (max-width: 760px) {
+  .mobileActions {
+    display: flex;
+    gap: 14px;
+    margin-top: 12px;
+  }
+}

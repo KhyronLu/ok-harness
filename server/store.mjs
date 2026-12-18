@@ -134,7 +134,7 @@ export function database(folder = home) {
     return t
   }
   const saveTask = (t) => set('task:' + t.id, { ...t, updated: Date.now() })
-  const makeTask = ({ title, spec, target, meetingId = null, owner = 'me', kind = 'relay' }) =>
+  const makeTask = ({ title, spec, target, meetingId = null, owner = 'me', kind = 'relay', draft }) =>
     saveTask({
       id: uid(),
       title: line(title),
@@ -143,6 +143,7 @@ export function database(folder = home) {
       meetingId,
       owner,
       kind,
+      draft,
       state: 'pending',
       created: Date.now(),
     })

@@ -11,10 +11,12 @@ const s = database(folder)
 const inv = {
   online: true,
   projects: [{ id: 'id', main: true, name: '产品设计', branch: 'main', repo: 'demo' }],
-  agents: ['Codex', 'Antigravity', 'DeepSeek'].map((name, i) => ({
+  agents: ['Codex', 'Antigravity', 'DeepSeek', 'WorkBuddy'].map((name, i) => ({
     name,
-    id: ['codex', 'antigravity', 'dsh'][i],
-    models: [{ id: 'test', label: ['GPT', 'Gemini', 'DeepSeek'][i] }],
+    id: ['codex', 'antigravity', 'dsh', 'workbuddy'][i],
+    models: [
+      { id: 'test', label: ['GPT-6.3-Astra', 'Gemini 4 Neon', 'DeepSeek-V4.1-Flash', 'Hy4 flash'][i] },
+    ],
     model: 'test',
     native: true,
   })),
@@ -23,6 +25,11 @@ const app = web(s, resolve('dist'), {
   load: async () => inv,
   ask: async (id, prompt) => {
     await wait(350)
+    if (prompt.includes('仅返回 JSON 数组'))
+      return JSON.stringify([
+        { title: '验证离线保存', spec: '断网后编辑并重开', target: 'codex' },
+        { title: '验证同步', spec: '连接后检查版本', target: 'antigravity' },
+      ])
     if (prompt.includes('只做会议记录'))
       return '### 结论\n先做好离线体验。\n### 未决分歧\n同步方式待确认。\n### 待办与负责人\n- [ ] 整理产品文档（负责人待定）'
     return id === 'codex'
@@ -75,6 +82,15 @@ try {
   await p.getByText('细化产品方案文档').waitFor()
   await p.getByText('下一轮').waitFor()
   await snap(p, 'meeting')
+  await click(p, '拆分任务')
+  await click(p, '确认草案 验证离线保存')
+  assert.equal(await p.locator('textarea[name=spec]').inputValue(), '断网后编辑并重开')
+  await click(p, '添加')
+  await p.getByText('验证离线保存', { exact: true }).waitFor()
+  await click(p, '邀请成员')
+  await p.locator('input[name=member]').first().check()
+  await click(p, '邀请')
+  await p.locator('aside').getByText('DeepSeek', { exact: true }).first().waitFor()
   const m = await page(390, 844)
   await click(m, '打开侧栏')
   await m.locator('nav').getByText('产品方案评审').click()
@@ -89,7 +105,22 @@ try {
   await click(p, '设置')
   await click(p, '深色')
   await click(p, '完成')
+  await p.locator('dialog').waitFor({ state: 'hidden' })
+  await p.locator('.summary').waitFor()
   await snap(p, 'dark')
+  await click(p, '新对话')
+  const long = s.create({ topic: '长会话', members: ['codex'], kind: 'chat' })
+  for (let i = 0; i < 60; i++) s.post(long, 'codex', '第 ' + i + ' 条测试消息。')
+  await p.locator('nav').getByText('长会话').click()
+  await p.locator('.message').last().waitFor()
+  await p.locator('.timeline').evaluate((el) => (el.scrollTop = 380))
+  await p.locator('textarea').fill('尚未发送的草稿')
+  await p.locator('nav').getByText('产品方案评审').click()
+  await p.getByText('会议已结束', { exact: false }).first().waitFor()
+  await p.locator('nav').getByText('长会话').click()
+  await p.locator('textarea').waitFor()
+  assert.equal(await p.locator('textarea').inputValue(), '尚未发送的草稿')
+  assert(Math.abs((await p.locator('.timeline').evaluate((el) => el.scrollTop)) - 380) < 4)
   await click(p, '新对话')
   await click(p, '设置')
   await click(p.locator('dialog'), '新建本地 Bot')

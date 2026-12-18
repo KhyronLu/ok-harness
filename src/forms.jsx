@@ -15,7 +15,7 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
     [host, setHost] = useState('me'),
     [proj, setProj] = useState(project)
   const [provider, setProvider] = useState(item?.provider || 'codex'),
-    [target, setTarget] = useState('me')
+    [target, setTarget] = useState(item?.target || 'me')
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [token, setToken] = useState('')
@@ -63,6 +63,7 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
         kind: target === 'me' ? 'note' : agent(target).external ? 'relay' : 'orca',
         confirm: true,
         spec: f.spec || f.title,
+        draft: item?.id,
       })
     } else if (type === 'decide')
       result = await invoke('decide', { taskId: item.id, resolution: f.resolution })
@@ -241,7 +242,11 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
             </label>
             <label>
               说明
-              <textarea name="spec" placeholder="只提交这里的任务内容，不附带会议历史" />
+              <textarea
+                name="spec"
+                defaultValue={item?.spec}
+                placeholder="只提交这里的任务内容，不附带会议历史"
+              />
             </label>
             <label>
               负责人
@@ -371,6 +376,7 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
             </label>
             <div className="row">
               <b>成员与连接</b>
+              <small>{data.relayOnline ? '中转已启动' : '中转未启动'}</small>
               <Button icon={RefreshCw} disabled={busy} onClick={() => invoke('refresh')}>
                 刷新
               </Button>

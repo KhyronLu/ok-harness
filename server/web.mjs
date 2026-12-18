@@ -15,10 +15,17 @@ export function proof(s, challenge) {
   const seed = s.tx(() => s.get('nonce') || s.set('nonce', secret()))
   return createHmac('sha256', seed).update(challenge).digest('hex')
 }
-export function web(s, dist, { load = orca.inventory, ask } = {}) {
+export function web(s, dist, { load = orca.inventory, ask, shutdown } = {}) {
+  let relayOnline = false,
+    loading = true,
+    epoch = uid()
+  const changes = s.db.prepare('SELECT total_changes() AS n')
+  const externalChanges = s.db.prepare('PRAGMA data_version')
   let inv = { online: false, projects: [], agents: [] }
   const refresh = async () => {
     inv = await load()
+    loading = false
+    epoch = uid()
   }
   const e = engine(s, () => inv, ask)
   const busy = new Set()
@@ -35,6 +42,13 @@ export function web(s, dist, { load = orca.inventory, ask } = {}) {
     if (op === 'task') {
       const r = s.room(a.id)
       const data = { title: a.title, spec: a.spec, target: a.target, meetingId: r.id }
+      if (a.draft) {
+        check(
+          r.plan?.some((d) => d.id === a.draft) && !s.list('task:').some((t) => t.draft === a.draft),
+          '草案已转为任务或已更新',
+        )
+        data.draft = a.draft
+      }
       if (a.kind === 'relay') return tool(s, 'host', 'relay_create_task', { ...data, key: a.key })
       if (a.kind === 'note')
         return s.once('me', 'note', a.key, () => s.makeTask({ ...data, target: 'me', kind: 'note' }))
@@ -103,6 +117,12 @@ export function web(s, dist, { load = orca.inventory, ask } = {}) {
       await refresh()
       return {}
     }
+    if (op === 'workerOpen') {
+      const task = s.task(a.taskId)
+      check(task.kind === 'orca' && task.workspace)
+      await orca.orca('worktree', 'activate', '--worktree', 'id:' + task.workspace)
+      return {}
+    }
     if (op === 'open') {
       check(e.project(a.id))
       await orca.orca('worktree', 'activate', '--worktree', 'id:' + a.id)
@@ -139,11 +159,23 @@ export function web(s, dist, { load = orca.inventory, ask } = {}) {
         model,
       })
     }
+    if (op === 'coordinate')
+      return exclusive('coordinate:' + a.id, () => e.coordinate(a.id, a.mode, a.leader))
     if (op === 'thread')
       return tool(s, 'host', 'relay_post_message', { thread: a.taskId, body: a.body, key: a.key })
     if (['task', 'dispatch', 'toggle', 'decide', 'report', 'stopWorker'].includes(op))
       return taskAction(op, a)
     if (op === 'state') {
+      // SQLite data_version observes the relay connection, total_changes observes our own.
+      const revision = [
+        epoch,
+        changes.get().n,
+        externalChanges.get().data_version,
+        relayOnline,
+        a.id,
+        e.partials.get(a.id)?.length,
+      ].join(':')
+      if (a.revision === revision) return { unchanged: true }
       const rooms = s.rooms()
       const r = a.id ? rooms.find((r) => r.id === a.id) : null
       const selected = r
@@ -160,6 +192,9 @@ export function web(s, dist, { load = orca.inventory, ask } = {}) {
         : null
       return {
         online: inv.online,
+        loading,
+        relayOnline,
+        revision: selected?.messages.length === 2000 ? null : revision,
         projects: inv.projects,
         agents: e.roster(),
         limit: s.get('limit') || 6,
@@ -236,6 +271,13 @@ export function web(s, dist, { load = orca.inventory, ask } = {}) {
       const a = JSON.parse(Buffer.concat(buf)),
         op = url.slice(5)
       const cookie = remote ? '__Host-okh' : 'okh'
+      if (op === 'shutdown') {
+        check(local && shutdown && s.get('stop:' + hash(line(a.token))) > Date.now(), '未授权', 403)
+        s.db.prepare('DELETE FROM records WHERE k=?').run('stop:' + hash(a.token))
+        check(!busy.size && !e.running.size && !s.rooms().some((r) => r.summarizing), '仍有请求在运行', 409)
+        res.once('finish', shutdown)
+        return json(200, { ok: true })
+      }
       if (op === 'pair') {
         const key = 'pair:' + hash(line(a.token))
         s.tx(() => {
@@ -270,5 +312,12 @@ export function web(s, dist, { load = orca.inventory, ask } = {}) {
       json(err.status || 500, { error: err.status ? err.message : '操作失败，请检查连接或输入' })
     }
   })
-  return { server, refresh, engine: e }
+  return {
+    server,
+    refresh,
+    engine: e,
+    setRelay: (v) => {
+      relayOnline = v
+    },
+  }
 }

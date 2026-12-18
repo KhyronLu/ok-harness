@@ -57,7 +57,7 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         task.arguments = [root.appendingPathComponent("server/main.mjs").path, "--desktop"]
         task.currentDirectoryURL = root
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + NSHomeDirectory() + "/.local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
+        env["PATH"] = root.path + ":/opt/homebrew/bin:/usr/local/bin:" + NSHomeDirectory() + "/.local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
         task.environment = env
         task.standardOutput = pipe
         task.terminationHandler = { process in

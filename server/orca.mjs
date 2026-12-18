@@ -232,7 +232,11 @@ export async function report(t) {
     .flatMap((m) => m.blocks.filter((b) => b.type === 'text').map((b) => b.text))
     .join('\n')
     .slice(-8000)
-  const { messages } = await ops('inbox', '--run', t.runId, '--full')
+  const [{ messages }, { tasks }] = await Promise.all([
+    ops('inbox', '--run', t.runId, '--full'),
+    ops('task-list', '--run', t.runId),
+  ])
+  const task = tasks.find((x) => x.id === t.taskId)
   const mail = messages
     .filter((m) => m.from_handle === s.terminal || m.payload?.dispatchId === t.dispatchId)
     .filter((m) => m.type !== 'escalation')
@@ -241,7 +245,11 @@ export async function report(t) {
     .join('\n')
     .slice(-8000)
   return {
-    state: s.activity === 'blocked' ? 'blocked' : s.state,
+    state: ['completed', 'failed'].includes(task?.status)
+      ? task.status
+      : s.activity === 'blocked'
+        ? 'blocked'
+        : s.state,
     result: mail || result || '',
     activity: s.activity,
   }

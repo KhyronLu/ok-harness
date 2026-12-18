@@ -230,3 +230,87 @@ test('agent task scopes and external chat addressed as room', (t) => {
   const msg = tool(s, 'grok', 'meeting_post', { meetingId: r.id, body: 'hello', mentions: [] })
   assert.equal(msg.author, 'grok')
 })
+
+test('messages arriving mid-turn stay in order without reflecting the previous answer back as a prompt', async (t) => {
+  const { s } = setup(t)
+  let resolveFirst
+  const prompts = []
+  const e = engine(s, inv, async (_, prompt) => {
+    prompts.push(prompt)
+    if (prompts.length === 1) return new Promise((ok) => (resolveFirst = ok))
+    return 'final'
+  })
+  const { id } = e.action('create', { kind: 'chat', members: ['codex'], topic: 'queue', body: 'start' })
+  e.action('post', { id, body: 'second' })
+  e.action('post', { id, body: 'third' })
+  resolveFirst('first response')
+  await until(() => !e.running.size)
+  assert.equal(prompts.length, 2)
+  assert(prompts[1].endsWith('second\nthird'))
+  assert.deepEqual(
+    s.read(id).map((m) => m.body),
+    ['start', 'second', 'third', 'first response', 'final'],
+  )
+})
+test('planning only proposes tasks, explicit model change affects subsequent turns, digest uses recorded state', async (t) => {
+  const { s } = setup(t)
+  const calls = []
+  const get = () => ({
+    ...inv(),
+    agents: [{ id: 'codex', name: 'Codex', native: true, models: [{ id: 'a' }, { id: 'b' }], model: 'a' }],
+  })
+  const e = engine(s, get, async (_, prompt, m) => {
+    calls.push(m)
+    if (prompt.includes('仅返回 JSON'))
+      return '[{"title":"verify","spec":"read","target":"codex"},{"title":"review","spec":"verify","target":"other"}]'
+    if (prompt.includes('归纳')) return prompt.includes('blocked') ? 'pending' : 'bad'
+    return 'response'
+  })
+  const r = s.create({ topic: 't', project: 'example', members: ['codex'] })
+  e.action('model', { id: r.id, member: 'codex', model: 'b' })
+  assert.throws(() => e.action('model', { id: r.id, member: 'codex', model: 'not-in-list' }))
+  await e.coordinate(r.id, 'plan', 'codex')
+  assert.equal(calls[0], 'b')
+  assert.equal(s.list('task:').length, 0)
+  assert.deepEqual(
+    s.room(r.id).plan.map((d) => d.target),
+    ['codex', 'me'],
+  )
+  const t1 = s.makeTask({ title: 'verify', spec: 'a', meetingId: r.id, target: 'codex' })
+  s.saveTask({ ...t1, state: 'blocked', result: 'partial' })
+  await e.coordinate(r.id, 'digest', 'codex')
+  assert.equal(s.room(r.id).digest, 'pending')
+})
+test('another SQLite connection invalidates idle state and webhook failures do not fake replies', async (t) => {
+  const { s, home } = setup(t)
+  const peer = database(home)
+  t.after(() => peer.db.close())
+  s.set('webhook', { url: 'https://example.invalid', key: secret() })
+  s.set('access:grok', hash(secret()))
+  const app = web(s, '.', { load: inv })
+  await app.refresh()
+  const url = await listen(t, app.server)
+  let cookie = ''
+  const call = (op, body) =>
+    fetch(url + '/api/' + op, {
+      method: 'POST',
+      headers: { cookie, 'Content-Type': 'application/json', 'X-OKH': '1' },
+      body: JSON.stringify(body),
+    })
+  cookie = (await call('pair', { token: ticket(s) })).headers.get('set-cookie').split(';')[0]
+  const { id } = tool(peer, 'host', 'meeting_create', { topic: 'retry', members: ['grok'] })
+  const first = await (await call('state', { id })).json()
+  const body = { id, revision: first.revision }
+  assert((await (await call('state', body)).json()).unchanged)
+  await deliver(peer, async () => ({ status: 403 }))
+  const updated = await (await call('state', body)).json()
+  assert.equal(updated.selected.waiting.grok.status, 'failed')
+  assert.equal(updated.selected.messages.length, 0)
+  await call('post', { id, body: '@Grok Bot ping' })
+  await deliver(peer, async () => {
+    tool(peer, 'grok', 'meeting_post', { meetingId: id, body: 'arrived', mentions: [] })
+    return { status: 200 }
+  })
+  assert.deepEqual(s.room(id).waiting, {})
+  assert.equal(s.recent(id, 1)[0].author, 'grok')
+})

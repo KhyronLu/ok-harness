@@ -35,6 +35,23 @@ async function pair(browser = false) {
 }
 async function main() {
   if (args.includes('--relay') || args.includes('--stdio')) return startRelay()
+  if (args.includes('--stop')) {
+    if (!(await ready())) {
+      console.log('服务未运行')
+      return
+    }
+    const token = secret()
+    s.set('stop:' + hash(token), Date.now() + 5000)
+    const response = await fetch(url + '/api/shutdown', {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', 'X-OKH': '1' },
+      body: JSON.stringify({ token }),
+    })
+    check(response.ok, '仍有请求在运行，稍后再试')
+    console.log('本机服务已停止')
+    return
+  }
   if (args.includes('--revoke')) {
     s.db.exec("DELETE FROM records WHERE k GLOB 'auth:*' OR k GLOB 'pair:*'")
     return
@@ -82,11 +99,19 @@ async function main() {
     }
     return
   }
-  const app = web(s, resolve(dirname(file), '../dist'))
+  const app = web(s, resolve(dirname(file), '../dist'), {
+    shutdown: () => process.kill(process.pid, 'SIGTERM'),
+  })
   await new Promise((resolve, reject) => app.server.once('error', reject).listen(port, '127.0.0.1', resolve))
   app.engine.recover()
-  const child = spawn(process.execPath, [file, '--relay'], { stdio: 'ignore' })
-  child.on('exit', () => console.error('MCP 中转已停止，请检查本机中转端口'))
+  const child = spawn(process.execPath, [file, '--relay'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+  child.on('message', (msg) => {
+    if (msg === 'ready') app.setRelay(true)
+  })
+  child.on('exit', () => {
+    app.setRelay(false)
+    console.error('MCP 中转已停止，请检查本机中转端口')
+  })
   for (const signal of ['SIGTERM', 'SIGINT'])
     process.on(signal, () => {
       child.kill()

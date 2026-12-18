@@ -70,7 +70,6 @@ export function tool(s, actor, name, a) {
       if (name === 'meeting_get') return info(r)
       if (name === 'meeting_read') return s.read(r.id, a.since, 200)
       if (name === 'meeting_post') {
-        check(host || r.state !== 'paused', '会议暂停中', 409)
         if (host) for (const id of a.mentions) if (r.members.includes(id)) notify(s, r, id)
         return s.post(r, host ? 'me' : actor, a.body, a.mentions)
       }
@@ -241,6 +240,7 @@ export async function startRelay() {
     return
   }
   const web = relay(s)
-  web.listen(Number(process.env.OKH_RELAY_PORT || 43128), '127.0.0.1')
+  if (process.send) process.once('disconnect', () => process.exit())
+  web.listen(Number(process.env.OKH_RELAY_PORT || 43128), '127.0.0.1', () => process.send?.('ready'))
   setInterval(() => deliver(s).catch(() => {}), 1500).unref()
 }

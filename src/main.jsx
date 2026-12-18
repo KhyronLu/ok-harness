@@ -91,6 +91,7 @@ function App() {
     [project, setProject] = useState(''),
     [query, search] = useState('')
   const ref = useRef(id),
+    version = useRef(null),
     revision = useRef(0),
     timer = useRef(),
     messages = useRef([])
@@ -102,6 +103,7 @@ function App() {
   function select(next) {
     if (ref.current !== next) {
       revision.current++
+      version.current = null
       messages.current = []
     }
     ref.current = next
@@ -113,8 +115,17 @@ function App() {
   const load = async () => {
     const n = ++revision.current
     try {
-      const snapshot = await api('state', { id: ref.current, since: messages.current.at(-1)?.seq || 0 })
+      const snapshot = await api('state', {
+        id: ref.current,
+        since: messages.current.at(-1)?.seq || 0,
+        revision: version.current,
+      })
       if (n !== revision.current || (snapshot.selected && snapshot.selected.id !== ref.current)) return
+      if (snapshot.unchanged) {
+        setAuth('yes')
+        return
+      }
+      version.current = snapshot.revision
       if (snapshot.selected) {
         messages.current = messages.current.concat(snapshot.selected.messages)
         snapshot.selected.messages = messages.current
@@ -137,15 +148,22 @@ function App() {
     }
   }
   useEffect(() => {
-    const token = location.hash.slice(1)
-    history.replaceState(null, '', '/')
-    login(token)
+    const connect = () => {
+      const token = location.hash.slice(1)
+      history.replaceState(null, '', '/')
+      login(token)
+    }
+    connect()
+    window.addEventListener('hashchange', connect)
     const resize = () => {
       setLeft(!short())
       setRight(!narrow())
     }
     window.addEventListener('resize', resize)
-    return () => window.removeEventListener('resize', resize)
+    return () => {
+      window.removeEventListener('resize', resize)
+      window.removeEventListener('hashchange', connect)
+    }
   }, [])
   useEffect(() => {
     if (auth === 'no' || auth === 'loading') return
@@ -172,8 +190,33 @@ function App() {
     return v
   }
   const act = (...args) => run(...args).catch((err) => toast(err.message))
+  const pending =
+    data?.selected?.tasks
+      ?.filter((t) => t.state === 'dispatched' || t.state === 'blocked')
+      .map((t) => t.id)
+      .join(',') || ''
+  useEffect(() => {
+    if (!pending || auth !== 'yes') return
+    let stopped = false,
+      timer
+    const poll = async () => {
+      if (!document.hidden)
+        for (const taskId of pending.split(',')) {
+          if (stopped) return
+          try {
+            await api('report', { taskId })
+          } catch {}
+        }
+      if (!stopped) timer = setTimeout(poll, 18000)
+    }
+    timer = setTimeout(poll, 5000)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [pending, auth])
   if (auth === 'no') return <Pair login={login} error={error} />
-  if (!data)
+  if (!data || data.loading)
     return (
       <main className="pair">{auth === 'offline' ? '正在重新连接本机服务…' : '正在打开 OK Harness…'}</main>
     )
@@ -410,6 +453,7 @@ function App() {
                 <>
                   {r.reason && !r.error && (
                     <div className="notice">
+                      {!meeting && <Button onClick={() => act('resume')}>继续回复</Button>}
                       {r.reason === 'limit'
                         ? '已达轮次上限，继续可增加 ' + data.limit + ' 轮。'
                         : r.reason === 'restart'
@@ -463,6 +507,14 @@ function App() {
             <Button icon={ChevronRight} title="收起详情" onClick={() => setRight(false)} />
           </header>
           <div className="sidebody">
+            <div className="mobileActions">
+              <Button icon={Pencil} onClick={() => open('rename')}>
+                重命名
+              </Button>
+              <Button icon={r.pin ? PinOff : Pin} onClick={() => act('pin')}>
+                {r.pin ? '取消置顶' : '置顶'}
+              </Button>
+            </div>
             <section>
               <div className="meta">
                 <Layers3 />
@@ -497,6 +549,13 @@ function App() {
                     <div>
                       <b>{a.name}</b>
                       <small>{m === r.host ? '主持人' : kind(a)}</small>
+                      {a.models?.length > 0 && r.state !== 'closed' && !r.active && !r.sessions[m] && (
+                        <Model
+                          agent={a}
+                          value={r.models[m]}
+                          change={(model) => act('model', { member: m, model })}
+                        />
+                      )}
                     </div>
                     <small>
                       <i className={r.state === 'closed' ? 'closed' : r.waiting[m] ? 'paused' : ''} />
@@ -526,7 +585,10 @@ function App() {
                   添加任务
                 </Button>
               </h3>
-              {!r.tasks.length && <small>暂无关联任务</small>}
+              {r.members.some((m) => agent(m).models) && (
+                <Coordination key={r.id} {...{ r, agent, run, open, toast }} />
+              )}
+              {!r.tasks.length && !r.plan?.length && <small>暂无关联任务</small>}
               {r.tasks.map((t) => (
                 <div className="task" key={t.id}>
                   <div className="row">
@@ -559,6 +621,11 @@ function App() {
                     </div>
                   )}
                   {t.state === 'blocked' && <small>请到 Orca 查看权限请求</small>}
+                  {t.workspace && (
+                    <Button icon={Layers3} onClick={() => act('workerOpen', { taskId: t.id })}>
+                      打开工作树
+                    </Button>
+                  )}
                   {t.result && <Rich body={t.result} />}
                 </div>
               ))}
@@ -610,6 +677,61 @@ function App() {
         <div className="toast" role="alert">
           {error}
         </div>
+      )}
+    </div>
+  )
+}
+function Coordination({ r, agent, run, open, toast }) {
+  const leaders = r.members.filter((m) => agent(m).models)
+  const [leader, choose] = useState(leaders.includes(r.host) ? r.host : leaders[0])
+  const [working, set] = useState('')
+  const go = async (mode) => {
+    set(mode)
+    try {
+      await run('coordinate', { mode, leader, id: r.id })
+    } catch (err) {
+      toast(err.message)
+    } finally {
+      set('')
+    }
+  }
+  return (
+    <div className="coordinate">
+      <div className="row">
+        <select aria-label="统筹成员" value={leader} onChange={(ev) => choose(ev.target.value)}>
+          {leaders.map((m) => (
+            <option key={m} value={m}>
+              {agent(m).name} 统筹
+            </option>
+          ))}
+        </select>
+        <Button disabled={!!working} onClick={() => go('plan')}>
+          {working === 'plan' ? '拆分中…' : '拆分任务'}
+        </Button>
+        {r.tasks.some((t) => t.result) && (
+          <Button disabled={!!working} onClick={() => go('digest')}>
+            {working === 'digest' ? '汇总中…' : '汇总结果'}
+          </Button>
+        )}
+      </div>
+      {r.plan
+        ?.filter((d) => !r.tasks.some((t) => t.draft === d.id))
+        .map((d) => (
+          <Button
+            key={d.id}
+            className="todo"
+            icon={Plus}
+            title={'确认草案 ' + d.title}
+            onClick={() => open('task', d)}
+          >
+            {d.title} · {agent(d.target).name}
+          </Button>
+        ))}
+      {r.digest && (
+        <>
+          <b>结果汇总</b>
+          <Rich body={r.digest} />
+        </>
       )}
     </div>
   )
