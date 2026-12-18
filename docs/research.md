@@ -1,0 +1,26 @@
+# 选型与核验
+
+2026-12-18。以 macOS 安装版 Orca 1.4.311 及同版本 CLI 帮助、源码和文档为准。GitHub API 的星数是当日调研快照，不作为可用性保证。
+
+| 候选 | 星数 | 处理 |
+|---|---:|---|
+| [Orca](https://github.com/stablyai/orca) | 194207 | MIT。直接调用安装版的工作树、任务、决策门、worker 和 Agent 会话，复用权限机制。 |
+| [Open WebUI](https://github.com/open-webui/open-webui) | 161436 | 对照单人会话和模型选择。未引入整套服务或复制 UI 代码。 |
+| [LobeHub](https://github.com/lobehub/lobehub) | 86756 | 参考多成员产品形态。避免引入完整账户和服务栈。 |
+| [Vercel AI SDK](https://github.com/vercel/ai) | 28638 | 评估通用模型接口。已有 CLI 登录和原生 ACP，不再加一套 API 账号。 |
+| [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) | 13940 | 直接依赖 MIT 的 1.32.3，使用 Streamable HTTP、stdio、工具校验和测试客户端。 |
+| [ACP SDK](https://github.com/agentclientprotocol/typescript-sdk) | — | 直接依赖 Apache-2.0 的 0.29.0，处理 agy 与 dsh 的流式消息、模型选择和权限拒绝。 |
+| [grokbot-orca](https://github.com/aa2246740/grokbot-orca) | 3 | MIT。参考本机 CLI 分层，其直接启动工作树的入口不适合公开给云 Bot。 |
+| [orca-bridge](https://github.com/aa2246740/orca-bridge) | 2 | 未见可确认的复用许可证，只研究网络边界，不复制代码。 |
+| [grokbot-gateway](https://github.com/robzilla1738/grokbot-gateway) | 11 | 依赖非公开接口，未采用。 |
+
+前端直接使用 React、Lucide、react-markdown 和 remark-gfm。禁用远程图片和原始 HTML。依赖版本及许可元数据见 package-lock.json。项目不分发 Orca、其他 Agent 或其品牌素材。
+
+## Orca 能力
+
+1. [Bot 群组](https://github.com/stablyai/orca/blob/v1.4.311/docs/site/content/docs/bots/index.mdx) 按 Bot 身份组织。没有发现可把普通 Codex 或 agy 会话直接加为群成员的公开操作。运行 Agent 和 Bot 身份分开。原生群支持本机和已配对电脑上的 Bot，成员名字必须不同且至少一位在主持机。
+2. `orca bot list` 列举可达 Bot，`bot chats --bot` 提供最近问答摘要，`orchestration send --to bot:… --type question` 可以邮件提问。没有核实外部读取原生群完整时间线的公开 CLI / 插件 API。会议只展示自身记录，不能导入原生群历史。原生 Bot 创建命令 `bot create --offer` 需要所有者接受。未替用户接受。测试机初始原生 Bot 列表为空，原生群、Bot 实际回信和定时运行未验收。
+3. [插件面板](https://github.com/stablyai/orca/blob/v1.4.311/docs/site/content/docs/plugins/overview.mdx) 可作为侧栏入口。独立窗口不依赖面板生命周期，未安装 trusted-worker。
+4. [原生编排](https://github.com/stablyai/orca/blob/v1.4.311/docs/site/content/docs/cli/orchestration.mdx) 通过 Run、Task、Gate、Dispatch 和收件箱运行。真实验收创建了两个独立工作树，Codex 和 Antigravity 都收到任务，权限请求阻止自动结单。已停止受阻测试并移除无改动的测试工作树。另验收决策门创建和解决。没有宣称无人值守 worker 全链完成。
+5. 单聊用结构化会话的 launch / send / wait / read，区分 accepted、done 和 success。实测 Codex、Antigravity、DeepSeek Account。独立会议实测三人共享前文、到限暂停和生成纪要。WorkBuddy 已配置的 Magpie 路由实测 Hy4 Flash、GLM-5.3-Flash、Kimi K3、MiniMax M4 返回文本，其余模型仅枚举。没有配置 Claude。
+6. 使用 SDK 客户端和隔离数据库验证 MCP 权限、拒绝伪造、幂等和完整会话，模拟 webhook 验证接受与实际回复的区别。没有使用用户实际云端 routine、域名或第二台 tailnet 设备。macOS WebKit 与 Chrome 验证了同一条真实 Codex 对话的双向继续。

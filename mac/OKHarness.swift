@@ -1,0 +1,116 @@
+import AppKit
+import WebKit
+
+@main
+final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+    private var window: NSWindow!
+    private let view = WKWebView(frame: .zero)
+    private let port = Int(ProcessInfo.processInfo.environment["OKH_PORT"] ?? "") ?? 43127
+    private var base: String { "http://127.0.0.1:\(port)/" }
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = Harness()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let menu = NSMenu()
+        let main = NSMenu()
+        let item = menu.addItem(withTitle: "OK Harness", action: nil, keyEquivalent: "")
+        item.submenu = main
+        main.addItem(withTitle: "在浏览器打开", action: #selector(browser), keyEquivalent: "b").target = self
+        main.addItem(withTitle: "重新连接", action: #selector(reconnect), keyEquivalent: "r").target = self
+        main.addItem(.separator())
+        main.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        main.addItem(withTitle: "退出 OK Harness", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let edit = NSMenu(title: "编辑")
+        menu.addItem(withTitle: "编辑", action: nil, keyEquivalent: "").submenu = edit
+        for (title, selector, key) in [("撤销","undo:","z"), ("重做","redo:","Z"), ("剪切","cut:","x"), ("复制","copy:","c"), ("粘贴","paste:","v"), ("全选","selectAll:","a")] {
+            edit.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
+        }
+        NSApp.mainMenu = menu
+        window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 1280,height: 820),styleMask: [.titled,.resizable,.miniaturizable,.closable],backing: .buffered,defer: false)
+        window.title = "OK Harness"
+        window.isReleasedWhenClosed = false
+        window.minSize = NSSize(width: 520,height: 490)
+        window.center()
+        window.setFrameAutosaveName("OKHarness")
+        view.navigationDelegate = self
+        view.uiDelegate = self
+        window.contentView = view
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        reconnect()
+    }
+
+    @objc func browser() { connect(external: true) }
+    @objc func reconnect() { connect(external: false) }
+
+    private func connect(external: Bool) {
+        let task = Process()
+        let pipe = Pipe()
+        guard let root = Bundle.main.resourceURL else { return }
+        task.executableURL = root.appendingPathComponent("node")
+        task.arguments = [root.appendingPathComponent("server/main.mjs").path, "--desktop"]
+        task.currentDirectoryURL = root
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + NSHomeDirectory() + "/.local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
+        task.environment = env
+        task.standardOutput = pipe
+        task.terminationHandler = { process in
+            let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+            let code = String(decoding: bytes,as: UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines)
+            DispatchQueue.main.async {
+                guard process.terminationStatus == 0,code.count == 43, let url = URL(string:self.base+"#"+code) else {
+                    self.failure()
+                    return
+                }
+                if external { NSWorkspace.shared.open(url) }
+                else { self.view.load(URLRequest(url:url)) }
+            }
+        }
+        do { try task.run() } catch { failure() }
+    }
+
+    func failure() {
+        let alert=NSAlert()
+        alert.messageText="未能连接本地服务"
+        alert.informativeText="请检查端口 \(port) 或按 ⌘R 重试。"
+        alert.runModal()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy)->Void) {
+        guard let url = action.request.url else { decisionHandler(.cancel);return }
+        if url.absoluteString.hasPrefix(base) && action.targetFrame?.isMainFrame == true { decisionHandler(.allow);return }
+        if action.navigationType == .linkActivated && ["https","http"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        #if HARNESS_QA
+        DispatchQueue.main.asyncAfter(deadline:.now()+3){
+            webView.evaluateJavaScript("Array.from(document.querySelectorAll('nav button')).find(x=>x.textContent.includes('OKH跨端验收'))?.click()") { _, _ in
+                DispatchQueue.main.asyncAfter(deadline:.now()+1.5) {
+                    webView.evaluateJavaScript("""
+                    (()=>{const ok=document.body.innerText.includes('跨端同步成功')
+                    if(ok){const el=document.querySelector('textarea')
+                    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'只回复「收到桌面端」，不使用工具。')
+                    el.dispatchEvent(new Event('input',{bubbles:true}))}
+                    return JSON.stringify([document.title,ok,document.querySelectorAll('.message').length])})()
+                    """) { result, _ in
+                        print(result as? String ?? "failed")
+                        webView.evaluateJavaScript("if(document.body.innerText.includes('跨端同步成功'))document.querySelector('button.send')?.click()") { _,_ in
+                            DispatchQueue.main.asyncAfter(deadline:.now()+1){NSApp.terminate(nil)}
+                        }
+                    }
+                }
+            }
+        }
+        #endif
+    }
+}
