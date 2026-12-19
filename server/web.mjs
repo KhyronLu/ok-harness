@@ -1,3 +1,5 @@
+import { phones } from './phone.mjs'
+import { historyFollower, nativeSnapshot } from './follow.mjs'
 import { desktopActivity } from './desktop-history.mjs'
 import { codexActivity } from './codex-history.mjs'
 import { localMemory, memoryInstalled } from './memory.mjs'
@@ -53,8 +55,10 @@ export function web(
     sendDesktop,
     historyList = threads,
     readHistory,
+    readSnapshot = load === orca.inventory ? nativeSnapshot : null,
     readActivity = (p, o, t) => (o.source === 'codex' ? codexActivity(p, o, t) : desktopActivity(p, o, t)),
     measurements,
+    mobile,
     configureOrca,
     checkCode = probeCode,
     memory = localMemory(),
@@ -63,6 +67,7 @@ export function web(
   let relayOnline = false,
     loading = true,
     epoch = uid()
+  const follow = readSnapshot && historyFollower(s, readSnapshot)
   const changes = s.db.prepare('SELECT total_changes() AS n')
   const externalChanges = s.db.prepare('PRAGMA data_version')
   let inv = { online: false, projects: [], agents: [] }
@@ -71,6 +76,11 @@ export function web(
     if (status?.bot) {
       const k = 'desktop:' + desktopAgent(status.bot).id
       if (!s.get(k)) s.set(k, { bot: status.bot })
+      if (s.get('last-desktop') !== k) s.set('last-desktop', k)
+    } else if (status) {
+      const last = s.get('last-desktop')
+      const previous = last ? s.get(last) : s.list('desktop:').at(-1)
+      if (previous?.bot) inv.desktop = { ...status, previous: previous.bot }
     }
     epoch = uid()
   }
@@ -82,6 +92,7 @@ export function web(
     epoch = uid()
   }
   const e = engine(s, () => inv, ask, sendDesktop)
+  const phone = phones(s, dist, e, follow, mobile)
   const jobs = collaboration(s, e)
   const usageApi = dashboard(s, measurements)
   const busy = new Set(),
@@ -210,6 +221,10 @@ export function web(
   let pendingApi = 0
   const modeLocked = process.env.OKH_ORCA === 'off' || !configureOrca
   async function api(op, a, session, local) {
+    if (op === 'phone') {
+      check(local, '手机授权仅限本机', 403)
+      return phone.admin(a)
+    }
     if (op === 'context') {
       check(local, '上下文管理仅限本机窗口', 403)
       return !a.action || a.action === 'read'
@@ -358,7 +373,8 @@ export function web(
           return {}
         }
         if (a.open === 'bot') await openDesktop('bot')
-        const mode = a.list ? 'list' : a.target ? 'select' : 'connect'
+        if (a.back) check(inv.desktop?.code === 'preview', '请重新检测 Grok Bot', 409)
+        const mode = a.back ? 'returnToChat' : a.list ? 'list' : a.target ? 'select' : 'connect'
         const params = mode === 'select' ? { bot: inv.desktop?.bot, target: line(a.target, 120) } : {}
         const result = await probe(mode, params)
         check(result, '未检测到桌面连接')
@@ -429,6 +445,13 @@ export function web(
       check(target, '原消息不在此对话中', 404)
       return exclusive('activity:' + r.id + ':' + a.seq, () => readActivity(project, r.origin, target))
     }
+    if (op === 'followHistory') {
+      check(local && follow, '仅限本机', 403)
+      const r = s.room(a.id)
+      const project = e.project(r.project)
+      if (project?.localOnly) await verifyProject(s, project)
+      return follow(project, r.id, a.version)
+    }
     if (op === 'syncHistory') {
       check(local, '仅限本机', 403)
       const r = s.room(a.id)
@@ -442,7 +465,7 @@ export function web(
       if (p.localOnly) await verifyProject(s, p)
       check(!(op === 'importHistory' && p.localOnly && a.source === 'orca'), '此项目未连接 Orca')
       return op === 'projectThreads'
-        ? historyList(p, a.cursor, a.archived === true)
+        ? historyList(p, a.cursor, a.archived === true, a.recent === true)
         : exclusive('import:' + a.source + ':' + a.thread, () =>
             importHistory(
               s,
@@ -533,6 +556,14 @@ export function web(
       const selected = r
         ? {
             ...r,
+            followable: !!(
+              local &&
+              follow &&
+              r.origin?.id &&
+              !r.origin.archived &&
+              ['codex', 'antigravity'].includes(r.origin?.source) &&
+              e.project(r.project)?.path
+            ),
             status: stateOf(r),
             usage: r.usage || preview(r),
             collaboration: r.batch ? jobs.group(r.batch) : undefined,
@@ -688,6 +719,7 @@ export function web(
         check(
           !busy.size &&
             !jobs.busy.size &&
+            !phone.busy.size &&
             !tasks.busy() &&
             !e.running.size &&
             !s.rooms().some((r) => r.summarizing),
@@ -720,7 +752,7 @@ export function web(
         check(local, '仅限本机', 403)
         return json(200, { token: ticket(s) })
       }
-      if (['state', 'orcaMode', 'usageQuotas', 'usageDashboard'].includes(op))
+      if (['state', 'orcaMode', 'usageQuotas', 'usageDashboard', 'followHistory'].includes(op))
         return json(200, await api(op, a, session, local))
       check(!busy.has('orcaMode'), '正在切换本机连接，请稍后重试', 409)
       pendingApi++
@@ -734,6 +766,7 @@ export function web(
     }
   })
   server.once('listening', tasks.start)
+  server.once('close', phone.stop)
   server.once('close', tasks.close)
   server.once('close', jobs.close)
   server.once('close', () => void memory.close())
@@ -742,6 +775,7 @@ export function web(
     jobs,
     refresh,
     engine: e,
+    phone,
     setRelay: (v) => {
       relayOnline = v
     },

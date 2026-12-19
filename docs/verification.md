@@ -1,19 +1,21 @@
-# 0.5.1 验证记录
+# 0.6.0 验证记录
 
 2026-12-19 UTC，在 macOS 和 Node.js 24 上核对。下面是本版验证方法。自动化使用隔离目录、受控的本地数据和测试成员，模型响应仅为测试输入。使用自己的环境时，请先安装依赖并运行 `npm run build`。
 
 | 检查 | 覆盖内容 |
 | --- | --- |
-| `npm test` | 80 项，包括项目身份、历史筛选、权限边界、命令摘要、用量去重、上下文、群聊、分支和本地记忆 |
-| `npm run test:ui` | 7 组 Chromium 脚本，包括全新用户、模型检索、分隔线、选区、侧聊、PowerTools、阶段说明、刷新与再次发送 |
+| `npm test` | 86 项，包括手机权限、过期与重放、模拟推送、原会话自动同步、项目身份、历史筛选、权限边界、命令摘要、用量去重、上下文、群聊、分支和本地记忆 |
+| `npm run test:ui` | 8 组 Chromium 脚本，包括实时命令与进度、离线品牌图标、全新用户、模型检索、分隔线、选区、侧聊、PowerTools、阶段说明、刷新与再次发送 |
+| `npm run test:phone` | macOS 下在独立的回环 HTTPS 测试服务中解码二维码、核对授权，测试 390 和 320 像素宽度、命令展示、断网和回执丢失重试、补充、停止、完成提醒和撤销。可用 `OKH_WEBKIT=1` 切换 WebKit。测试浏览器信任临时证书，原客户端操作使用替身，不覆盖真实手机或公网推送 |
 | `npm run test:mac` | 原生 WebKit 的网页显示、导航、分栏宽度、隔离和关闭。可选 `QA_PUBLIC_GITHUB=1` 额外加载公开页面 |
 | `npm run app` | 从空目录组装 macOS 应用并核验本机临时签名 |
 | `npm run check:public -- --strict` | 检查暂存内容、当前分支的历史对象和 Gitleaks。另行人工检查所有新增截图 |
 
-界面用例需要 Chrome 或设置可用的 Chromium 通道。安装 Playwright 的 WebKit 后，可以使用 `OKH_WEBKIT=1 node test/activity.mjs` 分别运行 activity、composer、discussion、workspace、usage-ui 和 first-run 六组脚本。脚本写图需显式指定仓库外的 `OKH_SHOTS`。
+界面用例需要 Chrome 或设置可用的 Chromium 通道。安装 Playwright 的 WebKit 后，可以使用 `OKH_WEBKIT=1 node test/activity.mjs` 分别运行 activity、composer、discussion、workspace、usage-ui、first-run 和 follow 七组脚本。脚本写图需显式指定仓库外的 `OKH_SHOTS`。
 
 ## 复核要点
 
+- 用临时会话覆盖连续写入、半行日志、多窗口去重、暂停恢复、项目归属、翻页边界、原记录分歧与本地续写竞争。用模拟数据核对深色和浅色下的五个模型图标。
 - 模拟完全没有 Orca 的全新用户。先显示本机连接指引，再发现一个本地成员，创建项目并发送一条模拟消息。禁用 Orca 后不启动 Orca 子进程。
 - 对话只复制用户可见的问答。按轮查过程时先校验项目和消息，过滤非公开事件，验证分页、旧版回退、权限拒绝和缺少回执。下一次的模型输入和用量表均不含过程详情。
 - 每轮对同一模型的累计和分次数据做核对。缓存为零与缓存缺失分开处理。统计按来源独立展示，避免跨来源重复相加。额度查询失败时不推算余额。

@@ -3,7 +3,7 @@
 import { activityLog, commandLabel } from './activity.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { realpath } from 'node:fs/promises'
-import { dir, regular, openFile, jsonLines } from './history-files.mjs'
+import { dir, regular, openFile, jsonLines, fileVersion } from './history-files.mjs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -126,7 +126,7 @@ function agySteps(log, row) {
       log.tool(null, kind, 'unknown', { command: c.args?.CommandLine, path: c.args?.Path })
   }
 }
-async function* antigravityRecords(project, home, want, target) {
+async function* antigravityRecords(project, home, want, target, follow) {
   const root = canonical(project.path)
   for (const name of ['antigravity', 'antigravity-cli']) {
     const base = join(home, '.gemini', name)
@@ -145,7 +145,7 @@ async function* antigravityRecords(project, home, want, target) {
           if (!st?.size) continue
           const messages = []
           let first,
-            log = target && activityLog(),
+            log = (target || follow) && activityLog(),
             pending,
             activity
           for await (const row of jsonLines(path)) {
@@ -155,7 +155,9 @@ async function* antigravityRecords(project, home, want, target) {
               continue
             }
             if (log) {
-              if (pending || (m.author !== 'me' && matches(limitText(m), target))) activity = log.read(true)
+              if (follow) activity = m.author === 'me' ? undefined : log.read(true)
+              else if (pending || (m.author !== 'me' && matches(limitText(m), target)))
+                activity = log.read(true)
               pending = m.author === 'me' && matches(limitText(m), target)
               log = activityLog()
             }
@@ -173,6 +175,15 @@ async function* antigravityRecords(project, home, want, target) {
             updated: Math.floor(st.mtimeMs),
             archived: false,
             ...(want ? { messages } : {}),
+            ...(follow
+              ? {
+                  file: await fileVersion(path, st),
+                  native: { app: name, uuid },
+                  activity: messages.at(-1)?.author === 'me' ? log.read(true) : activity,
+                  // A plain response can be followed by more tool calls in the same turn.
+                  trailing: messages.at(-1)?.author !== 'me' ? log.read(true) : undefined,
+                }
+              : {}),
             ...(target ? { activity: pending ? log.read(true) : activity } : {}),
           }
           break
@@ -362,18 +373,18 @@ async function* claudeRecords(project, home, want, archived, target) {
     }
   }
 }
-async function* desktopRecords(source, project, archived, want, home, target) {
+async function* desktopRecords(source, project, archived, want, home, target, follow) {
   const root = canonical(project.path)
   if (!root || root === sep) return
   const base = await realpath(home)
   if (source === 'claude') yield* claudeRecords(project, base, want, archived, target)
-  if (source === 'antigravity' && !archived) yield* antigravityRecords(project, base, want, target)
+  if (source === 'antigravity' && !archived) yield* antigravityRecords(project, base, want, target, follow)
 }
 export async function listDesktop(source, project, archived = false, home = homedir()) {
   return Array.fromAsync(desktopRecords(source, project, archived, undefined, home))
 }
-export async function readDesktop(source, project, id, archived = false, home = homedir()) {
-  for await (const record of desktopRecords(source, project, archived, id, home)) {
+export async function readDesktop(source, project, id, archived = false, home = homedir(), follow) {
+  for await (const record of desktopRecords(source, project, archived, id, home, undefined, follow)) {
     check(record.messages?.length, '没有可读取的用户消息和回复，请回到原应用确认同步状态', 404)
     return record
   }

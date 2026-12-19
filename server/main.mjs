@@ -54,7 +54,7 @@ async function main() {
     return
   }
   if (args.includes('--revoke')) {
-    s.db.exec("DELETE FROM records WHERE k GLOB 'auth:*' OR k GLOB 'pair:*'")
+    s.db.exec("DELETE FROM records WHERE k GLOB 'auth:*' OR k GLOB 'pair:*' OR k GLOB 'phone:*'")
     return
   }
   if (args.includes('--access')) {

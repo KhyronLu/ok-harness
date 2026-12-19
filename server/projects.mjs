@@ -171,13 +171,13 @@ async function orcaThreads(project) {
   const { agents } = await orca('agent', 'list', '--worktree', 'id:' + project.id)
   return agents.map((a) => orcaRow(a, project)).filter(Boolean)
 }
-export async function threads(project, cursor, archived = false) {
+export async function threads(project, cursor, archived = false, recent = false) {
   if (cursor) line(cursor, 2048)
   const [desktop, native, agy, claude] = await Promise.allSettled([
     codexThreads(project, cursor, archived),
-    cursor || archived || project.localOnly ? [] : orcaThreads(project),
+    recent || cursor || archived || project.localOnly ? [] : orcaThreads(project),
     cursor || archived ? [] : listDesktop('antigravity', project),
-    cursor ? [] : listDesktop('claude', project, archived),
+    recent || cursor ? [] : listDesktop('claude', project, archived),
   ])
   return {
     items: [
@@ -258,7 +258,7 @@ export async function importHistory(s, project, source, id, read, archived = fal
 
 // The native desktop client owns these threads. Pull new turns while this
 // room is still a mirror. Never overwrite or reorder the user's local branch.
-export async function syncHistory(s, project, id, read) {
+export function mirror(s, project, id) {
   const source = s.room(id)
   const origin = source.origin
   check(
@@ -267,18 +267,52 @@ export async function syncHistory(s, project, id, read) {
       ['codex', 'antigravity', 'claude'].includes(origin?.source),
     '请选择已连接的本机历史',
   )
-  const compatible = (r) =>
-    r.origin?.id === origin.id &&
-    !r.active &&
-    !r.queue.length &&
-    !Object.keys(r.sessions).length &&
-    (s.recent(r.id, 1)[0]?.seq || 0) === r.origin.through
-  check(compatible(source), '已在此处续写，保留当前分支，未合并原会话', 409)
+  check(
+    !source.active &&
+      !source.queue.length &&
+      !Object.keys(source.sessions).length &&
+      (s.recent(id, 1)[0]?.seq || 0) === origin.through,
+    '已在此处续写，保留当前分支，未合并原会话',
+    409,
+  )
+  return origin
+}
+
+export async function syncHistory(s, project, id, read) {
+  const origin = mirror(s, project, id)
   const record = await (read || readers[origin.source])(project, origin.id, origin.archived)
   return s.tx(() => {
+    const current = mirror(s, project, id)
+    check(
+      current.id === origin.id &&
+        current.source === origin.source &&
+        current.archived === origin.archived &&
+        current.through === origin.through,
+      '会话已变化，请重试',
+      409,
+    )
+    if (!record.messages) return { added: 0 }
     const now = s.room(id)
-    check(compatible(now), '会话已变化，请重试', 409)
-    const old = s.read(id, 0, record.messages.length + 1)
+    const old = s.db.prepare('SELECT author,body,at FROM msgs WHERE room=? ORDER BY seq').all(id)
+    // When the Codex page cap rolls forward the original first message
+    // may no longer be visible. Require one unambiguous, timestamped suffix.
+    if (origin.source === 'codex' && record.limited && old.length && record.messages.length) {
+      const first = record.messages[0]
+      const anchors = old.filter(
+        (m) => m.at && m.at === first.at && m.author === first.author && m.body === first.body,
+      )
+      if (anchors.length === 1) {
+        const start = old.indexOf(anchors[0])
+        if (start > 0 && old.length - start >= 2) {
+          old.splice(0, start)
+          check(
+            old.every((m, i) => m.at === record.messages[i]?.at),
+            '原记录出现分歧，已保留本地会话',
+            409,
+          )
+        }
+      }
+    }
     check(
       old.every((m, i) => {
         const next = record.messages[i]
@@ -296,6 +330,7 @@ export async function syncHistory(s, project, id, read) {
       409,
     )
     const extra = record.messages.slice(old.length)
+    if (!extra.length && now.origin.limited === !!record.limited) return { added: 0 }
     for (const m of extra) now.delivered = s.append(id, m.author, m.body, [], m.at).seq
     now.origin = {
       ...now.origin,

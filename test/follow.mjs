@@ -1,0 +1,159 @@
+import { chromium, webkit } from 'playwright'
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import assert from 'node:assert/strict'
+import { database } from '../server/store.mjs'
+import { web, ticket } from '../server/web.mjs'
+import { rememberLocal, importHistory } from '../server/projects.mjs'
+
+const dir = mkdtempSync(join(tmpdir(), 'okh-follow-'))
+const s = database(dir)
+const folder = join(dir, '纸飞机')
+mkdirSync(folder)
+const project = await rememberLocal(s, folder)
+const agents = ['codex', 'antigravity', 'dsh', 'workbuddy', 'claude-code'].map((id, i) => ({
+  id,
+  name: ['Codex', 'Antigravity', 'DeepSeek', 'WorkBuddy', 'Claude Code'][i],
+  model: 'standard',
+  models: [
+    {
+      id: 'standard',
+      label: ['GPT-6.3 Astra', 'Gemini Neon', 'DeepSeek V4', 'HY Flash', 'Sonnet'][i],
+      defaultEffort: 'high',
+      efforts: [{ value: 'medium' }, { value: 'high' }],
+    },
+  ],
+}))
+const messages = [{ author: 'me', body: '帮我检查离线保存，尤其是两扇窗口同时编辑的情况。' }]
+const turn = { agent: 'codex', title: '离线草稿同步', messages }
+const { id } = await importHistory(s, project, 'codex', 'example-codex', async () => turn)
+const alt = {
+  agent: 'antigravity',
+  title: '重连后的冲突提示',
+  messages: [{ author: 'me', body: '检查重连时的提示。' }],
+}
+await importHistory(s, project, 'antigravity', 'example-antigravity', async () => alt)
+const note = (index, text) => ({ index, type: 'note', text })
+const steps = [
+  note(1, '我先用两扇窗口打开同一份草稿，断网后分别编辑，再按相反顺序恢复连接。'),
+  {
+    index: 2,
+    type: 'tool',
+    kind: 'execute',
+    label: 'git status --short',
+    state: 'completed',
+    durationMs: 45,
+  },
+  { index: 3, type: 'tool', kind: 'execute', label: 'npm test', state: 'running' },
+]
+let reads = 0
+const errors = []
+const app = web(s, resolve('dist'), {
+  load: async () => ({ online: false, orcaDisabled: true, projects: [], agents }),
+  historyList: async () => ({ items: [] }),
+  readSnapshot: async (p, origin) => {
+    assert.equal(p.id, project.id)
+    if (origin.source === 'antigravity')
+      return { ...alt, activity: { steps: [note(1, '正在检查冲突提示的文案。')] } }
+    reads++
+    return { ...turn, activity: { steps } }
+  },
+  readActivity: async () => ({ steps: [] }),
+  ask: async () => {
+    throw Error('No model calls expected')
+  },
+})
+await app.refresh()
+await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok))
+const browser = process.env.OKH_WEBKIT
+  ? await webkit.launch()
+  : await chromium.launch({ channel: process.env.OKH_BROWSER || 'chrome' })
+const page = await browser.newPage({ viewport: { width: 1440, height: 880 } })
+page.on('pageerror', (e) => errors.push(e.message))
+page.on('request', (r) => {
+  if (r.url().endsWith('/api/syncHistory') || r.url().endsWith('/api/post'))
+    errors.push('unexpected API call')
+})
+page.setDefaultTimeout(9000)
+await page.addInitScript((id) => {
+  localStorage.room = id
+  localStorage.theme = 'dark'
+}, id)
+const shot = async (name, locator = page) => {
+  if (!process.env.OKH_SHOTS) return
+  mkdirSync(process.env.OKH_SHOTS, { recursive: true })
+  await locator.screenshot({ path: join(process.env.OKH_SHOTS, name + '.png') })
+}
+try {
+  await page.goto('http://127.0.0.1:' + app.server.address().port + '/#' + ticket(s))
+  const output = page.locator('.timeline')
+  const pause = page.getByRole('button', { name: '暂停自动同步' })
+  await output.getByText('npm test', { exact: true }).waitFor()
+  await output.locator('summary').click()
+  await output.getByText('运行中').waitFor()
+  await page.locator('.box textarea').fill('保留这份草稿')
+  steps[2].state = 'completed'
+  steps.push(note(4, '两次编辑都读到了旧版本。现在用版本号核对写入顺序，再验证重连时能否保留两份草稿。'), {
+    index: 5,
+    type: 'tool',
+    kind: 'execute',
+    state: 'running',
+    label: 'node --test test/sync.mjs',
+  })
+  await output.getByText('node --test test/sync.mjs').waitFor()
+  assert.equal(await output.locator('details[open]').count(), 1)
+  await shot('follow-live')
+  await pause.click()
+  const frozen = reads
+  steps[4].state = 'completed'
+  messages.push({ author: 'codex', body: '两份草稿均已保留。' })
+  const menu = page.locator('.pick-menu.unified')
+  await page.locator('.model-trigger').click()
+  await menu.locator('.agent-rail img').nth(4).waitFor()
+  const imgs = menu.locator('.agent-rail img')
+  assert.equal(await imgs.count(), 5)
+  assert(
+    await imgs.evaluateAll((list) =>
+      list.every((i) => i.complete && i.naturalWidth && i.src.startsWith('data:image/svg+xml')),
+    ),
+  )
+  await shot('follow-icons', menu)
+  await menu.getByRole('button', { name: 'DeepSeek 的模型' }).click()
+  await menu.getByText('DeepSeek V4').waitFor()
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(1700)
+  assert.equal(reads, frozen)
+  assert.equal(await output.getByText('两份草稿均已保留。').count(), 0)
+  await page.getByRole('button', { name: '恢复自动同步' }).click()
+  await output.getByText('两份草稿均已保留。').waitFor()
+  assert.equal(await output.locator('.stage-note').count(), 2)
+  await output.locator('details[open] li').getByText('npm test', { exact: true }).waitFor()
+  assert.equal(await page.locator('.box textarea').inputValue(), '保留这份草稿')
+  assert.equal(s.read(id).length, 2)
+  await page.getByRole('button', { name: alt.title, exact: true }).click()
+  await output.getByText('正在检查冲突提示的文案。').waitFor()
+  assert.equal(await output.getByText('两份草稿均已保留。').count(), 0)
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'light'))
+  await page.locator('.model-trigger').click()
+  await imgs.nth(4).waitFor()
+  await shot('follow-light', menu)
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 390, height: 820 })
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await shot('follow-mobile')
+  const before = reads
+  alt.messages.push({ author: 'antigravity', body: '重连提示检查完毕。' })
+  await output.getByText('重连提示检查完毕。').waitFor()
+  assert.equal(reads, before)
+  assert.equal(await output.locator('.stage-note').count(), 1)
+  assert.deepEqual(errors, [])
+  console.log(
+    'Live activity, pause, resume, deduplication, drafts, room switch and five offline model icons passed',
+  )
+} finally {
+  await browser.close()
+  await new Promise((ok) => app.server.close(ok))
+  s.db.close()
+  rmSync(dir, { recursive: true, force: true })
+}

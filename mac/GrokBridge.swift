@@ -90,7 +90,7 @@ func activePage() -> Element {
 }
 // Electron suspends rendering of occluded windows. Bring the selected Bot
 // forward for an explicit exchange only. Never take focus back from the user.
-if ["send","read","select"].contains(action), !app.isActive {
+if ["send","read","select","returnToChat","connect"].contains(action), !app.isActive {
     let previous = NSWorkspace.shared.frontmostApplication
     let hidden = app.isHidden
     showBot()
@@ -102,7 +102,32 @@ if ["send","read","select"].contains(action), !app.isActive {
     }
     guard app.isActive else { fail("window") }
 }
-let page = activePage()
+// A full-screen artifact can suspend the conversation's accessibility tree.
+// Only an explicit user action may dismiss this specific preview. Never press
+// a similarly named control inside the embedded page or an unrelated sheet.
+func previewBack(_ web: Element) -> Element? {
+    let dialogs = matches(web, depth: 4) { str($0,"AXSubrole") == "AXApplicationDialog" }
+    guard dialogs.count == 1 else { return nil }
+    let buttons = matches(dialogs[0], depth: 3) {
+        str($0,"AXRole") == "AXButton" && ["返回聊天","Back to chat","Return to chat"].contains(name($0))
+    }
+    return buttons.count == 1 ? buttons[0] : nil
+}
+func chatPage() -> Element {
+    let web = activePage()
+    guard let back = previewBack(web) else { return web }
+    guard action == "returnToChat" else { fail("preview") }
+    guard app.isActive, attr(back,"AXEnabled") as? Bool == true,
+          AXUIElementPerformAction(back, kAXPressAction as CFString) == .success else { fail("preview") }
+    for _ in 0..<18 {
+        pause(0.18)
+        if let updated = area(), previewBack(updated) == nil,
+           let main = findRole("AXLandmarkMain", in: updated),
+           findRole("AXApplicationLog", in: main) != nil { return updated }
+    }
+    fail("preview")
+}
+let page = chatPage()
 func findRole(_ subrole: String, in el: Element) -> Element? {
     matches(el, depth: 6) { str($0, "AXSubrole") == subrole }.first
 }
@@ -189,7 +214,7 @@ func status(_ chat: Chat) -> Never {
     exit(0)
 }
 let chat = Chat()
-if ["probe", "connect", "list", "access"].contains(action) { status(chat) }
+if ["probe", "connect", "list", "access","returnToChat"].contains(action) { status(chat) }
 if action == "select" {
     guard let target = request["target"] as? String, !target.isEmpty else { fail("invalid") }
     guard let previous = request["bot"] as? String, previous == chat.bot else { fail("switched") }

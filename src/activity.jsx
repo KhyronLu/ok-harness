@@ -51,7 +51,7 @@ function titleFor(tools, total) {
     .join(' · ')
 }
 
-function ToolSection({ tools, omitted = 0, keepOpen, remember }) {
+function ToolSection({ tools, preview, omitted = 0, keepOpen, remember }) {
   const [open, setOpen] = useState(keepOpen || false)
   if (!tools?.length) return null
   const Icon = tools.some((t) => t.kind === 'execute')
@@ -74,6 +74,9 @@ function ToolSection({ tools, omitted = 0, keepOpen, remember }) {
       <summary>
         <Icon size={16} />
         {titleFor(tools, tools.length + omitted)}
+        {preview && !open && tools.at(-1)?.label && (
+          <code className="command-preview">{tools.at(-1).label}</code>
+        )}
         {blocked > 0 && <span>{blocked} 次未完成</span>}
         <ChevronDown size={14} />
       </summary>
@@ -120,6 +123,7 @@ export function ToolActivity({
   data,
   activity = data?.activity,
   source = data?.seq,
+  preview = false,
   keepOpen = false,
   remember,
 }) {
@@ -142,6 +146,7 @@ export function ToolActivity({
           <ToolSection
             key={b.index}
             tools={b.tools}
+            preview={preview && b === blocks.at(-1)}
             keepOpen={keepOpen === b.index}
             remember={(open) => remember?.(open ? b.index : null)}
           />
@@ -165,12 +170,26 @@ export function ToolActivity({
   )
 }
 
-export const HistoryActivity = React.memo(function HistoryActivity({ room, seq, onReveal }) {
-  const [open, show] = useState(false),
-    [detail, set] = useState(null),
+export const HistoryActivity = React.memo(function HistoryActivity({
+  room,
+  seq,
+  onReveal,
+  live,
+  expanded,
+  anchor,
+}) {
+  const [choice, show] = useState(null),
+    [saved, set] = useState(null),
     [busy, wait] = useState(false),
     [error, fail] = useState('')
   const section = React.useRef()
+  const automatic = !!live?.steps?.length
+  const detail = automatic ? live : saved
+  const open = choice ?? automatic
+  // Keep a turn the reader expanded when the next turn takes over.
+  React.useEffect(() => {
+    if (choice && automatic) set(live)
+  }, [choice, automatic, live])
   async function load() {
     wait(true)
     fail('')
@@ -189,8 +208,8 @@ export const HistoryActivity = React.memo(function HistoryActivity({ room, seq, 
       (detail.steps.length ? '查看过程' : '没有过程记录')
     : '查看过程'
   React.useLayoutEffect(() => {
-    if (open && (detail || error)) onReveal(section.current)
-  }, [open, detail, error, onReveal])
+    if (!automatic && open && (detail || error)) onReveal(section.current)
+  }, [open, automatic, detail, error, onReveal])
   return (
     <div className="history-activity" ref={section}>
       <div>
@@ -203,10 +222,10 @@ export const HistoryActivity = React.memo(function HistoryActivity({ room, seq, 
           }}
         >
           <SquareTerminal size={16} />
-          {busy ? '正在读取过程…' : label}
+          {!automatic && busy ? '正在读取过程…' : label}
           <ChevronDown size={14} />
         </button>
-        {open && !busy && (
+        {open && !automatic && !busy && (
           <button aria-label="重新读取运行过程" title="重新读取运行过程" onClick={load}>
             <RefreshCw size={14} />
           </button>
@@ -214,8 +233,22 @@ export const HistoryActivity = React.memo(function HistoryActivity({ room, seq, 
       </div>
       {open && (
         <>
-          {error && <small role="alert">{error}</small>}
-          {detail && <ToolActivity source={seq} activity={detail} />}
+          {!automatic && error && <small role="alert">{error}</small>}
+          {detail && (
+            <ToolActivity
+              source={seq}
+              activity={detail}
+              preview={automatic}
+              keepOpen={automatic && expanded.current?.anchor === anchor ? expanded.current.index : false}
+              remember={
+                automatic
+                  ? (index) => {
+                      expanded.current = { anchor, index }
+                    }
+                  : undefined
+              }
+            />
+          )}
         </>
       )}
     </div>

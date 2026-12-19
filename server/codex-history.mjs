@@ -1,5 +1,8 @@
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { fileVersion } from './history-files.mjs'
 import { importedPrompt } from './imported.mjs'
-import { check } from './store.mjs'
+import { check, hash } from './store.mjs'
 import { appServer } from './codex.mjs'
 import { toolLog } from './tools.mjs'
 const title = (t) =>
@@ -78,11 +81,20 @@ export function visibleTurns(turns) {
     }),
   )
 }
-export async function readCodex(project, id, archived = false) {
-  return appServer(async (call) => {
+export async function readCodex(project, id, archived = false, follow, run = appServer) {
+  return run(async (call) => {
     const response = await list(call, project.path, [id], undefined, archived)
     const t = response.data.find((t) => t.id === id && visibleThread(t, project.path))
     check(t, '这条对话不属于当前项目或已归档', 404)
+    // A path returned by the verified thread is only a change hint. All
+    // message and item reads still go through the read-only App Server APIs.
+    let file, head, activity, native
+    if (
+      follow &&
+      t.path?.startsWith(join(homedir(), '.codex', 'sessions') + '/') &&
+      t.path.endsWith('-' + id + '.jsonl')
+    )
+      file = await fileVersion(t.path)
     let cursor,
       messages = []
     const seen = new Set()
@@ -90,16 +102,40 @@ export async function readCodex(project, id, archived = false) {
       const recent = await call('thread/turns/list', {
         threadId: t.id,
         limit: 50,
+        deferImages: true,
         itemsView: 'summary',
         sortDirection: 'desc',
         cursor,
       })
-      messages = visibleTurns(recent.data.reverse()).concat(messages)
+      const latest = recent.data[0]
+      const page = visibleTurns(recent.data.reverse())
+      if (follow && !cursor && page.length && latest) {
+        native = {
+          title: title(t),
+          turn: latest.id,
+          ended: !!latest.completedAt && ['interrupted', 'failed'].includes(latest.status),
+        }
+        head = hash(JSON.stringify([latest.id, page]))
+        const last = page.at(-1)
+        const pending = last.author === 'me'
+        if (
+          pending ||
+          follow.last?.author !== last.author ||
+          last.at !== follow.last?.at ||
+          last.body !== follow.last?.body
+        ) {
+          activity = await turnSteps(call, t.id, { turn: latest, offset: 0 }, true, pending)
+        }
+        // No visible message changed since the last verified snapshot.
+        if (head === follow.head) return { file, head, activity, native }
+      }
+      messages = page.concat(messages)
       cursor = recent.nextCursor
       if (seen.has(cursor)) break
       seen.add(cursor)
     } while (cursor && messages.length < 2000 && seen.size < 40)
     return {
+      ...(follow ? { file, head, activity, native } : {}),
       title: title(t),
       agent: 'codex',
       model: t.model,
@@ -167,69 +203,77 @@ export async function codexActivity(project, origin, target, run = appServer) {
         visited.add(cursor)
       } while (visited.size < 40)
       check(found, '无法对应原会话中的消息，保留本地记录', 404)
-      const turnId = found.turn.id
-      const log = toolLog(Date.now, () => {})
-      const consume = (item) => {
-        if (!item) return
-        if (item.type === 'agentMessage' && item.phase !== 'commentary') return
-        log.codex(item, !['inProgress', 'running', 'pending'].includes(item.status))
-      }
-      let next,
-        limited = false
-      const seen = new Set()
-      do {
-        let page
-        try {
-          page = await call('thread/items/list', {
-            threadId,
-            turnId,
-            limit: 150,
-            deferImages: true,
-            deferOutput: { commandExecution: true, mcpToolCall: true },
-            cursor: next,
-            sortDirection: 'asc',
-          })
-        } catch (error) {
-          // The legacy store has no item pagination. Position the cursor
-          // using summaries so we still read only this one full turn.
-          if (next) throw error
-          let start = found.cursor
-          if (found.offset) {
-            const previous = await call('thread/turns/list', {
-              threadId,
-              limit: found.offset,
-              itemsView: 'summary',
-              sortDirection: 'desc',
-              cursor: start,
-            })
-            start = previous.nextCursor
-            check(start, '原会话已变化，请重新展开', 409)
-          }
-          const selected = await call('thread/turns/list', {
-            threadId,
-            limit: 1,
-            itemsView: 'full',
-            sortDirection: 'desc',
-            cursor: start,
-          })
-          check(selected.data[0]?.id === turnId, '原会话已变化，请重新展开', 409)
-          for (const item of selected.data[0].items) consume(item)
-          break
-        }
-        for (const record of page.data) {
-          check(record.turnId === turnId, '原会话已变化，请重新展开', 409)
-          consume(record.item)
-        }
-        next = page.nextCursor
-        if (!next) break
-        if (seen.has(next) || seen.size >= 49) {
-          limited = true
-          break
-        }
-        seen.add(next)
-      } while (next)
-      return { ...(log.timeline(true) || { steps: [] }), limited }
+      return turnSteps(call, threadId, found)
     },
     { timeout: 30000 },
   )
+}
+
+async function turnSteps(call, threadId, found, latest = false, pending = false) {
+  const turnId = found.turn.id
+  const log = toolLog(Date.now, () => {})
+  const consume = (item) => {
+    if (!item) return
+    if (item.type === 'agentMessage' && item.phase !== 'commentary') return
+    log.codex(item, !['inProgress', 'running', 'pending'].includes(item.status))
+  }
+  // For live tasks, page backwards so the cap always includes the newest commands.
+  const pages = []
+  let next,
+    limited = false
+  const seen = new Set()
+  do {
+    let page
+    try {
+      page = await call('thread/items/list', {
+        threadId,
+        turnId,
+        limit: 150,
+        deferImages: true,
+        deferOutput: { commandExecution: true, mcpToolCall: true },
+        cursor: next,
+        sortDirection: latest ? 'desc' : 'asc',
+      })
+    } catch (error) {
+      // The legacy store has no item pagination. Position the cursor
+      // using summaries so we still read only this one full turn.
+      if (next) throw error
+      let start = found.cursor
+      if (found.offset) {
+        const previous = await call('thread/turns/list', {
+          threadId,
+          limit: found.offset,
+          itemsView: 'summary',
+          sortDirection: 'desc',
+          cursor: start,
+        })
+        start = previous.nextCursor
+        check(start, '原会话已变化，请重新展开', 409)
+      }
+      const selected = await call('thread/turns/list', {
+        threadId,
+        limit: 1,
+        itemsView: 'full',
+        sortDirection: 'desc',
+        cursor: start,
+      })
+      check(selected.data[0]?.id === turnId, '原会话已变化，请重新展开', 409)
+      for (const item of selected.data[0].items) consume(item)
+      break
+    }
+    for (const record of page.data) {
+      check(record.turnId === turnId, '原会话已变化，请重新展开', 409)
+      if (!latest) consume(record.item)
+    }
+    if (latest) pages.push(page.data)
+    next = page.nextCursor
+    if (!next) break
+    if (seen.has(next) || seen.size >= (latest ? 5 : 49)) {
+      limited = true
+      break
+    }
+    seen.add(next)
+  } while (next)
+  for (const page of pages.reverse()) for (const record of page.reverse()) consume(record.item)
+  return { ...(log.timeline(!pending) || { steps: [] }), limited }
 }

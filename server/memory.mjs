@@ -60,7 +60,7 @@ export async function memoryInstalled(home = homedir()) {
 }
 async function connect(home, project) {
   const command = await binary(home)
-  const client = new Client({ name: 'ok-harness', version: '0.5.1' })
+  const client = new Client({ name: 'ok-harness', version: '0.6.0' })
   const transport = new StdioClientTransport({
     command,
     args: ['mcp', '--project', project.name],

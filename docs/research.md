@@ -16,7 +16,7 @@
 | [orca-bridge](https://github.com/aa2246740/orca-bridge) | 2 | 未见可确认的复用许可证，只研究网络边界，不复制代码。 |
 | [grokbot-gateway](https://github.com/robzilla1738/grokbot-gateway) | 11 | 依赖非公开接口，未采用。 |
 
-前端直接使用 React、Lucide、react-markdown 和 remark-gfm。禁用远程图片和原始 HTML。依赖版本及许可元数据见 package-lock.json。项目不分发 Orca、其他 Agent 或其品牌素材。
+前端直接使用 React、Lucide、react-markdown 和 remark-gfm。禁用远程图片和原始 HTML。依赖版本及许可元数据见 package-lock.json。项目不分发 Orca 或其他 Agent 程序。静态图标的来源和许可见本页的 0.5.2 记录。
 
 ## 0.3.0 新增复用
 
@@ -40,3 +40,9 @@ Codex 使用[本机 App Server](https://developers.openai.com/codex/app-server/)
 [Codex App Server](https://developers.openai.com/codex/app-server/) 的历史摘要用于常规导入。只在展开过程时按轮查询可见事件。Orca 的 [AgentReadEntry](https://github.com/stablyai/orca/blob/main/src/shared/agent-conversations/agent-conversation-contracts.ts) 可以只提供工具名称和状态。模型切换参考 [Orca 的会话生命周期](https://github.com/stablyai/orca/blob/main/src/shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch.ts)。本项目只在切换或重新建立上下文时按需向另一成员传入可见材料。
 
 Claude Code 由用户自己安装和授权，调用方式见[官方 CLI 参考](https://code.claude.com/docs/en/cli-reference)。仓库和本机构建均不包含该客户端。第三方连接、使用要求和限制见[连接说明](connections.md)。
+
+## 0.5.2 本机跟随与图标
+
+2026-12-19 UTC 核对。Codex 通过独立的 App Server 读取当前项目的会话摘要和最近一轮公开事件。只对客户端返回的对应记录检查文件变化，不恢复原线程。Antigravity 按工作区核验本地索引和可见日志。两者均在本机窗口按需轮询，过程详情不写入问答或用量事件。
+
+模型菜单和成员头像使用 [Lobe Icons](https://github.com/lobehub/lobe-icons) 1.107.0 的静态 SVG。[来源和许可](../vendor/agent-icons/README.md) 与图标一起保留，应用无需访问外部图标服务。

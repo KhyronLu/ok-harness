@@ -1,16 +1,11 @@
 import React from 'react'
-import {
-  UserRound,
-  CodeXml,
-  Bot,
-  Sparkle,
-  AudioLines,
-  Orbit,
-  MessagesSquare,
-  X,
-  Check,
-  Copy,
-} from 'lucide-react'
+import { UserRound, Bot, Orbit, X, Check, Copy } from 'lucide-react'
+import codex from '../vendor/agent-icons/codex.svg?inline'
+import antigravity from '../vendor/agent-icons/antigravity.svg?inline'
+import dsh from '../vendor/agent-icons/deepseek.svg?inline'
+import workbuddy from '../vendor/agent-icons/workbuddy.svg?inline'
+import claude from '../vendor/agent-icons/claude.svg?inline'
+import claudeCode from '../vendor/agent-icons/claudecode.svg?inline'
 import Markdown, { defaultUrlTransform } from 'react-markdown'
 import gfm from 'remark-gfm'
 export const time = (ms) =>
@@ -43,8 +38,9 @@ export const labels = {
   sending: '通知中',
   manual: '等待手动回复',
 }
-export async function api(op, params = {}) {
+export async function api(op, params = {}, signal) {
   const response = await fetch('/api/' + op, {
+    signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-OKH': '1' },
     body: JSON.stringify(params),
@@ -53,22 +49,24 @@ export async function api(op, params = {}) {
   if (!response.ok) throw Object.assign(new Error(data.error), { status: response.status })
   return data
 }
+const marks = new Map(
+  Object.entries({
+    codex,
+    antigravity,
+    dsh,
+    workbuddy,
+    claude,
+    'claude-history': claude,
+    'claude-code': claudeCode,
+  }),
+)
 export function Avatar({ id }) {
-  const Icon =
-    {
-      me: UserRound,
-      antigravity: Sparkle,
-      codex: Bot,
-      dsh: AudioLines,
-      workbuddy: MessagesSquare,
-      grok: Orbit,
-      'grok-local': Orbit,
-      claude: MessagesSquare,
-      'claude-code': CodeXml,
-    }[id.split(':')[0]] || Bot
+  const name = id.split(':')[0]
+  const mark = marks.get(name)
+  const Icon = name === 'me' ? UserRound : ['grok', 'grok-local'].includes(name) ? Orbit : Bot
   return (
-    <span className={'avatar ' + id.split(':')[0]}>
-      <Icon size={23} strokeWidth={1.65} />
+    <span className={'avatar ' + name}>
+      {mark ? <img alt="" draggable={false} src={mark} /> : <Icon size={23} strokeWidth={1.65} />}
     </span>
   )
 }

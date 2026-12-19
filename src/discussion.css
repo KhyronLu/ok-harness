@@ -642,3 +642,18 @@ dialog:has(.group-form, .persona-form) header {
 .tool-activity:has([data-state='running']) summary svg:first-child {
   color: var(--accent);
 }
+.tool-activity .command-preview {
+  font: 12px/1.5 ui-monospace, monospace;
+  max-width: min(38ch, 100%);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--secondary);
+}
+.origin.row .follow-status {
+  gap: 4px;
+}
+.follow-status svg {
+  width: 13px;
+  height: 13px;
+}

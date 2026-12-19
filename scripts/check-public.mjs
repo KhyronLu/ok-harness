@@ -16,7 +16,7 @@ const rules = [
   ],
   [
     'web credential',
-    /(?:eyJ[\w-]{9,}\.eyJ[\w-]{8,}\.[\w-]{8,}|(?:https?|ssh):\/\/[^/\s:@]+:[^/\s@]+@|Bearer\s+[a-z0-9_+./=-]{20,}|(?:__Host-)?okh=[\w-]{24,}|127\.0\.0\.1:\d+\/#[\w-]{24,})/i,
+    /(?:eyJ[\w-]{9,}\.eyJ[\w-]{8,}\.[\w-]{8,}|(?:https?|ssh):\/\/[^/\s:@]+:[^/\s@]+@|Bearer\s+[a-z0-9_+./=-]{20,}|(?:__Host-)?okhp?=[\w-]{24,}|\/phone\/#[\w-]{24,}|127\.0\.0\.1:\d+\/#[\w-]{24,})/i,
   ],
   [
     'literal credential',
@@ -33,7 +33,7 @@ export function problem(path, buf, mode = '100644') {
   if (buf.length > 6 * 1024 * 1024) return 'oversized file'
   if (buf.includes(0)) {
     if (
-      !/^(?:mac\/Icon|docs\/[a-z0-9-]+)\.png$/.test(path) ||
+      !/^(?:mac\/Icon|public\/phone\/icon|docs\/[a-z0-9-]+)\.png$/.test(path) ||
       buf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' ||
       buf.subarray(-8).toString('hex') !== '49454e44ae426082'
     )

@@ -1,0 +1,82 @@
+import { readCodex } from './codex-history.mjs'
+import { readDesktop } from './desktop-history.mjs'
+import { fileVersion } from './history-files.mjs'
+import { mirror, syncHistory } from './projects.mjs'
+import { check, hash } from './store.mjs'
+
+export function nativeSnapshot(project, origin, follow) {
+  if (origin.source === 'codex') return readCodex(project, origin.id, false, follow)
+  return readDesktop('antigravity', project, origin.id, false, undefined, follow)
+}
+
+// Demand driven: no background watchers, spawned models or subscriptions left
+// alive after closing a view. Multiple local windows share the same in-flight read.
+export function historyFollower(s, read = nativeSnapshot, now = Date.now) {
+  const cache = new Map()
+  const running = new Map()
+  async function refresh(project, id) {
+    const origin = mirror(s, project, id)
+    check(
+      !origin.archived &&
+        typeof origin.id === 'string' &&
+        /^[a-zA-Z0-9-]{8,80}$/.test(origin.id) &&
+        ['codex', 'antigravity'].includes(origin.source),
+      '仅可跟随本项目未归档的原会话',
+      403,
+    )
+    const key = JSON.stringify([project.path, origin.source, origin.id])
+    const entry = cache.get(id)
+    const last = s.db
+      .prepare('SELECT author,body,at FROM msgs WHERE room=? ORDER BY seq DESC LIMIT 1')
+      .get(id)
+    const prior = entry?.key === key && entry.result.through === origin.through ? entry : null
+    if (prior) {
+      const age = now() - prior.checked
+      // Also revalidate periodically for rotation, archive, or a switch
+      // between Antigravity's full and abbreviated transcripts.
+      if (
+        age < 850 ||
+        (prior.file && age < 30000 && (await fileVersion(prior.file.path))?.version === prior.file.version)
+      ) {
+        return prior.result
+      }
+    }
+    let record
+    const { added } = await syncHistory(s, project, id, async () => {
+      record = await read(project, origin, { last, head: prior?.head })
+      return record
+    })
+    const through = s.room(id).origin.through
+    const trailing = record.trailing
+    const pending = (record.messages?.at(-1) ?? last)?.author === 'me'
+    const activity = pending || added ? record.activity : prior?.result.activity
+    const version = hash(JSON.stringify([through, pending, activity, trailing]))
+    const result = {
+      through,
+      pending: !record.native?.ended && (pending || !!trailing),
+      activity,
+      trailing,
+      version,
+      native: record.native,
+    }
+    cache.delete(id)
+    cache.set(id, { key, checked: now(), file: record.file, head: record.head, result })
+    if (cache.size > 8) cache.delete(cache.keys().next().value)
+    return result
+  }
+  return async (project, id, version, internal = false) => {
+    if (!running.has(id))
+      running.set(
+        id,
+        refresh(project, id).finally(() => running.delete(id)),
+      )
+    const result = await running.get(id)
+    // Recheck after asynchronous reads, including cache hits.
+    check(mirror(s, project, id).through === result.through, '会话已变化，请重试', 409)
+    const { native, ...visible } = result
+    if (internal) return result
+    return version === result.version
+      ? { unchanged: true, through: result.through, pending: result.pending }
+      : visible
+  }
+}

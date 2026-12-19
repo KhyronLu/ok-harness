@@ -398,6 +398,11 @@ nav .avatar {
   width: 18px;
   height: 18px;
 }
+.avatar img {
+  width: min(100%, 23px);
+  height: min(100%, 23px);
+  object-fit: contain;
+}
 nav .avatar svg {
   width: 19px;
   height: 19px;

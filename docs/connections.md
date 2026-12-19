@@ -1,6 +1,6 @@
 # 连接外部服务
 
-默认只有本机可以访问，两项服务分别绑定回环地址。所有能配对到界面的设备都具有本机项目操作能力。MCP 客户端仅操作受邀记录。两个服务共享同一个本地 SQLite 文件，不要把数据库放在网络盘上。
+桌面与 MCP 服务默认只绑定本机回环地址。配对完整桌面界面的设备具有部分项目操作能力。手机扫码使用独立的入口，默认关闭且逐条授权，见[手机连接](phone.md)。MCP 客户端仅操作受邀记录。两个服务共享同一个本地 SQLite 文件，不要把数据库放在网络盘上。
 
 ## Orca 和本机 Agent
 
@@ -17,7 +17,7 @@
 ## Grok Bot 本机直连
 
 1. 在 Mac 上打开 Grok Bot，保留一个可见的聊天窗口。首次使用先从应用设置检测。若系统提示，给实际启动服务的应用或终端授予辅助功能访问。重签名后系统可能要求重新授权。
-2. 从设置中读取可见的 Bot 名称，检查并选择目标。界面层级变化、未登录、窗口不唯一、会话切走、输入框有草稿或正在生成时会停止发送。
+2. 若 Grok Bot 正在预览内容，在左栏点带「预览中」的上次连接，选择「返回聊天并重连」。后台检测不会自动关闭预览。然后从设置中读取可见的 Bot 名称，检查并选择目标。界面层级变化、未登录、窗口不唯一、会话切走、输入框有草稿或正在生成时会停止发送。
 3. 消息会出现在 Grok Bot 当前会话中。相关 Harness 房间之间并不隔离同一个 Bot 窗口的上文。请为敏感项目使用单独的 Bot。会议会发送最近讨论，发送前确认可以共享。
 4. 发送超时后先点「读取回复」。系统只检查原窗口中新出现且匹配这次发送的回复。无法确认发送状态时，请先在 Grok Bot 核对再操作。取消等待不会撤回消息或终止对方生成。
 
@@ -52,7 +52,23 @@ HTTP 200 仅将通知标为已接受。真正的发言必须来自 meeting_post�
 
 ## Tailscale 私有访问
 
-两台设备需登录同一 tailnet 并限制访问设备。先确认 `tailscale status` 和 `tailscale serve status`。避免覆盖已有服务。在未运行后台实例时，以 `OKH_TAIL_HOST=你的完整机器域名.ts.net npm start` 启动，机器域名须与 Serve 的 HTTPS Host 完全一致。按 [Serve 文档](https://tailscale.com/docs/reference/tailscale-cli/serve) 在空闲的默认 HTTPS 入口使用 `tailscale serve --bg http://127.0.0.1:43127`。从另一台设备打开 Serve 显示的 HTTPS 地址，再输入本机生成的一次性码。禁用 Funnel，不将界面映射至公网。此模式下 Cookie 标记为 Secure。
+下述方式用于远程访问完整桌面界面。局域网扫码请使用独立的[手机入口](phone.md)，无需配置 Tailscale。使用 Tailscale 时，手机和 Mac 可以使用不同 Wi-Fi，也可以让手机走蜂窝网络。Mac 需要保持联网、唤醒，且 Harness 服务在运行。
+
+**先选访问方式**。要查看命令、跟随 Codex 和 Antigravity 原会话或给纯本机项目发言，可用自己信任的远程桌面控制 Mac。远程桌面能操作整台电脑，仅用于本人的可信设备。要向正在运行的原任务补充指示，请打开对应的原客户端。Harness 内续写会保存在 Harness。
+
+**通过 Tailscale 访问完整桌面界面**　配对后能阅读已保存的会话和任务，在普通无项目单聊等允许远程发言的对话中发送消息、看流式回复。Mac 上打开的原会话同步进 Harness 后，手机可读到已保存的新消息。此入口不能主动跟随原会话、展开本机执行明细、操作 Claude Code 或向仅本机项目单聊发起请求。配对还允许操作部分任务，只给自己的设备使用。
+
+1. 在 [Mac 和手机安装 Tailscale](https://tailscale.com/download)，加入同一私有网络，用访问规则把 Mac 的 HTTPS 入口限制给受信设备。在 Mac 终端检查 `tailscale status`、`tailscale serve status` 和 `tailscale funnel status`。若已有服务占用默认 HTTPS 入口或已开启公网转发，先核对配置，避免覆盖或公开服务。
+2. 在默认 HTTPS 入口空闲时，按 [Serve 文档](https://tailscale.com/docs/reference/tailscale-cli/serve) 运行 `tailscale serve --bg http://127.0.0.1:43127`。如有提示，按指引启用 HTTPS。只使用私有 Serve，不开 Funnel 或路由器端口映射。
+3. 记下 Serve 输出的 HTTPS 地址。等 Harness 空闲，在项目根目录执行下面两行，将示例域名替换为实际域名，不含协议、端口和末尾斜杠。停止失败时先等待任务完成。已有后台实例会沿用旧配置。
+
+   ```sh
+   npm run stop
+   OKH_TAIL_HOST=mac.example.ts.net npm start
+   ```
+
+4. 保持终端运行。在 Mac 的 Harness「设置」里点「生成配对码」。手机保持 Tailscale 已连接，打开第 2 步的完整 HTTPS 地址，在 5 分钟内输入一次性配对码。不要把配对码放进网址或聊天。首次验证可关闭手机 Wi‑Fi，用流量在无项目单聊中试发短消息，正常发送会消耗相应的模型额度。
+5. 停止此专用入口可执行 `tailscale serve --https=443 off` 并检查 `tailscale serve status`。Serve 后台配置会保留，Harness 重启时需要重新指定 `OKH_TAIL_HOST`。若设备遗失，可在 Mac 上执行 `npm run revoke` 撤销所有浏览器配对及未使用的配对码，并从私有网络移除设备。
 
 需要远程使用 Orca 终端时，另按 [Remote Orca Server](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/remote-servers.mdx) 选择 Tailscale 地址，在受信设备完成独立配对。该访问链接与本应用配对码和 MCP 令牌均不通用。
 

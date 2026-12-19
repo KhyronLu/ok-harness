@@ -13,6 +13,8 @@ import {
   Check,
   ShieldCheck,
 } from 'lucide-react'
+import { PhoneSettings } from './phone-settings'
+import { Smartphone } from 'lucide-react'
 import { Execution, methodFor } from './collaboration'
 import {
   Button,
@@ -30,10 +32,12 @@ import {
 export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, project, select, toast }) {
   const { type, item } = modal
   React.useEffect(() => {
-    if (type !== 'settings' || !['claude', 'orca'].includes(item)) return
+    if (type !== 'settings' || !['claude', 'orca', 'grok'].includes(item)) return
     const handle = requestAnimationFrame(() =>
       document
-        .querySelector(item === 'claude' ? '.code-connection' : '.orca-connection')
+        .querySelector(
+          item === 'claude' ? '.code-connection' : item === 'grok' ? '.grok-connection' : '.orca-connection',
+        )
         ?.scrollIntoView({ block: 'center' }),
     )
     return () => cancelAnimationFrame(handle)
@@ -172,6 +176,7 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
     invite: '邀请成员',
     persona: item ? '编辑本地 Bot' : '新建本地 Bot',
     settings: '设置',
+    phone: '手机连接',
     task: '添加任务',
     close: r?.group ? '结束群聊' : '结束会议',
     minutes: '编辑纪要',
@@ -592,6 +597,7 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
             <textarea name="body" required placeholder="向任务参与者发送消息" />
           </>
         )}
+        {type === 'phone' && data.local && <PhoneSettings key={r?.id} id={r?.id} />}
         {type === 'settings' && (
           <>
             <label>
@@ -613,6 +619,11 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
                 ))}
               </div>
             </label>
+            {data.local && (
+              <Button icon={Smartphone} onClick={() => show({ type: 'phone' })}>
+                手机连接
+              </Button>
+            )}
             <label>
               选中消息时
               <select
@@ -728,7 +739,7 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
               </div>
             )}
             {data.desktop && (
-              <div className="desktop-connection">
+              <div className="desktop-connection grok-connection">
                 <div className="row">
                   <b>Grok Bot · 本机直连</b>
                   <Button disabled={busy} icon={RefreshCw} onClick={() => invoke('desktop')}>
@@ -777,7 +788,17 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
                       </Button>
                     </div>
                   ))}
+                {data.desktop.previous && <small>上次连接 · {data.desktop.previous}</small>}
                 <small>{data.desktop.message}</small>
+                {data.desktop.code === 'preview' && (
+                  <Button
+                    className="outline"
+                    disabled={busy}
+                    onClick={() => invoke('desktop', { back: true })}
+                  >
+                    返回聊天并重连
+                  </Button>
+                )}
                 {data.desktop.code === 'access' && (
                   <Button
                     className="outline"

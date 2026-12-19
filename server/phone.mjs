@@ -1,0 +1,355 @@
+import { check, hash, line, secret, uid } from './store.mjs'
+import { mirror, verifyProject } from './projects.mjs'
+import { presentMessage } from './imported.mjs'
+import { bridge, target } from './phone-bridge.mjs'
+import { phoneListener } from './phone-listener.mjs'
+import { push, pushKey, subscription } from './phone-push.mjs'
+
+export function phones(
+  s,
+  dist,
+  e,
+  follow,
+  { control = bridge, sendPush = push, now = Date.now, ...options } = {},
+) {
+  const listener = phoneListener(s, dist, remote, options)
+  const busy = new Set()
+  const stopped = new Map()
+  let invite,
+    pending,
+    timer,
+    ticking = false
+  function clean() {
+    s.db
+      .prepare(
+        "DELETE FROM records WHERE (k GLOB 'phone:*' AND json_extract(v,'$.expires')<=?) OR (k GLOB 'phone-action:*' AND json_extract(v,'$.at')<?)",
+      )
+      .run(now(), now() - 30 * 86400000)
+  }
+  const devices = () => s.list('phone:').filter((d) => d?.expires > now())
+  const last = s.db.prepare('SELECT seq,author,at FROM msgs WHERE room=? ORDER BY seq DESC LIMIT 1')
+  const erase = (key) => s.db.prepare('DELETE FROM records WHERE k=?').run('phone:' + key)
+  const device = (key, host) => {
+    const d = s.get('phone:' + key)
+    check(
+      d && d.expires > now() && d.host === host && listener.info?.host === host,
+      '配对已失效，请重新扫码',
+      401,
+    )
+    return d
+  }
+  function scope(id) {
+    const r = s.room(id),
+      member = r.members[0]
+    check(
+      r.kind === 'chat' &&
+        !r.sideOf &&
+        !r.handoff &&
+        r.members.length === 1 &&
+        ['codex', 'antigravity'].includes(member),
+      '请先选择 Codex 或 Antigravity 单聊',
+    )
+    const project = e.project(r.project)
+    check(!r.project || project?.path, '项目未连接', 409)
+    const original =
+      r.origin?.source === member &&
+      r.origin.through === last.get(id)?.seq &&
+      !Object.keys(r.sessions).length &&
+      !r.active &&
+      !r.queue.length
+    check(!original || !r.origin.archived, '归档对话无法实时跟随')
+    // Lock each grant to the reviewed route. A desktop handoff or local
+    // continuation invalidates a grant rather than redirecting a phone message.
+    const route = original ? 'native' : r.project && !project.localOnly ? 'orca' : 'harness'
+    return {
+      id,
+      member,
+      route,
+      signature: hash(JSON.stringify([member, route, r.project, project?.path, r.origin?.id])),
+    }
+  }
+  function valid(g) {
+    check(g && scope(g.id).signature === g.signature, '对话成员或接续方式已变化，请在 Mac 重新授权', 409)
+    return g
+  }
+  function grant(id, write) {
+    const g = scope(id)
+    return { ...g, write: write === true && g.route !== 'orca', seen: last.get(id)?.seq || 0 }
+  }
+  function view(g) {
+    const r = s.room(g.id)
+    return { id: g.id, topic: r.topic, member: g.member, route: g.route, write: g.write }
+  }
+  async function snapshot(g) {
+    valid(g)
+    const project = e.project(s.room(g.id).project)
+    if (project?.localOnly) await verifyProject(s, project)
+    let snap
+    if (g.route === 'native') {
+      check(follow, '自动同步未就绪', 503)
+      snap = await follow(project, g.id, undefined, true)
+    }
+    valid(g)
+    const r = s.room(g.id),
+      end = last.get(g.id)
+    const interrupted = snap && (snap.native?.ended || (stopped.has(g.id) && stopped.get(g.id) === end?.seq))
+    const active = snap ? !!snap.pending && !interrupted : !!(r.active || r.queue.length)
+    const token = hash(JSON.stringify([g.signature, active, r.turn, r.state, end?.seq, snap?.native?.turn]))
+    const activity =
+      snap?.trailing || (snap ? snap.activity : active ? e.activities.get(g.id)?.members?.[g.member] : null)
+    const partial = active ? e.partials.get(g.id) : null
+    const status = active
+      ? 'running'
+      : r.state === 'paused'
+        ? 'paused'
+        : interrupted
+          ? 'stopped'
+          : end?.author === g.member
+            ? 'done'
+            : 'idle'
+    return { r, snap, end, token, status, active, activity, partial }
+  }
+  function rows(r, before) {
+    const ids = s.db
+      .prepare('SELECT seq FROM msgs WHERE room=? AND seq<? ORDER BY seq DESC LIMIT 21')
+      .all(r.id, before || Number.MAX_SAFE_INTEGER)
+    const count = Math.min(20, ids.length)
+    const messages = count
+      ? s.read(r.id, ids[count - 1].seq - 1, count).map((m) => {
+          const { seq, author, body, at } = presentMessage(r, m)
+          return { seq, author, body, at, activity: m.hasActivity ? s.get('activity:' + seq) : undefined }
+        })
+      : []
+    return { messages, more: ids.length > count }
+  }
+  async function remote(op, a, key, host, relay) {
+    if (op === 'pair') {
+      check(
+        invite && invite.expires > now() && typeof a.token === 'string' && hash(a.token) === invite.hash,
+        '二维码已使用或过期，请重新生成',
+        401,
+      )
+      const { g, expires } = invite
+      invite = null
+      pending = { key, g: valid(g), host, expires, code: secret().slice(0, 6).toUpperCase() }
+      return { code: pending.code }
+    }
+    if (op === 'list' && pending?.key === key && pending.expires > now()) return { code: pending.code }
+    const d = device(key, host)
+    if (op === 'list')
+      return { rooms: d.grants.map(view), push: relay ? pushKey(s) : null, subscribed: !!d.sub }
+    if (op === 'leave') {
+      erase(key)
+      return { ok: true }
+    }
+    if (op === 'notify') {
+      check(relay, '局域网使用页面内提醒', 403)
+      d.sub = a.sub ? subscription(a.sub) : null
+      for (const g of d.grants) g.seen = last.get(g.id)?.seq || 0
+      s.set('phone:' + key, d)
+      return { ok: true }
+    }
+    const auth = () => {
+      const g = device(key, host).grants.find((x) => x.id === a.id)
+      check(g, '未授权此对话', 403)
+      return valid(g)
+    }
+    const g = auth()
+    if (op === 'older') {
+      check(Number.isSafeInteger(a.before) && a.before > 0)
+      return rows(s.room(g.id), a.before)
+    }
+    if (op === 'read') {
+      const { r, snap, token, status, activity, partial, end } = await snapshot(g)
+      auth()
+      const rev = hash(
+        JSON.stringify([
+          token,
+          snap?.version,
+          partial,
+          e.activities.get(g.id)?.revision,
+          r.topic,
+          g.write,
+          status,
+        ]),
+      )
+      if (a.rev === rev) return { unchanged: true }
+      const seq = end?.seq || 0
+      return { ...view(g), rev, token, status, seq, activity, partial, ...(a.seq === seq ? {} : rows(r)) }
+    }
+    check(['send', 'stop'].includes(op) && g.write, '这台手机仅可查看', 403)
+    const request = line(a.key, 80)
+    check(/^[\w-]{16,80}$/.test(request))
+    const body = op === 'send' ? line(a.text, 6000) : ''
+    const receipt = 'phone-action:' + hash(JSON.stringify([d.id, g.id, request]))
+    const intent = hash(JSON.stringify([op, body, a.token]))
+    const old = s.get(receipt)
+    if (old) {
+      check(old.intent === intent && old.result, '已提交过该操作，请先核对原对话', 409)
+      return old.result
+    }
+    check(!busy.has(g.id) && !busy.has('native'), '正在处理其他操作，请稍候', 409)
+    busy.add(g.id)
+    if (g.route === 'native') busy.add('native')
+    try {
+      const { r, snap, token, active } = await snapshot(g)
+      check(auth().write && a.token === token, '对话已更新，请确认后再操作', 409)
+      if (op === 'stop') check(active, '该任务已结束', 409)
+      s.set(receipt, { intent, at: now() })
+      let result
+      if (g.route === 'native') {
+        const origin = mirror(s, e.project(r.project), g.id)
+        check(origin.through === snap.through, '原对话已变化', 409)
+        const outcome = await control({ ...target(s, r, snap), command: op, text: body })
+        if (outcome === 'stopped') stopped.set(g.id, origin.through)
+        result = { outcome }
+      } else {
+        check(g.route === 'harness' && !r.switchFrom && r.state === 'open', '请在 Mac 处理当前状态', 409)
+        check(
+          op === 'stop' || (!r.requestAccess && !r.hasFiles),
+          '本轮带有临时权限或附件，请等回复后发送',
+          409,
+        )
+        // Only an exact, previously approved direct chat. Never forward caller
+        // options for models, files, permissions, projects, shell or tools.
+        e.action(
+          op === 'send' ? 'post' : 'stop',
+          { id: r.id, body, expectedMember: g.member },
+          { local: true },
+        )
+        result = { outcome: op === 'stop' ? 'stopped' : active ? 'queued' : 'sent' }
+      }
+      s.set(receipt, { intent, at: now(), result })
+      return result
+    } finally {
+      busy.delete(g.id)
+      if (g.route === 'native') busy.delete('native')
+    }
+  }
+  // A phone on a local network never creates a push subscription or contacts
+  // any outside service. Only explicitly subscribed devices need background reads.
+  async function tick() {
+    if (ticking || !listener.info?.relay) return
+    ticking = true
+    try {
+      for (const d of devices().filter((d) => d.sub && d.host === listener.info?.host)) {
+        for (const item of d.grants) {
+          try {
+            const { status, end } = await snapshot(item)
+            if (status !== 'done' || !end || (item.member === 'antigravity' && now() - end.at < 8000))
+              continue
+            const current = device(d.key, d.host)
+            const g = current.grants.find((g) => g.id === item.id)
+            if (!g || !current.sub || g.seen >= end.seq) continue
+            await sendPush(s, current, { room: item.id, seq: end.seq })
+            const updated = device(d.key, d.host),
+              grant = updated.grants.find((g) => g.id === item.id)
+            if (grant) {
+              grant.seen = Math.max(grant.seen, end.seq)
+              s.set('phone:' + d.key, updated)
+            }
+          } catch (err) {
+            if ([404, 410].includes(err.statusCode)) {
+              const latest = s.get('phone:' + d.key)
+              if (latest) s.set('phone:' + d.key, { ...latest, sub: null })
+            }
+          }
+        }
+      }
+    } finally {
+      ticking = false
+    }
+  }
+  function stop() {
+    clearInterval(timer)
+    invite = pending = null
+    listener.stop()
+  }
+  async function admin(a) {
+    const id = a.room
+    switch (a.action) {
+      case 'start':
+        clean()
+        await listener.start(a.address)
+        if (listener.info.relay) timer = setInterval(() => void tick().catch(() => {}), 10000).unref()
+        break
+      case 'stop':
+        stop()
+        break
+      case 'invite': {
+        check(listener.info, '请先开启手机连接')
+        const token = secret()
+        pending = null
+        invite = { hash: hash(token), expires: now() + 300000, g: grant(id, a.write) }
+        return { url: 'https://' + listener.info.host + '/phone/#' + token, expires: invite.expires }
+      }
+      case 'cancel':
+        invite = pending = null
+        break
+      case 'approve': {
+        check(
+          pending &&
+            pending.code === a.code &&
+            pending.expires > now() &&
+            pending.host === listener.info?.host &&
+            pending.g.id === id,
+          '配对已失效',
+          409,
+        )
+        const { key, host, g } = pending
+        check(devices().length < 12, '请先移除不用的设备')
+        s.set('phone:' + key, { id: uid(), host, key, grants: [valid(g)], expires: now() + 30 * 86400000 })
+        pending = null
+        break
+      }
+      case 'share':
+      case 'revoke': {
+        const d = devices().find((d) => d.id === a.device)
+        check(d, '设备已失效', 404)
+        if (a.action === 'revoke') {
+          erase(d.key)
+          break
+        }
+        check(d.host === listener.info?.host, '请使用原配对入口', 409)
+        d.grants = d.grants.filter((x) => x.id !== id)
+        check(d.grants.length < 10, '每台设备最多关联 10 条对话')
+        d.grants.unshift(grant(id, a.write))
+        s.set('phone:' + d.key, d)
+        break
+      }
+      case 'access':
+        return { outcome: await control({ command: 'access' }) }
+      case 'probe': {
+        const g = scope(id)
+        check(g.route === 'native', '请先打开一条原会话')
+        const { r, snap } = await snapshot(g)
+        return { outcome: await control({ ...target(s, r, snap), command: 'probe' }) }
+      }
+      default:
+        check(a.action === 'status')
+    }
+    let room, reason
+    try {
+      room = view(scope(id))
+    } catch {
+      reason = '请先打开 Codex 或 Antigravity 单聊'
+    }
+    return {
+      ...listener.options(),
+      server: listener.info,
+      room,
+      reason,
+      pending: pending && pending.expires > now() ? { code: pending.code, room: view(pending.g) } : null,
+      devices: devices().map((d) => ({ id: d.id, expires: d.expires, rooms: d.grants.map(view) })),
+    }
+  }
+  return {
+    admin,
+    stop,
+    tick,
+    busy,
+    get port() {
+      return listener.port
+    },
+  }
+}

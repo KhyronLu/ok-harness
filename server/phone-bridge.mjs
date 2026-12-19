@@ -1,0 +1,87 @@
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { cleanEnv } from './runtime.mjs'
+import { check, hash } from './store.mjs'
+import { presentMessage } from './imported.mjs'
+
+const errors = {
+  access: '请在 Mac 的系统设置 → 隐私与安全性 → 辅助功能中允许 OK Harness，然后再检测。',
+  closed: '请先在 Mac 打开相应的原客户端。',
+  wrong: '无法确认原会话。请在 Mac 显示该对话和最近一次提问，避免切换窗口。',
+  editor: '找不到唯一的原会话输入框，请检查弹窗和客户端版本。',
+  idle: '原窗口没有可用的停止按钮，请查看原任务状态。',
+  draft: '原窗口还有草稿，请先在 Mac 处理。',
+  write: '原窗口未确认输入，请检查 Mac 上的草稿，未自动重发。',
+  uncertain: '没有收到原窗口的确认。请核对进度，避免重复发送。',
+}
+const source = fileURLToPath(new URL('../mac/PhoneBridge.swift', import.meta.url))
+const exe = fileURLToPath(new URL('../../MacOS/PhoneBridge', import.meta.url))
+export async function bridge(input) {
+  check(process.platform === 'darwin', '原窗口操作目前需要 macOS')
+  const dev = existsSync(source)
+  const result = await new Promise((resolve) => {
+    const p = spawn(dev ? '/usr/bin/swift' : exe, dev ? [source] : [], {
+      env: cleanEnv(),
+      stdio: ['pipe', 'pipe', 'ignore'],
+      timeout: 16000,
+    })
+    let out = ''
+    p.stdout.on('data', (b) => (out += b))
+    p.on('error', () => resolve('closed'))
+    p.on('close', (code) => resolve(code === 0 ? out.trim() : 'uncertain'))
+    p.stdin.on('error', () => {})
+    p.stdin.end(JSON.stringify(input))
+  })
+  check(
+    ['ready', 'running', 'sent', 'queued', 'stopped'].includes(result),
+    errors[result] || errors.uncertain,
+    409,
+  )
+  return result
+}
+
+// Identity evidence comes only from the local history reader. The phone
+// never specifies app names, window titles, thread UUIDs or selectors.
+export function target(s, r, snap) {
+  const { source: agent, id } = r.origin
+  const { title, app, uuid } = snap.native || {}
+  if (agent === 'antigravity') {
+    check(
+      app === 'antigravity' && uuid && hash('agy:' + app + ':' + uuid) === id,
+      '此记录不对应可操作的 Antigravity 桌面窗口',
+      409,
+    )
+    return { agent, uuid, pending: snap.pending }
+  }
+  const questions = s
+    .recent(r.id, 40)
+    .filter((m) => m.author === 'me')
+    .reverse()
+    .map((m) => presentMessage(r, m).body.trim())
+  const anchors = []
+  for (const q of questions) {
+    const line = q
+      .split('\n')
+      .map((x) => x.trim())
+      .find((x) => x.length >= 12 && x.length <= 1500)
+    if (line) {
+      anchors.push(line)
+      break
+    }
+    if (q && q.length <= 1500 && !anchors.length) anchors.push(q)
+  }
+  check(
+    title && anchors.some((t) => t.length >= 12),
+    '没有足够的对话内容来识别原窗口，请先在 Mac 检查。',
+    409,
+  )
+  check(
+    !s
+      .rooms()
+      .some((other) => other.id !== r.id && other.origin?.source === 'codex' && other.topic === title),
+    '有同名 Codex 对话，无法安全选择窗口',
+    409,
+  )
+  return { agent, title, anchors, pending: snap.pending }
+}

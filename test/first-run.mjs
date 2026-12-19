@@ -12,9 +12,16 @@ const folder = join(root, 'Notes')
 mkdirSync(folder)
 const store = database(root)
 let native = 0
+let desktop = null
+const grokActions = []
 const tools = new Set(),
   sent = []
 const app = web(store, resolve('dist'), {
+  probe: async (action = 'probe') => {
+    grokActions.push(action)
+    if (action === 'returnToChat') desktop = { code: 'ready', bot: 'Example' }
+    return desktop
+  },
   load: () =>
     inventory({
       has: (id) => tools.has(id),
@@ -79,6 +86,23 @@ try {
   await p.getByText('Ready', { exact: true }).first().waitFor()
   assert.deepEqual(sent, ['antigravity'])
   assert.equal(store.rooms().length, 1)
+  desktop = { code: 'ready', bot: 'Example' }
+  await app.refresh()
+  await p.locator('.navbody button').filter({ hasText: 'Grok Bot · Example' }).waitFor()
+  desktop = { code: 'preview', message: '正在预览' }
+  await app.refresh()
+  const reconnect = p
+    .locator('.navbody button')
+    .filter({ hasText: 'Grok Bot · Example' })
+    .filter({ hasText: '预览中' })
+  await reconnect.click()
+  await p.getByText('上次连接 · Example').waitFor()
+  assert(!grokActions.includes('returnToChat'))
+  await click('返回聊天并重连')
+  await p.getByText('当前 Bot · Example').waitFor()
+  assert.equal(grokActions.at(-1), 'returnToChat')
+  assert.equal(await reconnect.count(), 0)
+  assert.deepEqual(sent, ['antigravity'])
   assert.equal(native, 0)
   assert.deepEqual(errors, [])
   console.log('Fresh profile, no Orca: onboarding, detection, local project and direct chat passed')

@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
+  appendFileSync,
   mkdtempSync,
   realpathSync,
   mkdirSync,
@@ -18,6 +19,8 @@ import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { database } from '../server/store.mjs'
 import { rememberLocal, importHistory, syncHistory } from '../server/projects.mjs'
+import { historyFollower } from '../server/follow.mjs'
+import { readCodex } from '../server/codex-history.mjs'
 import { listDesktop, readDesktop, desktopActivity } from '../server/desktop-history.mjs'
 import { branches, switchBranch } from '../server/branches.mjs'
 import { projectPreview } from '../server/preview.mjs'
@@ -316,4 +319,180 @@ test('branch switching blocks dirty, occupied, stale, busy and unconfirmed chang
   assert.equal((await switchBranch(s, p, args)).current, 'feature/a')
   assert.equal(git('branch', '--show-current'), 'feature/a')
   assert(!existsSync(join(root, 'ran-hook')))
+})
+
+test('live Antigravity observes appends, partial writes and calls following intermediate replies', async (t) => {
+  const { s, p, home, root } = await setup(t)
+  const dir = make(home, '.gemini', 'antigravity', 'conversations')
+  const uuid = randomUUID()
+  const db = new DatabaseSync(join(dir, uuid + '.db'))
+  db.exec('CREATE TABLE trajectory_metadata_blob(data blob)')
+  db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?)').run(field(7, pathToFileURL(root).href))
+  db.close()
+  const path = join(
+    make(home, '.gemini', 'antigravity', 'brain', uuid, '.system_generated', 'logs'),
+    'transcript_full.jsonl',
+  )
+  lines(path, [{ source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: 'Review files' }])
+  const [item] = await listDesktop('antigravity', p, false, home)
+  const read = (p, id, live) => readDesktop('antigravity', p, id, false, home, live)
+  const { id } = await importHistory(s, p, 'antigravity', item.id, (p, key) => read(p, key, false))
+  let now = 0,
+    reads = 0
+  const follow = historyFollower(
+    s,
+    (p, o) => {
+      reads++
+      return read(p, o.id, true)
+    },
+    () => (now += 1600),
+  )
+  const [a, b] = await Promise.all([follow(p, id), follow(p, id)])
+  assert.equal(a.pending, true)
+  assert.equal(a.version, b.version)
+  assert.equal((await follow(p, id, a.version)).unchanged, true)
+  assert.equal(reads, 1)
+  const plain = {
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+    source: 'MODEL',
+    content: 'intermediate',
+    thinking: 'never-show',
+  }
+  const tool = {
+    ...plain,
+    content: 'check tests',
+    tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm test', other: 'never-show' } }],
+  }
+  const push = (row) => appendFileSync(path, JSON.stringify(row) + '\n')
+  appendFileSync(path, JSON.stringify(tool).slice(0, 48))
+  assert((await follow(p, id, a.version)).unchanged)
+  appendFileSync(path, JSON.stringify(tool).slice(48) + '\n')
+  const c = await follow(p, id, a.version)
+  assert.equal(c.activity.steps[1].label, 'npm test')
+  assert.equal(c.activity.steps[1].state, 'unknown')
+  assert.equal(s.read(id).length, 1)
+  assert.doesNotMatch(JSON.stringify(c), /never-show|\.jsonl|\.gemini/)
+  push(plain)
+  push({ ...tool, content: 'next step' })
+  const d = await follow(p, id, c.version)
+  assert.equal(d.activity.steps[0].text, 'check tests')
+  assert.equal(d.trailing.steps[0].text, 'next step')
+  assert(d.pending)
+  push({ ...plain, content: 'final' })
+  const e = await follow(p, id, d.version)
+  assert.equal(e.pending, false)
+  assert.equal(e.trailing, undefined)
+  assert.equal(e.activity.steps[0].text, 'next step')
+  assert.deepEqual(
+    s.read(id).map((m) => m.body),
+    ['Review files', 'intermediate', 'final'],
+  )
+  assert.equal(s.db.prepare('SELECT count(*) AS n FROM usage_events').get().n, 0)
+  await assert.rejects(follow({ ...p, id: 'invalid' }, id))
+  lines(path, [{ source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: 'rewritten' }])
+  await assert.rejects(follow(p, id), /分歧/)
+  assert.equal(s.read(id).length, 3)
+})
+
+test('Codex follows a desktop turn reported as interrupted without resuming or forwarding private fields', async (t) => {
+  const { s, p } = await setup(t)
+  const thread = 'thread-one'
+  const ask = { type: 'userMessage', content: [{ type: 'text', text: 'question' }] }
+  const turn = { id: 'turn', status: 'interrupted', items: [ask], startedAt: 123 }
+  const cmd = {
+    id: 'cmd',
+    type: 'commandExecution',
+    command: 'git diff --stat',
+    status: 'inProgress',
+    aggregatedOutput: 'private-output',
+  }
+  const events = [
+    { type: 'reasoning', text: 'private-analysis' },
+    { type: 'agentMessage', phase: 'commentary', text: 'working' },
+    cmd,
+  ]
+  const run = (fn) =>
+    fn(async (method, args) => {
+      if (method === 'thread/list') return { data: [{ id: thread, cwd: p.path, source: 'cli' }] }
+      assert.equal(args.threadId, thread)
+      if (method === 'thread/turns/list') return { data: [turn] }
+      assert.equal(method, 'thread/items/list')
+      assert.equal(args.deferOutput.commandExecution, true)
+      assert(args.deferImages)
+      const ordered = args.sortDirection === 'desc' ? events.toReversed() : events
+      return { data: ordered.map((item) => ({ turnId: turn.id, item })) }
+    })
+  const read = (info) => readCodex(p, thread, false, info, run)
+  const { id } = await importHistory(s, p, 'codex', thread, () => read())
+  let clock = 0
+  const follow = historyFollower(
+    s,
+    (_, o, info) => read(info),
+    () => (clock += 1500),
+  )
+  const a = await follow(p, id)
+  assert.equal(a.activity.steps[0].text, 'working')
+  assert.equal(a.activity.steps[1].label, 'git diff --stat')
+  assert.equal(a.activity.steps[1].state, 'running')
+  assert.doesNotMatch(JSON.stringify(a), /private-/)
+  cmd.status = 'completed'
+  cmd.exitCode = 0
+  const b = await follow(p, id, a.version)
+  assert.equal(b.activity.steps[1].state, 'completed')
+  assert((await follow(p, id, b.version)).unchanged)
+  turn.items.push({ type: 'agentMessage', phase: 'final_answer', text: 'finished' })
+  const c = await follow(p, id, b.version)
+  assert(!c.pending)
+  assert.equal(c.activity.steps[0].text, 'working')
+  assert.deepEqual(
+    s.read(id).map((m) => m.body),
+    ['question', 'finished'],
+  )
+  assert((await follow(p, id, c.version)).unchanged)
+  const blocked = historyFollower(s, async () => {
+    s.post(s.room(id), 'me', 'local branch')
+    return { messages: [...visible(), { author: 'codex', body: 'foreign' }] }
+  })
+  function visible() {
+    return [
+      { author: 'me', body: 'question' },
+      { author: 'codex', body: 'finished' },
+    ]
+  }
+  await assert.rejects(blocked(p, id), /续写/)
+  await assert.rejects(follow(p, id), /续写/)
+  assert.deepEqual(
+    s.read(id).map((m) => m.body),
+    ['question', 'finished', 'local branch'],
+  )
+})
+
+test('capped Codex pages require verified overlap, and archives are never polled', async (t) => {
+  const { s, p } = await setup(t)
+  const turns = ['one', 'two', 'three', 'four', 'five'].map((body, i) => ({
+    author: i % 2 ? 'codex' : 'me',
+    body,
+    at: 100 + i,
+  }))
+  const read = async () => ({ agent: 'codex', title: 'Capped', limited: true, messages: turns.slice(0, 4) })
+  const { id } = await importHistory(s, p, 'codex', 'long-thread', read)
+  const next = async () => ({ limited: true, messages: turns.slice(2) })
+  assert.equal((await syncHistory(s, p, id, next)).added, 1)
+  assert.equal((await syncHistory(s, p, id, next)).added, 0)
+  assert.deepEqual(
+    s.read(id).map((m) => m.body),
+    turns.map((m) => m.body),
+  )
+  turns[3].at = 201
+  await assert.rejects(syncHistory(s, p, id, next), /分歧/)
+  const archive = await importHistory(
+    s,
+    p,
+    'codex',
+    'archived-1',
+    async () => ({ ...(await read()), archived: true }),
+    true,
+  )
+  await assert.rejects(historyFollower(s, () => assert.fail())(p, archive.id), /未归档/)
 })

@@ -11,6 +11,7 @@ const errors = {
   closed: '请先打开 Grok Bot 并选中要连接的 Bot',
   access: '请在系统设置的「隐私与安全性 → 辅助功能」允许启动服务的 OK Harness 或终端，然后重新检测',
   window: '请打开 Grok Bot 聊天窗口，保持一个可见窗口后重新检测',
+  preview: 'Grok Bot 正在预览内容。返回聊天后可重新连接，已有对话会保留。',
   layout: '请在 Grok Bot 打开聊天并展开侧栏，然后重新检测',
   composer: '没有找到 Grok Bot 输入框，请先关闭弹窗或语音通话',
   ambiguous: '无法唯一识别这个 Bot，请展开列表并检查是否重名',

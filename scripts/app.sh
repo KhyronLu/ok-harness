@@ -24,9 +24,11 @@ node_modules/.bin/esbuild server/main.mjs --platform=node --format=esm --target=
 swiftc -parse-as-library -O ${OKH_SWIFT_FLAGS:-} mac/OKHarness.swift mac/PreviewTabs.swift -o "$APP/Contents/MacOS/OKHarness"
 swiftc -O mac/GrokBridge.swift -o "$APP/Contents/MacOS/GrokBridge"
 codesign --force --sign - "$APP/Contents/MacOS/GrokBridge"
+swiftc -O mac/PhoneBridge.swift -o "$APP/Contents/MacOS/PhoneBridge"
+codesign --force --sign - "$APP/Contents/MacOS/PhoneBridge"
 swiftc -O mac/ReadPDF.swift -o "$APP/Contents/MacOS/ReadPDF"
 codesign --force --sign - "$APP/Contents/MacOS/ReadPDF"
-for license in vendor/grok-bot-mcp vendor/agy-powertools node_modules/gpt-tokenizer node_modules/image-size node_modules/dompurify node_modules/mdast-util-from-markdown; do
+for license in vendor/agent-icons vendor/grok-bot-mcp vendor/agy-powertools node_modules/gpt-tokenizer node_modules/qrcode.react node_modules/web-push node_modules/image-size node_modules/dompurify node_modules/mdast-util-from-markdown; do
   src="$license/LICENSE"
   if [[ ! -f "$src" ]]; then src="$license/license"; fi
   cp "$src" "$RES/$(basename "$license")-LICENSE"

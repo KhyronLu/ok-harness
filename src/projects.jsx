@@ -86,15 +86,42 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
       }
     }
     refresh()
-    const focus = () => {
-      if (Date.now() - loadedAt.current > 30000) refresh()
+    // Discover new native threads without repeatedly walking all pages,
+    // waking Orca, or importing messages from rooms the user hasn't opened.
+    const recent = async () => {
+      if (document.hidden || fetchingNow || Date.now() - loadedAt.current < 5000) return
+      if (!active || !expanded) {
+        if (Date.now() - loadedAt.current > 30000) void refresh()
+        return
+      }
+      fetchingNow = true
+      try {
+        const items = []
+        for (const project of branches) {
+          const page = await api('projectThreads', { project: project.id, recent: true })
+          if (sequence.current !== seq) return
+          items.push(...page.items)
+        }
+        loadedAt.current = Date.now()
+        store((old) => {
+          const rows = new Map(old.items.map((t) => [t.source + t.id, t]))
+          for (const item of items) rows.set(item.source + item.id, item)
+          return { ...old, items: [...rows.values()] }
+        })
+      } catch {
+        // A transient error must not remove existing threads.
+      } finally {
+        fetchingNow = false
+      }
     }
-    window.addEventListener('focus', focus)
+    const timer = active && expanded ? setInterval(recent, 15000) : null
+    window.addEventListener('focus', recent)
     return () => {
       sequence.current++
-      window.removeEventListener('focus', focus)
+      clearInterval(timer)
+      window.removeEventListener('focus', recent)
     }
-  }, [visible, p.id, signature, archived, reload, data.local])
+  }, [visible, active, expanded, p.id, signature, archived, reload, data.local])
   const local = data.rooms.filter((r) => data.projects.some((w) => w.id === r.project && w.repo === p.repo))
   const find = (t) =>
     local.some(

@@ -51,6 +51,8 @@ import {
   shown,
   directIds,
 } from './common'
+import { Smartphone } from 'lucide-react'
+import { Phone } from './phone'
 import { Forms } from './forms'
 import { Collaboration, Planning } from './collaboration'
 import { ProjectTree, ProjectDialog } from './projects'
@@ -61,6 +63,7 @@ import { ConfirmAccess } from './choices'
 import './style.css'
 import './chat.css'
 import './discussion.css'
+import { useHistoryFollow } from './follow'
 import { HistoryActivity, ToolActivity } from './activity'
 import { Divider } from './panes'
 import './panes.css'
@@ -265,12 +268,13 @@ function App() {
     return v
   }
   const act = (...args) => run(...args).catch((err) => toast(err.message))
+  const r = data?.selected?.id === id ? data.selected : null
+  const follow = useHistoryFollow(auth === 'yes' && !data?.loading ? r : null)
   if (auth === 'no') return <Pair login={login} error={error} />
   if (!data || data.loading)
     return (
       <main className="pair">{auth === 'offline' ? '正在重新连接本机服务…' : '正在打开 OK Harness…'}</main>
     )
-  const r = data.selected?.id === id ? data.selected : null
   const meeting = r?.kind === 'meeting'
   const agent = (m) =>
     m === 'me'
@@ -430,13 +434,19 @@ function App() {
                     <span className="cut">{a.name}</span>
                   </Button>
                 ))}
-                {data.desktop && !['ready', 'missing'].includes(data.desktop.code) && (
-                  <Button onClick={() => open('settings')}>
-                    <Avatar id="grok-local" />
-                    <span className="cut">Grok Bot</span>
-                    <small>连接</small>
-                  </Button>
-                )}
+                {data.desktop &&
+                  data.desktop.code !== 'ready' &&
+                  (data.desktop.previous || data.desktop.code !== 'missing') && (
+                    <Button onClick={() => open('settings', 'grok')}>
+                      <Avatar id="grok-local" />
+                      <span className="cut">
+                        Grok Bot{data.desktop.previous && ' · ' + data.desktop.previous}
+                      </span>
+                      <small>
+                        {data.desktop.code === 'preview' ? '预览中' : data.desktop.previous ? '重连' : '连接'}
+                      </small>
+                    </Button>
+                  )}
               </section>
               {section('群聊', rooms.filter((t) => !t.pin && t.group && !t.project).map(row))}
               {section('会议', rooms.filter((t) => !t.pin && !t.group && t.kind === 'meeting').map(row))}
@@ -494,6 +504,9 @@ function App() {
                   >
                     <span>{runningTeam ? '协作进度' : '协同执行'}</span>
                   </Button>
+                )}
+                {data.local && !meeting && ['codex', 'antigravity'].includes(r.members[0]) && (
+                  <Button icon={Smartphone} title="手机连接" onClick={() => open('phone')} />
                 )}
                 <Button icon={Pencil} className="minor" title="重命名" onClick={() => open('rename')} />
                 <Button
@@ -671,20 +684,27 @@ function App() {
                   r.origin && (
                     <div className="origin row">
                       <small>
-                        {r.origin.source !== 'orca'
-                          ? originLabel +
-                            ' 历史 · ' +
-                            (r.members[0] === 'claude-history'
-                              ? '只读，选择下方成员可在这里接着聊'
-                              : '续写保存在这里，原会话保持不变')
-                          : r.mixed
-                            ? 'Orca 历史 · 已由 ' + agent(r.members[0]).name + ' 接续，原会话保留'
-                            : projectName?.localOnly
-                              ? 'Orca 历史 · 续写保存在这里'
-                              : 'Orca 项目会话 · 由 Orca 管理时在原会话续写'}
+                        {follow?.error ||
+                          (r.origin.source !== 'orca'
+                            ? originLabel +
+                              ' 历史 · ' +
+                              (r.members[0] === 'claude-history'
+                                ? '只读，选择下方成员可在这里接着聊'
+                                : follow
+                                  ? '在这里续写会停止同步，原会话保持不变'
+                                  : r.followable && r.messages.at(-1)?.seq > r.origin.through
+                                    ? '已在这里续写，已停止同步原会话'
+                                    : '续写保存在这里，原会话保持不变')
+                            : r.mixed
+                              ? 'Orca 历史 · 已由 ' + agent(r.members[0]).name + ' 接续，原会话保留'
+                              : projectName?.localOnly
+                                ? 'Orca 历史 · 续写保存在这里'
+                                : 'Orca 项目会话 · 由 Orca 管理时在原会话续写')}
                         {r.origin.limited ? ' · 仅显示最近记录' : ''}
                       </small>
-                      {r.origin.source !== 'orca' &&
+                      {follow?.action}
+                      {!follow &&
+                        r.origin.source !== 'orca' &&
                         data.local &&
                         !r.active &&
                         !Object.keys(r.sessions).length &&
@@ -705,6 +725,7 @@ function App() {
                 )}
                 <Timeline
                   key={id}
+                  live={follow?.current}
                   {...{ r, agent, act, jump }}
                   local={data.local}
                   saveMemory={data.local ? (body) => open('memory', body) : null}
@@ -1216,8 +1237,9 @@ function HistoryReference({ item }) {
     </div>
   )
 }
-function Timeline({ r, agent, act, picking, jump, saveMemory, local }) {
+function Timeline({ r, live, agent, act, picking, jump, saveMemory, local }) {
   const expandedTools = useRef(null)
+  const expandedHistory = useRef(null)
   const ref = useRef(),
     [down, set] = useState(false)
   const remember = React.useCallback(() => {
@@ -1246,7 +1268,7 @@ function Timeline({ r, agent, act, picking, jump, saveMemory, local }) {
     const last = positions.get(r.id) ?? -1
     el.scrollTop = last < 0 ? el.scrollHeight : last
     remember()
-  }, [r.messages.length, r.partial, r.summary, r.active])
+  }, [r.messages.length, r.partial, r.summary, r.active, live?.version])
   useLayoutEffect(() => {
     const el = ref.current
     const observer = new ResizeObserver(() => {
@@ -1313,7 +1335,16 @@ function Timeline({ r, agent, act, picking, jump, saveMemory, local }) {
                       </small>
                     </div>
                   )}
-                  {!mine && original && <HistoryActivity room={r.id} seq={m.seq} onReveal={revealHistory} />}
+                  {!mine && original && (
+                    <HistoryActivity
+                      room={r.id}
+                      expanded={expandedHistory}
+                      anchor={r.messages[index - 1]?.seq}
+                      seq={m.seq}
+                      onReveal={revealHistory}
+                      live={live?.through === m.seq ? live.activity : null}
+                    />
+                  )}
                   {!mine && (
                     <ToolActivity
                       data={m}
@@ -1363,8 +1394,18 @@ function Timeline({ r, agent, act, picking, jump, saveMemory, local }) {
                   </div>
                 </div>
               </div>
+              {original && !next && live?.through === m.seq && live.trailing && (
+                <ToolActivity activity={live.trailing} source={'after-' + m.seq} preview />
+              )}
               {original && mine && (!next || next.author === 'me' || next.seq > r.origin.through) && (
-                <HistoryActivity room={r.id} seq={m.seq} onReveal={revealHistory} />
+                <HistoryActivity
+                  room={r.id}
+                  expanded={expandedHistory}
+                  anchor={m.seq}
+                  seq={m.seq}
+                  onReveal={revealHistory}
+                  live={live?.through === m.seq ? live.activity : null}
+                />
               )}
             </React.Fragment>
           )
@@ -1437,4 +1478,4 @@ function Timeline({ r, agent, act, picking, jump, saveMemory, local }) {
     </div>
   )
 }
-createRoot(document.getElementById('root')).render(<App />)
+createRoot(document.getElementById('root')).render(location.pathname === '/phone/' ? <Phone /> : <App />)

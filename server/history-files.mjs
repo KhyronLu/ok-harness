@@ -55,3 +55,9 @@ export async function* jsonLines(path, match) {
     await f.close()
   }
 }
+
+// Private change hint. Do not serialize paths into the room or the API.
+export async function fileVersion(path, st) {
+  st ??= await regular(path)
+  if (st) return { path, version: [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs].join(':') }
+}
