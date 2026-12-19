@@ -24,6 +24,7 @@ export function database(folder = home) {
  CREATE TABLE IF NOT EXISTS records(k text primary key,v text not null);
  CREATE TABLE IF NOT EXISTS msgs(seq integer primary key,room text,author text,body text,at integer,mentions text);
  CREATE INDEX IF NOT EXISTS timeline on msgs(room,seq);
+ CREATE TABLE IF NOT EXISTS usage_events(seq INTEGER PRIMARY KEY,at INTEGER NOT NULL,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS receipts(actor text,op text,key text,v text,primary key(actor,op,key));`)
   const get = (k) => JSON.parse(db.prepare('SELECT v FROM records WHERE k=?').get(k)?.v ?? 'null')
   const set = (k, v) => {
@@ -106,22 +107,27 @@ export function database(folder = home) {
   const read = (id, since = 0, limit = 1000) =>
     db
       .prepare(
-        "SELECT seq,author,body,at,mentions,f.v AS files FROM msgs LEFT JOIN records f ON f.k='files:'||seq WHERE room=? AND seq>? ORDER BY seq LIMIT ?",
+        "SELECT seq,author,body,at,mentions,f.v AS files,d.v AS detail FROM msgs LEFT JOIN records f ON f.k='files:'||seq LEFT JOIN records d ON d.k='detail:'||seq WHERE room=? AND seq>? ORDER BY seq LIMIT ?",
       )
       .all(id, since, limit)
-      .map((m) => ({
+      .map(({ detail, ...m }) => ({
         ...m,
+        ...(detail ? JSON.parse(detail) : {}),
         files: m.files ? JSON.parse(m.files) : undefined,
         mentions: JSON.parse(m.mentions),
       }))
   const recent = (id, n = 40) =>
     db
       .prepare(
-        "SELECT seq,author,body,f.v AS files FROM msgs LEFT JOIN records f ON f.k='files:'||seq WHERE room=? ORDER BY seq DESC LIMIT ?",
+        "SELECT seq,author,body,f.v AS files,d.v AS detail FROM msgs LEFT JOIN records f ON f.k='files:'||seq LEFT JOIN records d ON d.k='detail:'||seq AND author='me' WHERE room=? ORDER BY seq DESC LIMIT ?",
       )
       .all(id, n)
       .reverse()
-      .map((m) => ({ ...m, files: m.files ? JSON.parse(m.files) : undefined }))
+      .map(({ detail, ...m }) => ({
+        ...m,
+        ...(detail ? JSON.parse(detail) : {}),
+        files: m.files ? JSON.parse(m.files) : undefined,
+      }))
   const post = (r, author, body, mentions = []) => {
     check(r.state !== 'closed', '会议已结束', 409)
     check(author === 'me' || r.members.includes(author), '未受邀', 403)

@@ -1,0 +1,349 @@
+nav .nav-together {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+  min-width: 0;
+}
+nav .actions button.new {
+  background: var(--hover);
+  color: var(--ink);
+}
+nav .actions button.new:hover {
+  background: var(--tint);
+}
+nav .actions .nav-together button {
+  font-size: 14px;
+  gap: 8px;
+  white-space: nowrap;
+}
+nav .nav-together svg {
+  width: 18px;
+  height: 18px;
+}
+nav .actions button.ext-pinned {
+  color: var(--secondary);
+}
+nav .actions button.ext-pinned:hover {
+  color: var(--ink);
+}
+nav .actions {
+  max-height: 46dvh;
+  overflow-y: auto;
+}
+nav .actions > * {
+  flex-shrink: 0;
+}
+.ext-unread {
+  margin-left: auto;
+  font-size: 12px;
+  line-height: 19px;
+  text-align: center;
+  color: white;
+  background: #246ced;
+  min-width: 19px;
+  border-radius: 12px;
+  padding: 0 5px;
+}
+dialog:has(.ext-panel, .ext-form) {
+  width: min(640px, 95vw);
+}
+.ext-panel,
+.ext-form,
+.ext-confirm,
+.ext-error {
+  font-size: 14px;
+  padding: 15px 22px 21px;
+}
+.ext-panel,
+.ext-info,
+.ext-current,
+.ext-result,
+.ext-task > span:nth-child(2) {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ext-panel small,
+.ext-form small {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.ext-panel p,
+.ext-confirm p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ext-info > div,
+.ext-intro,
+.ext-row,
+.ext-options,
+.ext-fields,
+.ext-result > div,
+.ext-end,
+.ext-controls,
+.ext-confirm p {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.ext-intro,
+.ext-result > div {
+  justify-content: space-between;
+}
+.ext-intro > b,
+.ext-current > strong {
+  font-size: 16px;
+}
+.ext-row {
+  gap: 14px;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 0 17px;
+}
+.ext-info {
+  flex: 1;
+  gap: 4px;
+}
+.ext-info strong {
+  font-size: 15px;
+  line-height: 1.6;
+}
+.ext-info > div {
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.ext-info small {
+  font-size: 12px;
+}
+.ext-info small.ready {
+  color: light-dark(#157344, #91d4aa);
+}
+.ext-info p {
+  font-size: 13px;
+  color: var(--muted);
+}
+.ext-icon {
+  display: grid;
+  align-self: flex-start;
+  place-items: center;
+  width: 39px;
+  height: 39px;
+  flex: none;
+  border-radius: 12px;
+  background: var(--hover);
+  color: var(--accent);
+}
+.ext-icon.usage {
+  background: light-dark(#e2ebff, #17243c);
+  color: light-dark(#225cd7, #73a6ff);
+}
+.ext-icon.basic {
+  background: light-dark(#d8f7f0, #103834);
+  color: light-dark(#007966, #6bdfcb);
+}
+.ext-icon.claude {
+  background: light-dark(#fff1e1, #3d2821);
+  color: light-dark(#ac430b, #ffa577);
+}
+.ext-options {
+  gap: 4px;
+}
+.ext-options button {
+  font-size: 13px;
+}
+.ext-options button[aria-pressed='true'] {
+  color: var(--accent);
+}
+.ext-options button[aria-pressed='false'] {
+  color: var(--muted);
+}
+.ext-types {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 2px 0 10px;
+}
+.ext-types > button,
+.ext-task,
+.ext-result,
+.ext-current {
+  padding: 14px;
+  gap: 7px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--hover);
+  text-align: left;
+}
+.ext-types > button {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  justify-content: start;
+}
+.ext-types > button > span {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--accent);
+  margin: 2px 0 6px;
+}
+.ext-types > button > span svg:last-child {
+  color: var(--muted);
+}
+.ext-types > button:hover,
+.ext-task:hover {
+  background: var(--tint);
+  border-color: var(--edge);
+}
+.ext-types > button strong {
+  font-size: 15px;
+}
+.ext-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 110px;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  border-block: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.ext-fields {
+  align-items: end;
+}
+.ext-fields label > input,
+.ext-fields label > select {
+  max-width: 100%;
+  min-width: 0;
+}
+.ext-form > button:first-child {
+  align-self: flex-start;
+  padding-left: 0;
+  color: var(--muted);
+}
+.ext-controls {
+  flex-wrap: wrap;
+}
+.ext-controls > button:last-child {
+  margin-left: auto;
+}
+.ext-end {
+  justify-content: end;
+}
+.ext-task > span:nth-child(2) {
+  gap: 3px;
+  flex: 1;
+}
+.ext-task {
+  gap: 12px;
+}
+.ext-current p,
+.ext-result p {
+  white-space: pre-line;
+}
+.ext-confirm,
+.ext-error {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  border-top: 1px solid var(--edge);
+  background: var(--paper);
+}
+.ext-confirm p {
+  margin: 0 0 12px;
+  align-items: start;
+}
+.ext-confirm svg {
+  color: var(--risk);
+  margin-top: 3px;
+}
+.ext-confirm button svg {
+  color: inherit;
+  margin-top: 0;
+}
+@media (max-width: 550px) {
+  .ext-row {
+    align-items: start;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .ext-options {
+    width: 100%;
+    justify-content: end;
+  }
+  .ext-types {
+    grid-template-columns: 1fr;
+  }
+  .ext-types > button {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 3px 9px;
+  }
+  .ext-types > button > span {
+    margin: 0;
+  }
+  .ext-types > button > span svg:last-child {
+    display: none;
+  }
+  .ext-types > button small {
+    grid-column: 2;
+  }
+  .ext-fields {
+    flex-wrap: wrap;
+  }
+  .ext-fields label {
+    flex-basis: 105px;
+  }
+  .ext-panel {
+    padding: 14px;
+  }
+  .ext-controls button {
+    font-size: 12px;
+    gap: 4px;
+  }
+}
+@media (max-height: 740px) {
+  nav .actions button {
+    padding-block: 6px;
+  }
+}
+
+.ext-types > button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ext-types > button small {
+  display: block;
+  max-width: 100%;
+}
+.ext-types > button,
+.ext-task {
+  min-width: 0;
+}
+
+.welcome .hero.welcome-connect {
+  max-width: min(490px, 90%);
+  padding: 14px 6px;
+}
+.hero.welcome-connect p {
+  max-height: none;
+  margin: 10px auto;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+.welcome-connect > div:last-child {
+  margin: 20px auto 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.welcome-connect button {
+  padding: 9px 15px;
+  font-size: 14px;
+  gap: 7px;
+}

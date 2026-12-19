@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { FileText, X, Image } from 'lucide-react'
-import { api, Button, Sheet } from './common'
+import { api, Button, Sheet, PreviewContext } from './common'
 const size = (n) =>
   n < 1024 ? n + ' B' : n < 1048576 ? Math.ceil(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB'
 const photo = (f) => f.type.startsWith('image/')
@@ -90,8 +90,10 @@ function FileChip({ file, room, remove, preview }) {
 export function Files({ files, room, remove }) {
   const [chosen, set] = useState(),
     [err, error] = useState('')
+  const show = React.useContext(PreviewContext)
   if (!files?.length) return null
   const preview = async (f) => {
+    if (room && show) return show({ kind: 'attachment', file: f, room })
     try {
       if (f.data && photo(f)) return set(f)
       if (!f.data) f = await api('file', { id: room, fileId: f.id })

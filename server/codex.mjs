@@ -9,7 +9,7 @@ import { bin, cleanEnv } from './runtime.mjs'
 export async function appServer(read, { signal, timeout = 22000, cwd } = {}) {
   const proc = spawn(bin('codex'), ['app-server'], {
     cwd,
-    env: cleanEnv(),
+    env: cleanEnv('codex'),
     stdio: ['pipe', 'pipe', 'ignore'],
   })
   proc.on('error', () => proc.stdout.destroy())
@@ -53,7 +53,7 @@ export async function appServer(read, { signal, timeout = 22000, cwd } = {}) {
   try {
     signal?.throwIfAborted()
     await call('initialize', {
-      clientInfo: { name: 'ok_harness', title: 'OK Harness', version: '0.3.0' },
+      clientInfo: { name: 'ok_harness', title: 'OK Harness', version: '0.5.1' },
       capabilities: { experimentalApi: true },
     })
     write({ method: 'initialized', params: {} })
@@ -134,21 +134,18 @@ export async function codexChat({
       while (true) {
         const { method, params: p } = await next()
         if (!p || p.threadId !== threadId || (p.turnId && p.turnId !== turn.id)) continue
+        if (method === 'item/started' || method === 'item/completed')
+          meter?.tools?.codex(p.item, method === 'item/completed')
+        if (method === 'item/completed' && p.item?.type === 'agentMessage') {
+          messages.delete(p.item.id)
+          if (p.item.phase === 'commentary') delta('')
+        }
         if (method === 'item/agentMessage/delta') {
           const text = (messages.get(p.itemId) || '') + p.delta
           messages.set(p.itemId, text)
           delta(text)
         } else if (method === 'thread/tokenUsage/updated') {
-          const { total, last, modelContextWindow } = p.tokenUsage
-          meter?.report({
-            source: 'Codex',
-            used: last.totalTokens,
-            window: modelContextWindow,
-            input: total.inputTokens,
-            cached: total.cachedInputTokens,
-            output: total.outputTokens,
-            reasoning: total.reasoningOutputTokens,
-          })
+          meter?.codexUsage(p.tokenUsage)
         } else if (
           method === 'item/completed' &&
           p.item.type === 'agentMessage' &&

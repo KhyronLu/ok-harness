@@ -1,12 +1,19 @@
 import { mkdir, realpath, stat, access } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, isAbsolute, parse } from 'node:path'
+import { join, isAbsolute, parse, basename } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { base, orca } from './orca.mjs'
 import { cleanEnv } from './local.mjs'
-import { check, line } from './store.mjs'
+import { check, line, hash } from './store.mjs'
 import { codexThreads, readCodex } from './codex-history.mjs'
+import { listDesktop, readDesktop } from './desktop-history.mjs'
+const readers = {
+  codex: readCodex,
+  orca: readOrca,
+  antigravity: (...args) => readDesktop('antigravity', ...args),
+  claude: (...args) => readDesktop('claude', ...args),
+}
 const exec = promisify(execFile)
 const defaultRoot = join(homedir(), 'Documents', 'Codex')
 export async function pickFolder() {
@@ -77,6 +84,7 @@ export async function registerProject(input, register = orca) {
     )
     kind = hasGit ? 'git' : 'folder'
   }
+  if (!register) return path
   try {
     await register('repo', 'add', '--path', path, '--kind', kind)
   } catch {
@@ -88,6 +96,57 @@ export async function registerProject(input, register = orca) {
     )
   }
   return path
+}
+// Only keep explicitly registered folders and Orca's last successful catalog.
+// A missing or replaced root must never silently point an agent at another folder.
+async function identity(path) {
+  const full = await realpath(path)
+  const info = await stat(full, { bigint: true })
+  check(info.isDirectory() && full !== homedir() && full !== parse(full).root, '项目目录不可用')
+  return [full, String(info.dev), String(info.ino)]
+}
+export async function verifyProject(s, p) {
+  check(p?.path, '此项目已离线，请刷新')
+  const record = s.get('registered:' + p.id) || s.get('last-projects')?.find((x) => x.linked.id === p.id)
+  if (!p.localOnly && !record) return p.path
+  const current = await identity(p.path).catch(() => null)
+  check(
+    record && current && current.every((v, i) => v === record.identity[i]),
+    '项目目录已移动或被替换，请重新确认后再使用',
+  )
+  return current[0]
+}
+export async function rememberLocal(s, path) {
+  const id = 'folder:' + hash(path).slice(0, 24)
+  const linked = { id, repo: id, path, name: basename(path), folder: true, main: true, localOnly: true }
+  s.set('registered:' + id, { linked, identity: await identity(path) })
+  return linked
+}
+export async function projectCatalog(s, data) {
+  if (data.online) {
+    const rows = await Promise.all(
+      data.projects.map(async (p) => {
+        const root = await identity(p.path).catch(() => null)
+        return root ? { linked: p, identity: root } : null
+      }),
+    )
+    s.set('last-projects', rows.filter(Boolean))
+  }
+  const projects = data.online ? [...data.projects] : []
+  const records = [...(!data.online ? s.get('last-projects') || [] : []), ...s.list('registered:')]
+  const verified = await Promise.all(
+    records.map(async ({ linked, identity: expected }) => {
+      const current = await identity(linked.path).catch(() => null)
+      if (!current || !current.every((v, i) => v === expected[i])) return null
+      return { ...linked, localOnly: true, branch: '' }
+    }),
+  )
+  for (const p of verified.filter(Boolean)) {
+    const native = projects.find((w) => w.path === p.path)
+    if (!native) projects.push(p)
+    else if (native.id !== p.id) projects.push({ ...p, repo: native.repo, main: false, alias: true })
+  }
+  return projects
 }
 export function orcaRow(a, project) {
   if (
@@ -114,16 +173,25 @@ async function orcaThreads(project) {
 }
 export async function threads(project, cursor, archived = false) {
   if (cursor) line(cursor, 2048)
-  const [desktop, native] = await Promise.allSettled([
+  const [desktop, native, agy, claude] = await Promise.allSettled([
     codexThreads(project, cursor, archived),
-    cursor || archived ? [] : orcaThreads(project),
+    cursor || archived || project.localOnly ? [] : orcaThreads(project),
+    cursor || archived ? [] : listDesktop('antigravity', project),
+    cursor ? [] : listDesktop('claude', project, archived),
   ])
   return {
-    items: [...(desktop.value?.items || []), ...(native.value || [])].sort((a, b) => b.updated - a.updated),
+    items: [
+      ...(desktop.value?.items || []),
+      ...(native.value || []),
+      ...(agy.value || []),
+      ...(claude.value || []),
+    ].sort((a, b) => b.updated - a.updated),
     cursor: desktop.value?.cursor,
     unavailable: [
       ...(desktop.status === 'rejected' ? ['Codex'] : []),
       ...(native.status === 'rejected' ? ['Orca'] : []),
+      ...(agy.status === 'rejected' ? ['Antigravity'] : []),
+      ...(claude.status === 'rejected' ? ['Claude Desktop'] : []),
     ],
   }
 }
@@ -149,7 +217,12 @@ async function readOrca(project, id) {
   return { ...match, messages, limited: data.limited }
 }
 export async function importHistory(s, project, source, id, read, archived = false, agentInfo) {
-  check(['codex', 'orca'].includes(source) && typeof id === 'string' && /^[a-zA-Z0-9-]{8,80}$/.test(id))
+  check(
+    typeof source === 'string' &&
+      Object.hasOwn(readers, source) &&
+      typeof id === 'string' &&
+      /^[a-zA-Z0-9-]{8,80}$/.test(id),
+  )
   const find = () =>
     s
       .rooms()
@@ -157,11 +230,12 @@ export async function importHistory(s, project, source, id, read, archived = fal
         (r) =>
           r.project === project.id &&
           ((r.origin?.source === source && r.origin.id === id) ||
-            (source === 'orca' && Object.values(r.sessions).includes(id))),
+            (source === 'orca' &&
+              (Object.values(r.sessions).includes(id) || r.previousSessions?.includes(id)))),
       )
   const existing = find()
   if (existing) return { id: existing.id }
-  const record = await (read || (source === 'orca' ? readOrca : readCodex))(project, id, archived)
+  const record = await (read || readers[source])(project, id, archived)
   return s.tx(() => {
     const old = find()
     if (old) return { id: old.id }
@@ -176,34 +250,48 @@ export async function importHistory(s, project, source, id, read, archived = fal
     if (record.messages[0]?.at) r.created = record.messages[0].at
     for (const m of record.messages) r.delivered = s.append(r.id, m.author, m.body, [], m.at).seq
     r.origin.through = r.delivered || 0
+    if (source === 'orca') r.orcaCursor = { session: id, through: r.origin.through }
     s.save(r)
     return { id: r.id }
   })
 }
 
-// A desktop thread remains owned by Codex. Only pull new turns while this
+// The native desktop client owns these threads. Pull new turns while this
 // room is still a mirror. Never overwrite or reorder the user's local branch.
-export async function syncHistory(s, project, id, read = readCodex) {
+export async function syncHistory(s, project, id, read) {
   const source = s.room(id)
   const origin = source.origin
   check(
-    project?.id === source.project && project?.path && origin?.source === 'codex',
-    '请选择已连接的 Codex 历史',
+    project?.id === source.project &&
+      project?.path &&
+      ['codex', 'antigravity', 'claude'].includes(origin?.source),
+    '请选择已连接的本机历史',
   )
   const compatible = (r) =>
     r.origin?.id === origin.id &&
     !r.active &&
     !r.queue.length &&
-    !r.sessions.codex &&
+    !Object.keys(r.sessions).length &&
     (s.recent(r.id, 1)[0]?.seq || 0) === r.origin.through
   check(compatible(source), '已在此处续写，保留当前分支，未合并原会话', 409)
-  const record = await read(project, origin.id, origin.archived)
+  const record = await (read || readers[origin.source])(project, origin.id, origin.archived)
   return s.tx(() => {
     const now = s.room(id)
     check(compatible(now), '会话已变化，请重试', 409)
-    const old = s.read(id, 0, 2200)
+    const old = s.read(id, 0, record.messages.length + 1)
     check(
-      old.every((m, i) => record.messages[i]?.author === m.author && record.messages[i].body === m.body),
+      old.every((m, i) => {
+        const next = record.messages[i]
+        if (next?.author !== m.author) return false
+        // 0.3.0 used to discard "mentioned" attachment headers at import.
+        return (
+          next.body === m.body ||
+          (m.author === 'me' &&
+            next.body.startsWith('# Files mentioned by the user:') &&
+            next.body.replace(/^# Files mentioned by the user:[\s\S]*?## My request:\s*/, '').trim() ===
+              m.body)
+        )
+      }),
       '原记录出现分歧，已保留本地会话，未覆盖任何消息',
       409,
     )

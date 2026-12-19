@@ -1,24 +1,94 @@
 import React, { useState } from 'react'
-import { Plus, RefreshCw, Monitor, Sun, Moon, ChevronRight, Pencil, Copy } from 'lucide-react'
+import {
+  Plus,
+  RefreshCw,
+  Monitor,
+  Sun,
+  Moon,
+  ChevronRight,
+  Pencil,
+  Copy,
+  MessagesSquare,
+  LaptopMinimal,
+  Check,
+  ShieldCheck,
+} from 'lucide-react'
 import { Execution, methodFor } from './collaboration'
-import { Button, Sheet, Avatar, Model, Project, Clipboard, kind, shown, labels, Rich } from './common'
+import {
+  Button,
+  Sheet,
+  Avatar,
+  Model,
+  Project,
+  Clipboard,
+  kind,
+  shown,
+  directIds,
+  labels,
+  Rich,
+} from './common'
 export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, project, select, toast }) {
   const { type, item } = modal
+  React.useEffect(() => {
+    if (type !== 'settings' || !['claude', 'orca'].includes(item)) return
+    const handle = requestAnimationFrame(() =>
+      document
+        .querySelector(item === 'claude' ? '.code-connection' : '.orca-connection')
+        ?.scrollIntoView({ block: 'center' }),
+    )
+    return () => cancelAnimationFrame(handle)
+  }, [type, item])
+  const group = type === 'group' || (type === 'invite' && r?.group)
+  const available = (a) =>
+    shown(a) &&
+    (a.id !== 'claude-code' || (data.local && !(type === 'invite' && r?.auto))) &&
+    (!group ||
+      (directIds.includes(a.id) && !a.bot && !a.persona && (a.models?.length || a.native)) ||
+      (data.local &&
+        a.persona &&
+        a.role &&
+        shown(agent(a.provider)) &&
+        agent(a.provider).models?.some((m) => m.id === a.model)))
   const [members, set] = useState(
-    type === 'meeting'
+    type === 'meeting' || type === 'group'
       ? data.agents
-          .filter((a) => shown(a) && !a.external && !a.desktop)
+          .filter(
+            (a) =>
+              available(a) &&
+              (a.id !== 'claude-code' ||
+                item?.target === a.id ||
+                (item?.fromRoom && r.members[0] === a.id)) &&
+              !a.external &&
+              !a.desktop &&
+              !a.bot &&
+              !a.persona,
+          )
+          .sort((a, b) => {
+            const rank = (x) =>
+              !item?.fromRoom ? 0 : x.id === r.members[0] ? -2 : x.id === item.target ? -1 : 0
+            return rank(a) - rank(b)
+          })
           .slice(0, 2)
           .map((a) => a.id)
       : [],
   )
-  const [models, setModels] = useState({}),
-    [efforts, setEfforts] = useState({}),
+  const [models, setModels] = useState(item?.fromRoom ? r.models : {}),
+    [efforts, setEfforts] = useState(item?.fromRoom ? r.efforts || {} : {}),
     [host, setHost] = useState('me'),
     [proj, setProj] = useState(project)
-  const [provider, setProvider] = useState(item?.provider || 'codex'),
+  const [discuss, setDiscuss] = useState(false)
+  const [automatic, setAutomatic] = useState(false)
+  const usingCode = members.includes('claude-code')
+  const [provider, setProvider] = useState(
+      item?.provider ||
+        data.agents.find(
+          (a) => shown(a) && directIds.includes(a.id) && a.id !== 'claude-code' && a.models?.length,
+        )?.id ||
+        'codex',
+    ),
     [target, setTarget] = useState(item?.target || 'me'),
     [method, setMethod] = useState(methodFor(item?.target))
+  const [code, setCode] = useState(null)
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [token, setToken] = useState(''),
@@ -31,7 +101,7 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
   const close = () => show(null)
   const invoke = async (op, args = {}) => {
     setError('')
-    setBusy(true)
+    setBusy(op)
     try {
       return await run(op, args)
     } catch (err) {
@@ -45,9 +115,14 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
     ev.preventDefault()
     const f = Object.fromEntries(new FormData(ev.target))
     let result
-    if (type === 'meeting') {
+    if (type === 'meeting' || type === 'group') {
       result = await invoke('create', {
         kind: 'meeting',
+        group: !!group,
+        ...(item?.fromRoom ? { fromRoom: item.fromRoom, through: item.through } : {}),
+        discuss: !!(group && discuss && f.question?.trim()),
+        lead: f.lead,
+        body: group ? f.question?.trim() : undefined,
         topic: f.topic,
         members,
         models,
@@ -93,11 +168,12 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
   }
   const titles = {
     meeting: '新会议',
+    group: '新建群聊',
     invite: '邀请成员',
     persona: item ? '编辑本地 Bot' : '新建本地 Bot',
     settings: '设置',
     task: '添加任务',
-    close: '结束会议',
+    close: r?.group ? '结束群聊' : '结束会议',
     minutes: '编辑纪要',
     rename: '重命名',
     dispatch: '派发到 Orca',
@@ -108,6 +184,7 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
   }
   const buttons = {
     meeting: '开始会议',
+    group: '创建群聊',
     invite: '邀请',
     persona: '保存',
     settings: '完成',
@@ -120,11 +197,50 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
     thread: '发送',
     rename: '保存',
   }
-  const options = data.agents.filter((a) => shown(a) && (type !== 'invite' || !r.members.includes(a.id)))
-  const local = data.agents.filter((a) => a.models)
+  const options = data.agents.filter((a) => available(a) && (type !== 'invite' || !r.members.includes(a.id)))
+  const local = data.agents.filter((a) => a.id !== 'claude-code' && a.models && shown(a))
   return (
     <Sheet title={titles[type]} close={close}>
-      <form onSubmit={submit}>
+      <form
+        className={group ? 'group-form' : type === 'persona' ? 'persona-form' : undefined}
+        onSubmit={submit}
+      >
+        {type === 'group' && (
+          <>
+            <div className="form-intro">
+              <MessagesSquare size={20} />
+              <div>
+                <b>同题独立回答，再一起讨论</b>
+                <small>每人先看同一份记录。下一条可以 @ 点名，或让大家互评。</small>
+              </div>
+            </div>
+            {item?.fromRoom && (
+              <small className="context-note">
+                群聊将带入「{r.topic}」截至当前的可用历史（含文本附件）。之后两边独立，原对话保持不变。
+              </small>
+            )}
+            <div className="row group-topic">
+              <label>
+                群聊名称
+                <input
+                  autoFocus
+                  name="topic"
+                  defaultValue={item?.fromRoom ? ('讨论 · ' + r.topic).slice(0, 200) : ''}
+                  placeholder="默认使用成员名称"
+                  maxLength={200}
+                />
+              </label>
+              <label>
+                关联项目
+                {item?.fromRoom ? (
+                  <span className="cut">{data.projects.find((p) => p.id === proj)?.name || '未关联'}</span>
+                ) : (
+                  <Project data={data} value={proj} change={setProj} />
+                )}
+              </label>
+            </div>
+          </>
+        )}
         {type === 'meeting' && (
           <>
             <label>
@@ -137,12 +253,24 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
             </label>
           </>
         )}
-        {['meeting', 'invite'].includes(type) && (
+        {['meeting', 'invite', 'group'].includes(type) && (
           <>
-            <div className="label">参会成员</div>
+            <div className="label">
+              {group ? (
+                type === 'invite' ? (
+                  '添加成员'
+                ) : (
+                  <>
+                    直连成员 <small>已选 {members.length} · 选择 2 至 4 位</small>
+                  </>
+                )
+              ) : (
+                '参会成员'
+              )}
+            </div>
             <div className="choices">
               {options.map((a) => (
-                <div className="row" key={a.id}>
+                <div className={'row' + (members.includes(a.id) ? ' chosen' : '')} key={a.id}>
                   <label className="check">
                     <input
                       type={type === 'invite' ? 'radio' : 'checkbox'}
@@ -162,16 +290,65 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
                     <Avatar id={a.id} />
                     {a.name}
                   </label>
-                  {members.includes(a.id) ? (
+                  {a.persona ? (
+                    <small title={a.model}>本地 Bot · {agent(a.provider).name}</small>
+                  ) : members.includes(a.id) ? (
                     <Model agent={a} value={models[a.id]} effort={efforts[a.id]} change={tune(a.id)} />
                   ) : (
                     <small>{kind(a)}</small>
                   )}
                 </div>
               ))}
-              {!options.length && <small>所有可用成员已在会中</small>}
+              {!options.length && <small>暂无可添加的成员</small>}
             </div>
-            <small>受邀成员可以看到会议历史。只讨论，派发任务需要单独确认。</small>
+            {group ? (
+              <>
+                {type === 'group' && (
+                  <label>
+                    第一个问题 <small>选填</small>
+                    <textarea name="question" maxLength={24000} placeholder="留空只建群，不会调用模型。" />
+                  </label>
+                )}
+                {type === 'group' && (
+                  <div className="discuss-plan">
+                    <label className="discuss-option">
+                      <input
+                        type="checkbox"
+                        name="discuss"
+                        checked={discuss}
+                        onChange={(e) => setDiscuss(e.target.checked)}
+                      />
+                      <span>
+                        讨论出方案
+                        <small>
+                          针对首个问题，先各答，再互评，最后汇总分工。
+                          {members.length >= 2
+                            ? '最多调用 ' + (members.length * 2 + 1) + ' 次。'
+                            : '请选至少两位。'}
+                        </small>
+                      </span>
+                    </label>
+                    {discuss && members.length > 0 && (
+                      <select name="lead" aria-label="首轮汇总人">
+                        {members.map((id) => (
+                          <option key={id} value={id}>
+                            {agent(id).name} 汇总
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                )}
+                <small className="local-info">
+                  <ShieldCheck size={16} />
+                  {members.some((id) => agent(id).persona)
+                    ? '本地 Bot 的职责和记忆只加入它自己的请求。它的回复对其他成员可见。'
+                    : '群聊无需 Orca。成员各自的模型会收到群聊上下文。项目仅用于归类。'}
+                </small>
+              </>
+            ) : (
+              <small>受邀成员可以看到会议历史。只讨论，派发任务需要单独确认。</small>
+            )}
             {members.some((m) => agent(m).desktop) && (
               <small>参会时会将最近会议内容发到已选的 Grok Bot，发送期间会显示它的窗口。</small>
             )}
@@ -199,14 +376,31 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
               </label>
             </div>
             <label className="check">
-              <input type="checkbox" name="auto" />
+              <input
+                type="checkbox"
+                name="auto"
+                disabled={usingCode}
+                checked={!usingCode && automatic}
+                onChange={(e) => setAutomatic(e.target.checked)}
+              />
               自动连续讨论
             </label>
-            <small>默认先讨论一轮。连续讨论会按轮次使用成员各自的额度。</small>
+            <small>
+              {usingCode
+                ? 'Claude Code 会在开始会议时发言一次，之后由你手动推进。'
+                : '默认先讨论一轮。连续讨论会按轮次使用成员各自的额度。'}
+            </small>
           </>
         )}
         {type === 'persona' && (
           <>
+            <div className="form-intro">
+              <Avatar id="local" />
+              <div>
+                <b>给常用的 Agent 设定角色</b>
+                <small>保存后可以直接对话，也能加入会议。无需 Orca。</small>
+              </div>
+            </div>
             <label>
               名字
               <input
@@ -219,35 +413,55 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
             </label>
             <label>
               职责
-              <textarea name="role" required defaultValue={item?.role} />
-            </label>
-            <label>
-              记忆
               <textarea
-                name="memory"
-                defaultValue={item?.memory}
-                placeholder="跨会话保留，随每次发言提供给模型"
+                name="role"
+                required
+                maxLength={1200}
+                placeholder="例如，检查方案中的兼容性风险，给出可验证的建议。"
+                defaultValue={item?.role}
               />
             </label>
             <label>
-              运行模型
-              <div className="row">
-                <select value={provider} onChange={(ev) => setProvider(ev.target.value)}>
-                  {local.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-                <Model
-                  agent={agent(provider)}
-                  value={models[provider] || (provider === item?.provider ? item.model : '')}
-                  effort={efforts[provider] ?? (provider === item?.provider ? item.effort : '')}
-                  change={tune(provider)}
-                />
-              </div>
+              <span>
+                记忆 <small>选填</small>
+              </span>
+              <textarea
+                maxLength={3000}
+                name="memory"
+                defaultValue={item?.memory}
+                placeholder="跨会话保留的背景、偏好或约定。请勿填写密钥。"
+              />
             </label>
-            <small>本地角色由 OK Harness 管理。原生 Bot、群组和定时任务在 Orca 管理。</small>
+            <div className="persona-runtime">
+              <div className="label">运行设置</div>
+              <div className="provider-tabs" role="group" aria-label="运行成员">
+                {local.map((a) => (
+                  <Button key={a.id} aria-pressed={provider === a.id} onClick={() => setProvider(a.id)}>
+                    <Avatar id={a.id} />
+                    {a.name}
+                    {provider === a.id && <Check size={14} />}
+                  </Button>
+                ))}
+              </div>
+              {agent(provider).models?.length ? (
+                <div className="runtime-fields">
+                  <small>模型</small>
+                  <small>推理强度</small>
+                  <Model
+                    agent={agent(provider)}
+                    value={models[provider] || (provider === item?.provider ? item.model : '')}
+                    effort={efforts[provider] ?? (provider === item?.provider ? item.effort : '')}
+                    change={tune(provider)}
+                  />
+                </div>
+              ) : (
+                <small>暂未发现模型，请检查登录并刷新成员。</small>
+              )}
+            </div>
+            <small className="local-info">
+              <LaptopMinimal size={16} />
+              角色保存在本机，可用于单聊、群聊和会议。发言时会向所选模型提供职责和记忆。
+            </small>
           </>
         )}
         {type === 'task' && (
@@ -272,7 +486,11 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
                   .filter(
                     (a) =>
                       shown(a) &&
-                      ((a.external && r.members.includes(a.id)) || (r.project && a.native && a.models)),
+                      ((a.external && r.members.includes(a.id)) ||
+                        (r.project &&
+                          data.projects.find((p) => p.id === r.project)?.branch &&
+                          a.native &&
+                          a.models)),
                   )
                   .map((a) => (
                     <option key={a.id} value={a.id}>
@@ -302,7 +520,11 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
         )}
         {type === 'close' && (
           <>
-            <p>停止后续发言，用本机成员整理结论、分歧和待办。已经发出的外部通知不能撤回。</p>
+            <p>
+              {r.group
+                ? '结束后不能继续发言。可由第一位成员整理结论、分歧和待办，也可以自己填写纪要。'
+                : '停止后续发言，用本机成员整理结论、分歧和待办。已经发出的外部通知不能撤回。'}
+            </p>
             <label>
               或自行填写纪要
               <textarea name="summary" placeholder="留空自动生成" />
@@ -392,6 +614,16 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
               </div>
             </label>
             <label>
+              选中消息时
+              <select
+                defaultValue={localStorage.selectionStyle || 'menu'}
+                onChange={(ev) => (localStorage.selectionStyle = ev.target.value)}
+              >
+                <option value="menu">显示菜单 · 添加评论或在侧边提问</option>
+                <option value="reply">快捷回复 · 直接输入回复</option>
+              </select>
+            </label>
+            <label>
               默认会议轮次上限
               <input type="number" min="1" max="20" name="limit" defaultValue={data.limit} />
             </label>
@@ -402,6 +634,99 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
                 刷新
               </Button>
             </div>
+            {data.local && data.orcaInstalled === false && (
+              <div className="orca-connection">
+                <b>本机直连</b>
+                <small>使用各客户端的登录。项目、群聊和本地 Bot 均可独立使用。Orca 为可选组件。</small>
+              </div>
+            )}
+            {data.local && data.orcaInstalled !== false && (data.canChangeOrca || data.orcaDisabled) && (
+              <div className="orca-connection">
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    disabled={busy || !data.canChangeOrca}
+                    checked={!!data.orcaDisabled}
+                    onChange={(ev) => invoke('orcaMode', { disabled: ev.target.checked })}
+                  />
+                  <b>仅本机直连</b>
+                  <small>
+                    {busy === 'orcaMode'
+                      ? '正在切换…'
+                      : data.orcaDisabled
+                        ? 'Orca 已停用'
+                        : data.online
+                          ? 'Orca 已连接'
+                          : 'Orca 离线'}
+                  </small>
+                </label>
+                <small>
+                  直连使用各客户端的登录。保留本机对话、项目与群聊，停用 Orca 原生 Bot、Worker 和工作树派发。
+                  {!data.canChangeOrca ? '本次启动已固定为直连。' : ''}
+                </small>
+              </div>
+            )}
+            {data.local && (
+              <div className="desktop-connection code-connection">
+                <div className="row">
+                  <b>Claude Code</b>
+                  <small>{data.codeEnabled ? '已启用' : '未启用'}</small>
+                  <Button
+                    icon={RefreshCw}
+                    disabled={!!busy}
+                    onClick={async () => setCode(await invoke('claudeCode', { action: 'inspect' }))}
+                  >
+                    {busy === 'claudeCode' ? '检测中…' : '检测登录'}
+                  </Button>
+                </div>
+                <small>
+                  使用 Anthropic 签名的本机
+                  CLI。项目单聊限只读，群聊、手动会议和侧边聊天禁用工具。只在选中后发送，使用本人账户的额度。
+                </small>
+                {code?.state === 'signed-out' && (
+                  <div className="row">
+                    <small>未登录。在终端运行登录命令，授权后重新检测。</small>
+                    <Clipboard body={code.login} />
+                  </div>
+                )}
+                {code?.state === 'missing' && (
+                  <small>未找到已签名的 macOS 版 Claude Code。请安装官方 CLI。</small>
+                )}
+                {code?.state === 'upgrade' && (
+                  <small>需要支持受限模式的新版 Claude Code，请升级后再试。</small>
+                )}
+                {code?.state === 'unavailable' && (
+                  <small>无法确认登录状态。请在终端检查 Claude Code 后重试。</small>
+                )}
+                {code?.state === 'ready' && (
+                  <small>
+                    本人登录 · {code.label}。请确认符合 Anthropic 的使用条款、支持地区和组织要求。API
+                    用量可能单独计费。
+                  </small>
+                )}
+                {data.codeEnabled ? (
+                  <Button
+                    className="outline"
+                    disabled={!!busy}
+                    onClick={async () => setCode(await invoke('claudeCode', { action: 'off' }))}
+                  >
+                    停用 Claude Code
+                  </Button>
+                ) : (
+                  code?.state === 'ready' && (
+                    <Button
+                      className="outline"
+                      disabled={!!busy}
+                      onClick={async () =>
+                        setCode(await invoke('claudeCode', { action: 'on', method: code.method }))
+                      }
+                    >
+                      启用 Claude Code
+                    </Button>
+                  )
+                )}
+              </div>
+            )}
             {data.desktop && (
               <div className="desktop-connection">
                 <div className="row">
@@ -477,7 +802,7 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
               </div>
             )}
             {data.agents
-              .filter((a) => !a.desktop)
+              .filter((a) => !a.desktop && a.id !== 'claude-code')
               .map((a) => (
                 <div className="row" key={a.id}>
                   <span>
@@ -486,7 +811,9 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
                   </span>
                   <small>
                     {a.disabled
-                      ? '未接入'
+                      ? a.installed === false
+                        ? '未找到 CLI'
+                        : '未接入'
                       : a.native
                         ? 'Orca 已识别'
                         : a.persona
@@ -502,14 +829,16 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
               ))}
             <small>
               列表反映模型发现情况，实际可用性取决于登录和额度。WorkBuddy 通过 DeepSeek Harness
-              的已配置网关调用。Claude Desktop 仅预留手动 MCP 接口。Grok Bot 的可选云端通道需要 routine 和
-              HTTPS MCP。
+              的已配置网关调用。Claude Desktop 历史、手动 MCP 和 Claude Code 直连相互独立。Grok Bot
+              的可选云端通道需要 routine 和 HTTPS MCP。
             </small>
             <Button icon={Plus} onClick={() => show({ type: 'persona' })}>
               新建本地 Bot
             </Button>
             <Button onClick={() => show({ type: 'inbox' })}>外部任务 · {data.externalTasks.length}</Button>
-            {!data.online && <Button onClick={() => invoke('launch')}>启动 Orca</Button>}
+            {!data.online && data.orcaInstalled !== false && !data.orcaDisabled && (
+              <Button onClick={() => invoke('launch')}>启动 Orca</Button>
+            )}
             <b>配对另一窗口</b>
             <small>仅把配对码交给自己的设备，配对后可以操作本机项目。5 分钟内有效一次。</small>
             {token ? (
@@ -538,7 +867,12 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
             <Button onClick={close}>取消</Button>
             <button
               className="primary"
-              disabled={busy || (['meeting', 'invite'].includes(type) && !members.length)}
+              disabled={
+                busy ||
+                (['meeting', 'invite'].includes(type) && !members.length) ||
+                (type === 'group' && members.length < 2) ||
+                (type === 'persona' && !agent(provider).models?.length)
+              }
             >
               {busy ? '处理中…' : buttons[type]}
             </button>

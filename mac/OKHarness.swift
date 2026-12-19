@@ -5,6 +5,7 @@ import WebKit
 final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
     private var window: NSWindow!
     private let view = WKWebView(frame: .zero)
+    private lazy var preview = PreviewTabs(parent: view, base: base)
     private let port = Int(ProcessInfo.processInfo.environment["OKH_PORT"] ?? "") ?? 43127
     private var base: String { "http://127.0.0.1:\(port)/" }
 
@@ -40,7 +41,12 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         window.setFrameAutosaveName("OKHarness")
         view.navigationDelegate = self
         view.uiDelegate = self
-        window.contentView = view
+        let container = NSView(frame: window.contentView!.bounds)
+        window.contentView = container
+        view.frame = container.bounds
+        view.autoresizingMask = [.width, .height]
+        view.configuration.userContentController.add(preview, name: "okhPreview")
+        container.addSubview(view)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         reconnect()
@@ -69,7 +75,10 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
                     return
                 }
                 if external { NSWorkspace.shared.open(url) }
-                else { self.view.load(URLRequest(url:url)) }
+                else {
+                    self.preview.closeAll()
+                    self.view.load(URLRequest(url:url))
+                }
             }
         }
         do { try task.run() } catch { failure() }
@@ -99,7 +108,13 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy)->Void) {
         guard let url = action.request.url else { decisionHandler(.cancel);return }
         if url.absoluteString.hasPrefix(base) && action.targetFrame?.isMainFrame == true { decisionHandler(.allow);return }
-        if action.navigationType == .linkActivated && ["https","http"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+        if action.targetFrame?.isMainFrame == false && ["about:srcdoc", "about:blank"].contains(url.absoluteString) {
+            decisionHandler(.allow)
+            return
+        }
+        if action.sourceFrame.isMainFrame && action.navigationType == .linkActivated && ["https","http"].contains(url.scheme) && url.user == nil && url.password == nil {
+            NSWorkspace.shared.open(url)
+        }
         decisionHandler(.cancel)
     }
 

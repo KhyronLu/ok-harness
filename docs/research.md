@@ -32,3 +32,11 @@ Codex 使用[本机 App Server](https://developers.openai.com/codex/app-server/)
 4. [原生编排](https://github.com/stablyai/orca/blob/v1.4.311/docs/site/content/docs/cli/orchestration.mdx) 通过 Run、Task、Gate、Dispatch 和收件箱运行。真实验收创建了两个独立工作树，Codex 和 Antigravity 都收到任务，权限请求阻止自动结单。已停止受阻测试并移除无改动的测试工作树。另验收决策门创建和解决。第二次在两棵独立树里通过应用适配器读回了两位 worker 的文本，再让统筹成员汇总，结果正确区分了阻塞和完成状态。没有宣称无人值守 worker 全链完成。
 5. 单聊用结构化会话的 launch / send / wait / read，区分 accepted、done 和 success。实测 Codex、Antigravity、DeepSeek Account。独立会议实测三人共享前文、到限暂停和生成纪要。随后四方会议测试中，WorkBuddy 也承接了前文，统筹方提出四个任务草案，未自动执行。WorkBuddy 已配置的 Magpie 路由实测 Hy4 Flash、GLM-5.3-Flash、Kimi K3、MiniMax M4 返回文本，其余模型仅枚举。没有配置 Claude。
 6. 使用 SDK 客户端和隔离数据库验证 MCP 权限、拒绝伪造、幂等和完整会话，模拟 webhook 验证接受与实际回复的区别。本地还通过 SHA-256 校验的 Caddy 2.11.9 和临时 TLS 证书验证了 /mcp 转发、错误令牌 401、非 MCP 路径 404、stdio 主持端与任务端的消息及结果回读。没有使用用户实际云端 routine、域名或第二台 tailnet 设备。macOS WebKit 与 Chrome 验证了同一条真实 Codex 对话的双向继续。
+
+## 0.5.1 连接与来源
+
+2026-12-19 UTC 核对。新增 [PowerTools 的 protobuf 读取器](https://github.com/WhiteBr1ck/agy-powertools/blob/647a873731131a77fb7d2ac61f4b61770b5078ff/lib/protobuf.mjs)，固定至 `647a873731131a77fb7d2ac61f4b61770b5078ff`，保留 [MIT 许可](../vendor/agy-powertools/LICENSE)。请求统计和缓存提示参考同版 [database.mjs](https://github.com/WhiteBr1ck/agy-powertools/blob/647a873731131a77fb7d2ac61f4b61770b5078ff/lib/database.mjs) 与 [dashboard.mjs](https://github.com/WhiteBr1ck/agy-powertools/blob/647a873731131a77fb7d2ac61f4b61770b5078ff/lib/dashboard.mjs)。本地界面、数据合并边界和手动价格由本项目实现。上游数据格式可能变化。
+
+[Codex App Server](https://developers.openai.com/codex/app-server/) 的历史摘要用于常规导入。只在展开过程时按轮查询可见事件。Orca 的 [AgentReadEntry](https://github.com/stablyai/orca/blob/main/src/shared/agent-conversations/agent-conversation-contracts.ts) 可以只提供工具名称和状态。模型切换参考 [Orca 的会话生命周期](https://github.com/stablyai/orca/blob/main/src/shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch.ts)。本项目只在切换或重新建立上下文时按需向另一成员传入可见材料。
+
+Claude Code 由用户自己安装和授权，调用方式见[官方 CLI 参考](https://code.claude.com/docs/en/cli-reference)。仓库和本机构建均不包含该客户端。第三方连接、使用要求和限制见[连接说明](connections.md)。

@@ -1,6 +1,6 @@
 {
   "name": "ok-harness",
-  "version": "0.3.0",
+  "version": "0.5.1",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -17,16 +17,21 @@
     "relay": "node server/main.mjs --relay",
     "revoke": "node server/main.mjs --revoke",
     "access": "node server/main.mjs --access",
-    "test:ui": "node test/ui.mjs && node test/composer.mjs",
+    "test:ui": "node test/ui.mjs && node test/composer.mjs && node test/discussion.mjs && node test/workspace.mjs && node test/usage-ui.mjs && node test/first-run.mjs && node test/activity.mjs",
+    "test:mac": "node test/mac.mjs",
     "stop": "node server/main.mjs --stop",
-    "test:quality": "node scripts/quality.mjs"
+    "test:quality": "node scripts/quality.mjs",
+    "check:public": "node scripts/check-public.mjs",
+    "push:public": "node scripts/check-public.mjs --strict && git push --no-follow-tags origin HEAD:refs/heads/main"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^0.29.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "dompurify": "3.5.1",
     "gpt-tokenizer": "^4.1.2",
     "image-size": "^2.4.0",
     "lucide-react": "^1.94.0",
+    "mdast-util-from-markdown": "2.1.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",

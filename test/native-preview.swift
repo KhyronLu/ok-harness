@@ -1,0 +1,109 @@
+import AppKit
+import WebKit
+
+// Run the actual macOS browser bridge in an offscreen, disposable window.
+// The fixture below has a separate data store from the installed app.
+@main
+@MainActor final class PreviewTest: NSObject, NSApplicationDelegate {
+    var window: NSWindow!
+    let container = NSView(frame: NSRect(x: 0, y: 0, width: 1480, height: 862))
+    lazy var main: WKWebView = {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        return WKWebView(frame: container.bounds, configuration: config)
+    }()
+    static func main() {
+        let app = NSApplication.shared
+        let test = PreviewTest()
+        app.delegate = test
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(test) { app.run() }
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task {
+            do {
+                try await test()
+                print("Verified native preview, resizing, history, isolation and closing")
+                exit(0)
+            } catch {
+                print("Native preview test failed", (error as NSError).domain)
+                exit(1)
+            }
+        }
+    }
+    private func ensure(_ value: Bool, _ label: String) throws {
+        if !value { throw NSError(domain: label, code: 1) }
+    }
+    private func until(_ label: String, _ check: () async throws -> Bool) async throws {
+        for _ in 0..<150 {
+            if try await check() { return }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        try ensure(false,label)
+    }
+    private func script(_ js: String, in page: WKWebView? = nil) async throws -> Bool {
+        try await (page ?? main).evaluateJavaScript(js) as? Bool ?? false
+    }
+    private var site: WKWebView? {
+        container.subviews.compactMap { $0 as? WKWebView }.first { $0 !== self.main && !$0.isHidden }
+    }
+    func test() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let base = env["QA_BASE"], base.hasPrefix("http://127.0.0.1:"),
+              let fragment = env["QA_PAIR"], let url = URL(string:base+"#"+fragment) else {
+            throw NSError(domain:"fixture",code:1)
+        }
+        window = NSWindow(contentRect: NSRect(x:-5000,y:-5000,width:1480,height:862),
+                          styleMask:[.titled],backing:.buffered,defer:false)
+        window.contentView = container
+        let bridge = PreviewTabs(parent: main, base: base)
+        main.configuration.userContentController.add(bridge, name:"okhPreview")
+        container.addSubview(main)
+        main.load(URLRequest(url:url))
+        try await until("missing-conversation") { try await self.script("""
+        (()=>{if (document.querySelector('.rich a')) return true;
+          Array.from(document.querySelectorAll('nav button')).find(x=>x.textContent.includes('Fixture'))?.click()
+          return false})()
+        """) }
+        _ = try await script("document.querySelector('.rich a').click();true")
+        do { try await until("separate-webview") { self.site?.title == "Isolated" } } catch {
+            let state = try await main.evaluateJavaScript("JSON.stringify([!!window.webkit?.messageHandlers?.okhPreview,!!document.querySelector('.browser-pane'),document.querySelector('.native-browser')?.getBoundingClientRect(),document.querySelector('.browser-page')?.textContent.slice(0,80)])")
+            print("Preview", state, "Web views", container.subviews.compactMap{ $0 as? WKWebView }.map{ ($0.frame,$0.isHidden,$0.title ?? "") })
+            throw error
+        }
+        guard let page = site else { throw NSError(domain:"no-site",code:1) }
+        try ensure(page.frame.width >= 300 && page.frame.maxY < container.bounds.maxY - 70, "placement")
+        try ensure(page.configuration.websiteDataStore !== main.configuration.websiteDataStore, "cookie-store")
+        try ensure(try await script("!window.webkit?.messageHandlers?.okhPreview",in:page), "bridge-leak")
+        try await until("title") { try await self.script("document.querySelector('.tab-current')?.textContent.includes('Isolated')===true") }
+        let originalWidth = page.frame.width
+        _ = try await script("""
+        (() => {const separator = document.querySelector('.browser-pane .divider')
+          separator.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',shiftKey:true,bubbles:true}))
+          return true})()
+        """)
+        try await until("resize") { abs(page.frame.width - originalWidth + 40)<3 }
+        _ = try await script("document.body.classList.add('resizing');true")
+        try await until("drag-cover") { page.isHidden }
+        _ = try await script("document.body.classList.remove('resizing');true")
+        try await until("drag-restore") { !page.isHidden }
+        _ = try await script("document.querySelector('.browser-pane .divider').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));true")
+        try await until("reset") { abs(page.frame.width - originalWidth)<3 }
+        _ = try await script("document.querySelector('a').click();true",in:page)
+        try await until("next-page") { page.title == "Second" }
+        try await until("back-enabled") { try await self.script("!document.querySelector('button[title=后退]').disabled") }
+        _ = try await script("document.querySelector('button[title=后退]').click();true")
+        try await until("back") { page.title == "Isolated" }
+        _ = try await script("document.querySelector('button[title=打开方式]').click();true")
+        try await until("cover") { page.isHidden }
+        _ = try await script("document.querySelector('.open-method button').click();true")
+        try await until("uncover") { !page.isHidden }
+        if env["QA_PUBLIC_GITHUB"] == "1" {
+            _ = try await script("document.querySelectorAll('.rich a')[1].click();true")
+            try await until("github") { self.site?.url?.host == "github.com" && self.site?.title?.lowercased().contains("ok-harness")==true }
+            print("Verified public GitHub repository in native side view")
+        }
+        _ = try await script("document.querySelector('button[title=关闭预览]').click();true")
+        try await until("removed") { self.container.subviews.count == 1 }
+    }
+}

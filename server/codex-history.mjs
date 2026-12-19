@@ -1,8 +1,13 @@
+import { importedPrompt } from './imported.mjs'
 import { check } from './store.mjs'
 import { appServer } from './codex.mjs'
+import { toolLog } from './tools.mjs'
 const title = (t) =>
-  (t.name?.trim() || textOnly(t.preview) || 'Codex 对话').replace(/\s+/g, ' ').slice(0, 160)
+  (t.name?.trim() || importedPrompt(t.preview || '')?.body || textOnly(t.preview) || 'Codex 对话')
+    .replace(/\s+/g, ' ')
+    .slice(0, 160)
 function textOnly(text = '') {
+  if (importedPrompt(text)?.references.length) return text.trim()
   return text.replace(/^\s*# Files mentioned by the user:[\s\S]*?## My request:\s*/, '').trim()
 }
 // The same Mac user may sign into multiple Codex accounts. The project
@@ -123,4 +128,108 @@ export async function codexModels() {
         })),
       }))
   })
+}
+
+// Match a saved message in this project before fetching its items. Old
+// imports predate turn ids. Never trust an arbitrary thread or turn id from UI.
+export async function codexActivity(project, origin, target, run = appServer) {
+  return run(
+    async (call) => {
+      const threadId = origin.id
+      const response = await list(call, project.path, [threadId], undefined, !!origin.archived)
+      check(
+        response.data.some((t) => t.id === threadId && visibleThread(t, project.path)),
+        '原会话不在此项目中，请刷新项目',
+        404,
+      )
+      let cursor, found
+      const visited = new Set()
+      do {
+        const page = await call('thread/turns/list', {
+          threadId,
+          limit: 50,
+          itemsView: 'summary',
+          deferImages: true,
+          sortDirection: 'desc',
+          cursor,
+        })
+        for (const [offset, turn] of page.data.entries()) {
+          const match = visibleTurns([turn]).some(
+            (m) => m.author === target.author && m.at === target.at && m.body === target.body,
+          )
+          if (match) {
+            check(!found, '无法唯一定位这条记录', 409)
+            found = { turn, offset, cursor }
+          }
+        }
+        if (found || !page.nextCursor || visited.has(page.nextCursor)) break
+        cursor = page.nextCursor
+        visited.add(cursor)
+      } while (visited.size < 40)
+      check(found, '无法对应原会话中的消息，保留本地记录', 404)
+      const turnId = found.turn.id
+      const log = toolLog(Date.now, () => {})
+      const consume = (item) => {
+        if (!item) return
+        if (item.type === 'agentMessage' && item.phase !== 'commentary') return
+        log.codex(item, !['inProgress', 'running', 'pending'].includes(item.status))
+      }
+      let next,
+        limited = false
+      const seen = new Set()
+      do {
+        let page
+        try {
+          page = await call('thread/items/list', {
+            threadId,
+            turnId,
+            limit: 150,
+            deferImages: true,
+            deferOutput: { commandExecution: true, mcpToolCall: true },
+            cursor: next,
+            sortDirection: 'asc',
+          })
+        } catch (error) {
+          // The legacy store has no item pagination. Position the cursor
+          // using summaries so we still read only this one full turn.
+          if (next) throw error
+          let start = found.cursor
+          if (found.offset) {
+            const previous = await call('thread/turns/list', {
+              threadId,
+              limit: found.offset,
+              itemsView: 'summary',
+              sortDirection: 'desc',
+              cursor: start,
+            })
+            start = previous.nextCursor
+            check(start, '原会话已变化，请重新展开', 409)
+          }
+          const selected = await call('thread/turns/list', {
+            threadId,
+            limit: 1,
+            itemsView: 'full',
+            sortDirection: 'desc',
+            cursor: start,
+          })
+          check(selected.data[0]?.id === turnId, '原会话已变化，请重新展开', 409)
+          for (const item of selected.data[0].items) consume(item)
+          break
+        }
+        for (const record of page.data) {
+          check(record.turnId === turnId, '原会话已变化，请重新展开', 409)
+          consume(record.item)
+        }
+        next = page.nextCursor
+        if (!next) break
+        if (seen.has(next) || seen.size >= 49) {
+          limited = true
+          break
+        }
+        seen.add(next)
+      } while (next)
+      return { ...(log.timeline(true) || { steps: [] }), limited }
+    },
+    { timeout: 30000 },
+  )
 }

@@ -1,0 +1,147 @@
+dialog:has(.bm) {
+  width: min(590px, 94vw);
+}
+.bm {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 22px 22px;
+  gap: 14px;
+  font-size: 14px;
+}
+.bm-account,
+.bm-count,
+.bm footer,
+.bm .bm-search,
+.bm .bm-back {
+  display: flex;
+  flex-flow: row nowrap;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.bm-account {
+  color: var(--muted);
+  font-size: 13px;
+}
+.bm-account > span {
+  padding-left: 9px;
+  border-left: 1px solid var(--edge);
+}
+.bm .bm-search {
+  padding: 4px 5px 4px 12px;
+  background: var(--soft, var(--rail));
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+}
+.bm-search:focus-within {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.bm .bm-search input {
+  border: none;
+  outline: none;
+  flex: 1;
+  padding: 6px 0;
+  background: none;
+}
+.bm-search button,
+.bm-count button,
+.bm-results .bm-new {
+  color: var(--accent);
+  padding: 5px 10px;
+}
+.bm-results {
+  display: flex;
+  flex-direction: column;
+  max-height: 44dvh;
+  min-height: 120px;
+  overflow: auto;
+}
+.bm-results button,
+.bm-back {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  gap: 11px;
+  white-space: normal;
+  padding: 10px;
+}
+.bm-results > small {
+  padding: 14px 4px;
+}
+.bm-results button span {
+  flex: 1;
+  min-width: 0;
+}
+.bm-results :is(b, small) {
+  display: block;
+}
+.bm-results small,
+.bm-before {
+  color: var(--muted);
+  font-size: 13px;
+}
+.bm-before summary {
+  cursor: pointer;
+  max-width: 100%;
+}
+.bm-before pre {
+  max-height: 140px;
+  overflow: auto;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bm-results button > svg {
+  color: var(--muted);
+}
+.bm .bm-back {
+  background: var(--soft, var(--rail));
+  justify-content: flex-start;
+}
+.bm textarea {
+  font-size: 14px;
+  line-height: 1.65;
+  max-height: 34dvh;
+  min-height: 100px;
+}
+.bm-count {
+  margin-top: -6px;
+  font-size: 13px;
+  gap: 4px;
+}
+.bm-count small {
+  margin-right: auto;
+}
+.bm footer {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.bm footer button {
+  flex: none;
+}
+.bm [role='alert'] {
+  color: var(--danger, #e25e5e);
+  font-size: 13px;
+}
+.bm-done {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+}
+.bm-done small {
+  overflow-wrap: anywhere;
+}
+.bm-done svg {
+  color: var(--green);
+}
+.bm-done button {
+  margin-top: 8px;
+}
+@container (max-width:460px) {
+  .tools-left .memory-open {
+    padding: 2px 3px;
+  }
+}

@@ -1,20 +1,61 @@
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, accessSync, constants, statSync } from 'node:fs'
+import { join, isAbsolute, delimiter } from 'node:path'
 import { homedir } from 'node:os'
 const candidates = {
   codex: [
     '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
     '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex',
+    '/Applications/Codex.app/Contents/Resources/codex',
   ],
   antigravity: [join(homedir(), '.local/bin/agy')],
   dsh: ['/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'],
   orca: ['/opt/homebrew/bin/orca', '/Applications/Orca.app/Contents/Resources/bin/orca'],
 }
 export const bin = (id) => candidates[id]?.find(existsSync) || (id === 'antigravity' ? 'agy' : id)
-export function cleanEnv() {
+
+export function installed(id) {
+  const tool = bin(id)
+  const paths = isAbsolute(tool)
+    ? [tool]
+    : (process.env.PATH || '')
+        .split(delimiter)
+        .filter(isAbsolute)
+        .map((dir) => join(dir, tool))
+  return paths.some((file) => {
+    try {
+      accessSync(file, constants.X_OK)
+      return statSync(file).isFile()
+    } catch {
+      return false
+    }
+  })
+}
+
+// Never forward the relay keys, Git integration tokens or API keys for an
+// unrelated provider to CLI helpers. Provider logins still live in their own
+// apps. This is hygiene, not an OS sandbox or a boundary against the Mac user.
+const providerKeys = {
+  'claude-code': ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
+  codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
+  antigravity: ['ANTIGRAVITY_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+  dsh: ['DEEPSEEK_API_KEY', 'DSH_API_KEY', 'WORKBUDDY_API_KEY'],
+}
+export function cleanEnv(provider, env = process.env) {
   return Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([k]) => !/^OKH_|^ORCA_|^CODEX_(THREAD|INTERNAL|SHELL|APP_SERVER)|^GROK_/i.test(k),
-    ),
+    Object.entries(env).filter(([name]) => {
+      if (
+        /^(?:OKH_|ORCA_|CODEX_(?:THREAD|INTERNAL|SHELL|APP_SERVER)|GROK_|GIT_CONFIG_|GITHUB_|GH_TOKEN|NPM_CONFIG_.*AUTH)/i.test(
+          name,
+        )
+      )
+        return false
+      if (
+        /(?:^|_)(?:API_?KEY|OAUTH|AUTH|AUTHORIZATION|COOKIE|TOKEN|PASSWORD|PASSWD|SECRET|PRIVATE_KEY|ACCESS_KEY(?:_ID)?)(?:_|$)/i.test(
+          name,
+        )
+      )
+        return providerKeys[provider]?.includes(name) === true
+      return true
+    }),
   )
 }

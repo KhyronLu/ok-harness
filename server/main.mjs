@@ -4,6 +4,7 @@ import { resolve, dirname } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { database, secret, hash, check } from './store.mjs'
 import { web, ticket, proof } from './web.mjs'
+import { disableOrca } from './orca.mjs'
 import { startRelay } from './relay.mjs'
 process.umask(0o077)
 const args = process.argv.slice(2)
@@ -99,7 +100,9 @@ async function main() {
     }
     return
   }
+  disableOrca(s.get('disable-orca') === true)
   const app = web(s, resolve(dirname(file), '../dist'), {
+    configureOrca: disableOrca,
     shutdown: () => process.kill(process.pid, 'SIGTERM'),
   })
   await new Promise((resolve, reject) => app.server.once('error', reject).listen(port, '127.0.0.1', resolve))

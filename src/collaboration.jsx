@@ -11,6 +11,23 @@ export function Execution({ value, change, label = '执行方式' }) {
     </select>
   )
 }
+export function Planning({ who }) {
+  const [started] = useState(Date.now)
+  const [elapsed, set] = useState(0)
+  React.useEffect(() => {
+    const timer = setInterval(() => set(Math.floor((Date.now() - started) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [started])
+  return (
+    <div role="status" className="plan-status">
+      <Sparkles size={16} />
+      <span>
+        {who} 正在拆分 · {elapsed} 秒
+      </span>
+      <small>生成后可修改，确认前不会派发。</small>
+    </div>
+  )
+}
 export function Collaboration({ r, data, agent, leader, close, run, showDetails }) {
   const project = data.projects.find((p) => p.id === r.project)
   const candidates = data.agents.filter((a) => shown(a) && a.native && a.models)
@@ -78,6 +95,7 @@ export function Collaboration({ r, data, agent, leader, close, run, showDetails 
             </Button>
           )}
         </div>
+        {busy === 'plan' && <Planning who={agent(leader).name} />}
         <small>
           每项任务从当前分支的已提交版本创建独立工作树。只发送下面的任务说明，完成后由 {agent(leader).name}{' '}
           汇总，不自动合并。

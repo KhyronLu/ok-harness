@@ -1,0 +1,191 @@
+.ctx {
+  padding: 7px 11px 4px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--secondary);
+}
+.ctx-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  line-height: 1.6;
+}
+.ctx .ctx-title {
+  margin: 0 0 8px;
+}
+.ctx .ctx-title button {
+  padding: 4px;
+  color: var(--muted);
+}
+.ctx-title strong {
+  font-size: 16px;
+  color: var(--ink);
+  flex: none;
+}
+.ctx-title small {
+  margin-inline-start: auto;
+}
+.ctx small,
+.ctx-comment {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.ctx .ctx-comment {
+  margin: 7px 0 9px;
+}
+.ctx-line b,
+.ctx-line strong {
+  font-weight: 550;
+}
+.ctx-used b {
+  color: var(--accent);
+  font-size: 15px;
+}
+.ctx-used b.near {
+  color: light-dark(#ac5900, #eaae43);
+}
+.ctx-used span,
+.ctx-head b {
+  color: var(--muted);
+  font-size: 13px;
+}
+.ctx-bar {
+  display: flex;
+  background: var(--soft);
+  height: 7px;
+  border-radius: 4px;
+  overflow: hidden;
+  margin: 5px 0;
+}
+.ctx-bar span {
+  display: block;
+  height: 100%;
+}
+.ctx-head {
+  margin-top: 11px;
+}
+.ctx-parts {
+  margin: 9px 0;
+}
+.ctx-parts .ctx-line {
+  gap: 10px;
+  line-height: 1.85;
+  font-size: 13.5px;
+}
+.ctx .ctx-parts i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+.ctx-parts span {
+  margin-left: auto;
+  color: var(--muted);
+}
+.ctx-parts small {
+  min-width: 54px;
+  text-align: right;
+  color: var(--secondary);
+}
+.ctx details {
+  font-size: 13px;
+}
+.ctx details > summary {
+  padding: 5px 0;
+  cursor: pointer;
+  color: var(--muted);
+}
+.ctx details > summary:hover {
+  color: var(--ink);
+}
+.ctx details > summary > span {
+  float: right;
+}
+.ctx-largest button {
+  font-size: 13px;
+  text-align: left;
+  width: 100%;
+  padding: 5px;
+  gap: 7px;
+}
+.ctx-largest button small {
+  margin-left: auto;
+}
+.ctx-limit {
+  margin: 7px 0 3px;
+  border-top: 1px solid var(--edge);
+  padding-top: 9px;
+}
+.ctx-limit label {
+  min-width: fit-content;
+}
+.ctx-limit select {
+  font-size: 13px;
+  max-width: 58%;
+  padding: 4px 6px;
+  color: var(--ink);
+  background: var(--hover);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.ctx-action,
+.ctx-undo {
+  margin: 9px 0;
+}
+.ctx-line button {
+  flex: none;
+  gap: 6px;
+  font-size: 13px;
+}
+.ctx-line button svg {
+  width: 15px;
+  height: 15px;
+}
+.ctx-undo button {
+  color: var(--accent);
+  padding: 4px;
+}
+.ctx-notes {
+  margin: 5px 0 3px;
+  border-bottom: 1px solid var(--edge);
+  padding-bottom: 5px;
+}
+.ctx [role='alert'] {
+  padding-block: 8px;
+}
+.pick-menu .ctx .choice {
+  font-size: 13px;
+  padding: 6px 0;
+}
+.ctx [aria-busy='true'] {
+  opacity: 0.7;
+}
+@container (max-width:720px) {
+  .meeting-tools:has(.group-usage) {
+    flex-wrap: wrap;
+  }
+  .tools .group-usage {
+    order: -1;
+    flex-basis: 100%;
+  }
+  .tools .group-usage button {
+    min-height: 22px;
+    padding-block: 0;
+  }
+}
+@media (max-width: 400px) {
+  .ctx {
+    padding-inline: 7px;
+  }
+  .ctx-action small,
+  .ctx-undo small,
+  .ctx .ctx-used span {
+    font-size: 11px;
+  }
+  .ctx .ctx-line button {
+    padding-inline: 6px;
+  }
+}

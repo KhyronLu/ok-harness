@@ -4,7 +4,11 @@
 
 ## Orca 和本机 Agent
 
-在 Orca 打开一个 Git 项目，设置目标 Agent 为聊天模式。用 `orca agent installed --json` 和 `orca agent models --agent dsh --json` 核对当前连接。DeepSeek Account、DeepSeek API 和经已配置网关提供的 WorkBuddy 模型是不同路径。使用 WorkBuddy 时先运行你自己的网关，再在设置里刷新。没有可用凭据时不要把 API 密钥贴入聊天。
+单聊、群聊、项目、本地 Bot 和手动会议都可以独立运行。先用本人账号在本机安装并登录所需的 CLI。未装 Orca 时应用直接列出已发现的 Agent。没有已登录的可用客户端时，克隆仓库只能使用本地界面和已有的离线资料。模型和额度不随代码分发。
+
+安装了 Orca 时可以在设置开启「仅本机直连」。也可在启动前设置 `OKH_ORCA=off`。已保存且仍能验证身份的目录可以继续访问，Orca 管理的客户端状态、Worker、原生 Bot 邮箱与原生会话需要重新连接后使用。本地 Bot 是存放于本机的角色、记忆和所选模型。切换接续成员只更换答复者，Git 分支由另一个菜单控制。
+
+需要使用原生协同时，在 Orca 打开一个 Git 项目，设置目标 Agent 为聊天模式。用 `orca agent installed --json` 和 `orca agent models --agent dsh --json` 核对当前连接。DeepSeek Account、DeepSeek API 和经已配置网关提供的 WorkBuddy 模型是不同路径。使用 WorkBuddy 时先运行你自己的网关，再在设置里刷新。没有可用凭据时不要把 API 密钥贴入聊天。
 
 在需要使用外部任务的本机客户端添加 stdio MCP。命令为 Node 24 的绝对路径，参数按顺序为本项目 `server/main.mjs` 的绝对路径、`--stdio`、独立客户端名称（例如 `planner`）。在 Orca 原生 Bot 中可以通过 `orca bot tools add --help` 核对本机的添加流程。不同客户端使用不同名字。stdio 依赖本机文件访问权，名字只区分任务归属，不能隔离同一系统账号下的恶意进程。
 
@@ -31,9 +35,20 @@
 
 HTTP 200 仅将通知标为已接受。真正的发言必须来自 meeting_post。失败时重新点名，不会静默重试。执行 `npm run access -- grok --off` 可停用。模拟测试不代表已完成云端公网联调。
 
-## Claude Desktop（默认关闭）
+## Claude Code、桌面历史和手动邀请
 
-仅预留外部 MCP 身份。仓库不修改 Claude 配置，不启动 Claude Code。准备接入时在本机交互终端执行 `npm run access -- claude`，用独立令牌连接同一 HTTPS /mcp。客户端必须支持该认证方式。无法设置静态头时需另加支持鉴权的本地适配器。仅以被邀请者身份读写，用户需在 Claude Desktop 中主动要求查看会议，不会自动唤醒。用 `npm run access -- claude --off` 撤销。
+- **Claude Code** 默认关闭。用户需要核对 [支持地区](https://www.anthropic.com/legal/supported-regions)、[Claude Code 使用要求](https://code.claude.com/docs/en/legal-and-compliance) 和[订阅使用说明](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan)。运行或分发集成时须遵守适用条款。不得打包他人的登录信息或代售订阅。能登录 Desktop 无法证明所有使用场景均适用。
+- 安装官方 macOS CLI，自行运行 `claude auth login`，在应用的设置里检测并启用。应用核验官方可执行文件签名，不接受自制脚本替代。版本或登录方式变化时重新检测。应用不提取桌面登录令牌，不打开钥匙串，不内置跨账号转发。支持本人已有的 CLI 登录和由其负责的结算方式，实际消耗以账号为准。
+- 选择 Claude Code 可发起单聊、加入群聊、参与互评与汇总，或参加手动会议。默认、Sonnet、Opus、Haiku 由用户的 CLI 解析，账号可能无权使用某些模型。只在关联本机目录的主对话开放 Read、Glob、Grep，最多六轮。在侧聊、群聊、会议和普通无项目对话里禁用工具，最多一轮。使用独立进程，不复用原生会话，不开放 Shell、写入或任意 MCP。失败后不自动重发。
+- **Claude Desktop Code 历史** 可在匹配目录下只读导入。它独立于 Claude Code 的执行开关。提问前在模型菜单选好接续成员。普通云端聊天和无对应本地记录的会话无法读取。
+
+**Claude Desktop 手动邀请** 是单独的外部 MCP 身份。准备接入时在本机交互终端执行 `npm run access -- claude`，用独立令牌连接同一 HTTPS /mcp。客户端必须支持该认证方式。无法设置静态头时需另加支持鉴权的本地适配器。仅以被邀请者身份读写，用户需在 Claude Desktop 中主动要求查看会议，不会自动唤醒。用 `npm run access -- claude --off` 撤销。
+
+## Basic Memory
+
+安装并配置自己的 [Basic Memory 本地项目](https://docs.basicmemory.com/local/mcp-tools-local)，让运行应用的账号能找到 `basic-memory`。在「插件」中查看连接。搜索或读取在本机完成，选取文字后可以编辑并添加到对话。只有按下发送，所选材料才随消息发给相应成员。保存时点击消息下方的笔记图标，编辑并确认新建或追加，应用会回读核对。不会自动把整个记忆库写入提示词，也不会替你自动保存每条回复。
+
+独立打开的 CLI 可以有自己配置的 MCP。Harness 启动的受限调用不会继承全部插件授权。共享记忆请用以上显式入口。
 
 ## Tailscale 私有访问
 

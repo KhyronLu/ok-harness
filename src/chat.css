@@ -207,11 +207,75 @@ nav footer {
   background: var(--bubble);
   border-radius: 21px;
 }
-.user-text {
+.message.mine .rich {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.message.mine .rich p {
+  white-space: pre-line;
+}
+.history-file,
+.history-quote blockquote {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  font-size: 14px;
+  background: var(--paper);
+  border-radius: 12px;
+  max-width: 100%;
+}
+.history-file:last-child,
+.history-quote:last-child blockquote:last-child {
+  margin-bottom: 0;
+}
+.history-file svg,
+.history-quote svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.history-file small {
+  color: var(--muted);
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.history-quote blockquote {
+  align-items: baseline;
+  background: var(--hover);
+  border-left: 3px solid var(--accent);
+  border-radius: 3px 9px 9px 3px;
+  color: var(--muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  line-height: 1.65;
-  font-size: 16px;
+}
+.history-quote:not(:last-child) {
+  margin-bottom: 10px;
+}
+.message .rich :is(h1, h2, h3, h4, h5, h6) {
+  display: block;
+  line-height: 1.45;
+  margin: 1.15em 0 0.45em;
+  font-weight: 650;
+  letter-spacing: -0.012em;
+}
+.message .rich :is(h1, h2, h3, h4, h5, h6):first-child {
+  margin-top: 0;
+}
+.message .rich h1 {
+  font-size: 1.35em;
+}
+.message .rich h2 {
+  font-size: 1.22em;
+}
+.message .rich h3 {
+  font-size: 1.12em;
+}
+.rich blockquote {
+  margin: 0.75em 0;
+  padding: 0.12em 1em;
+  border-left: 3px solid var(--edge);
+  color: var(--muted);
 }
 .byline {
   gap: 4px;
@@ -672,7 +736,6 @@ nav footer {
   .message {
     margin-bottom: 10px;
   }
-  .user-text,
   .message .rich {
     font-size: 15px;
   }
@@ -979,4 +1042,25 @@ dialog:has(.file-preview) h2 {
   .typing {
     animation: none;
   }
+}
+
+.orca-connection {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+}
+.orca-connection .check {
+  margin-bottom: 5px;
+}
+.orca-connection .check small {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.avatar.claude-code {
+  color: #c1744a;
+  background: #ce7c481a;
+}
+.code-connection .row small {
+  margin-right: auto;
 }

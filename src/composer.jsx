@@ -1,19 +1,33 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AtSign, ArrowUp, Square, Plus, Mic, MicOff, Paperclip, Infinity as InfinityIcon } from 'lucide-react'
-import { Avatar, Button } from './common'
-import { Access, ModelTools } from './choices'
+import { MemorySheet } from './memory'
+import {
+  BookOpen,
+  AtSign,
+  ArrowUp,
+  Square,
+  Plus,
+  Mic,
+  MicOff,
+  Paperclip,
+  Infinity as InfinityIcon,
+} from 'lucide-react'
+import { Avatar, Button, directIds } from './common'
+import { Access, ModelTools, Menu } from './choices'
 import { addFiles, Files } from './files'
+import { Branches } from './branches'
+import { DraftQuotes, wireQuotes } from './quotes'
 
 const drafts = new Map()
 const preferences = new Map()
 // Keep permission choices tab-local. Never grant a second full-access turn.
-export function rememberAccess(id, mode) {
+export function rememberAccess(id, mode, member) {
   if (!id || mode === 'danger-full-access') return
-  if (['read-only', 'workspace-write', 'sandbox'].includes(mode)) preferences.set(id, mode)
+  if (member && ['read-only', 'workspace-write', 'sandbox'].includes(mode))
+    preferences.set(id, { member, mode })
   else preferences.delete(id)
 }
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
-function Dictation({ text, change, toast, disabled }) {
+export function Dictation({ text, change, toast, disabled }) {
   const service = useRef()
   const [on, set] = useState(false)
   useEffect(
@@ -83,20 +97,48 @@ function Elapsed({ at, name }) {
     </div>
   )
 }
-export function Composer({ send, toast, controls, r, agent, draftKey, a, project, data, tune, act }) {
+export function Composer({
+  send,
+  toast,
+  controls,
+  r,
+  agent,
+  draftKey,
+  memoryOpen,
+  a,
+  project,
+  data,
+  tune,
+  act,
+  quotes = [],
+  editQuote,
+  updateQuotes,
+}) {
   const initial = drafts.get(draftKey)
+  const remembered = () => {
+    const choice = preferences.get(r?.id)
+    return choice?.member === a?.id ? choice?.mode || '' : ''
+  }
+  const [lead, setLead] = useState(''),
+    [mode, setMode] = useState(null)
+  const discuss = !!lead && r?.group && r.members.includes(lead)
   const [text, update] = useState(initial?.text || ''),
     [files, store] = useState(initial?.files || [])
+  const [memory, showMemory] = useState(false)
   const [open, set] = useState(false),
     [busy, lock] = useState(false),
     [drag, over] = useState(false),
-    [access, choose] = useState(() => preferences.get(r?.id) || '')
+    [access, choose] = useState(remembered)
   const ref = useRef(),
     input = useRef(),
     reading = useRef(false)
   const meeting = r?.kind === 'meeting',
-    replying = r?.active && !meeting,
+    replying = r?.active && (!meeting || r.group),
     restricted = !!r?.members?.some((m) => agent(m).external) || a?.external
+  React.useImperativeHandle(memoryOpen, () => (data.local && !restricted ? () => showMemory(true) : null), [
+    data.local,
+    restricted,
+  ])
   const canImage =
     !meeting && !restricted && ['codex', 'antigravity'].includes(a?.id) && (!project || data.local)
   const images = files.some((f) => f.type.startsWith('image/'))
@@ -156,13 +198,26 @@ export function Composer({ send, toast, controls, r, agent, draftKey, a, project
     el.style.height = 'auto'
     el.style.height = Math.min(190, el.scrollHeight) + 'px'
   }, [text])
+  const ready =
+    !(a?.id === 'claude-code' && a.disabled && !meeting) &&
+    !a?.historyOnly &&
+    (!!text.trim() || !!files.length || quotes.some((q) => q.comment))
   const submit = async () => {
-    if ((!text.trim() && !files.length) || busy) return
+    if (!ready || busy || (r?.group && replying)) return
     if (images && !canImage) return toast('请切回支持图片的模型或移除图片')
     lock(true)
     try {
-      const body = text.trim() || (images ? '请分析所附图片和资料。' : '请阅读并概括附件内容。')
+      const body =
+        text.trim() ||
+        (quotes.some((q) => q.comment)
+          ? '请逐条回应引用中的评论。'
+          : images
+            ? '请分析所附图片和资料。'
+            : '请阅读并概括附件内容。')
       await send(body, {
+        quotes: wireQuotes(quotes),
+        ...(r && !meeting ? { expectedMember: a.id } : {}),
+        ...(discuss ? { discuss: true, lead } : {}),
         files: files.map(({ name, data }) => ({ name, data })),
         access,
         confirmFull: access === 'danger-full-access',
@@ -170,8 +225,10 @@ export function Composer({ send, toast, controls, r, agent, draftKey, a, project
       update('')
       store([])
       drafts.delete(draftKey)
+      setLead('')
+      if (quotes.length) updateQuotes((old) => old.filter((q) => !quotes.includes(q)))
       set(false)
-      if (access === 'danger-full-access') choose(preferences.get(r?.id) || '')
+      if (access === 'danger-full-access') choose(remembered())
     } catch (e) {
       toast(e.message)
     } finally {
@@ -183,7 +240,7 @@ export function Composer({ send, toast, controls, r, agent, draftKey, a, project
   const value = r?.active ? live || null : r?.usage
   return (
     <div className="compose">
-      {replying && <Elapsed at={r.started || r.updated} name={a.name} />}
+      {replying && !r.group && <Elapsed at={r.started || r.updated} name={a.name} />}
       <div className={'box' + (drag ? ' drop-active' : '')}>
         {drag && (
           <div className="drop-hint">
@@ -191,11 +248,27 @@ export function Composer({ send, toast, controls, r, agent, draftKey, a, project
             松开添加附件
           </div>
         )}
+        <DraftQuotes
+          quotes={quotes}
+          edit={editQuote}
+          remove={(q) => updateQuotes((old) => old.filter((item) => item !== q))}
+          disabled={busy}
+        />
         <Files files={files} remove={busy ? null : (id) => save(files.filter((f) => f.id !== id))} />
         <textarea
           aria-label="消息"
           ref={ref}
-          placeholder={meeting ? '参与讨论，输入 @ 点名成员' : '输入消息…'}
+          placeholder={
+            a?.historyOnly
+              ? '请先在下方选择接续成员'
+              : discuss
+                ? '发给全体讨论，最后由 ' + agent(lead).name + ' 汇总'
+                : r?.group
+                  ? '发给全体成员，或输入 @ 点名'
+                  : meeting
+                    ? '参与讨论，输入 @ 点名成员'
+                    : '输入消息…'
+          }
           rows={r ? 1 : 2}
           value={text}
           readOnly={busy}
@@ -241,6 +314,26 @@ export function Composer({ send, toast, controls, r, agent, draftKey, a, project
                   disabled={busy}
                   onClick={() => input.current.click()}
                 />
+                {data.local && (
+                  <Button
+                    className="memory-open"
+                    title="本地记忆"
+                    icon={BookOpen}
+                    disabled={busy}
+                    onClick={() => showMemory(true)}
+                  />
+                )}
+                {memory && (
+                  <MemorySheet
+                    initial={project?.name || ''}
+                    attach={async (file) => {
+                      if (busy || reading.current) throw Error('请等待当前附件完成')
+                      save(await addFiles([file], files, false))
+                      ref.current?.focus()
+                    }}
+                    close={() => showMemory(false)}
+                  />
+                )}
               </>
             )}
             {meeting ? (
@@ -257,23 +350,82 @@ export function Composer({ send, toast, controls, r, agent, draftKey, a, project
               />
             )}
           </div>
-          {controls}
-          {!meeting && (
+          {r?.group && !replying && (
+            <>
+              <Button
+                className={'discussion-mode' + (discuss ? ' chosen' : '')}
+                title="选择讨论方式"
+                onClick={(e) => setMode(e.currentTarget)}
+              >
+                {discuss ? '讨论出方案' : '独立回答'}⌄
+              </Button>
+              {mode && (
+                <Menu anchor={mode} label="讨论方式" close={() => setMode(null)}>
+                  <Button
+                    className="choice"
+                    aria-pressed={!discuss}
+                    onClick={() => {
+                      setLead('')
+                      setMode(null)
+                    }}
+                  >
+                    独立回答
+                  </Button>
+                  <p>各自回答，或用 @ 点名。需要时可手动互评。</p>
+                  <div className="cap">讨论出方案 · 选一位汇总</div>
+                  <p>
+                    本次全员先各答，再交叉互评，最后一人汇总建议与分工。最多 {r.members.length * 2 + 1}{' '}
+                    次调用，不会执行任务。
+                    {data.usageCaps?.group
+                      ? '每次最多带约 ' + data.usageCaps.group.toLocaleString('en-US') + ' 个历史 token。'
+                      : ''}
+                  </p>
+                  {r.members.map((id) => (
+                    <Button
+                      key={id}
+                      className="choice"
+                      aria-pressed={lead === id}
+                      onClick={() => {
+                        setLead(id)
+                        setMode(null)
+                      }}
+                    >
+                      <Avatar id={id} />由 {agent(id).name} 汇总
+                    </Button>
+                  ))}
+                </Menu>
+              )}
+            </>
+          )}
+          {(!r?.group || !!r.active || !discuss) && controls}
+          {(!meeting || (r.group && data.local)) && (
             <ModelTools
               {...tune}
+              context={
+                r && data.local && (r.group || a?.persona || a?.historyOnly || directIds.includes(a?.id))
+                  ? { room: r, direct: !!(access || images || project?.localOnly), query: text.slice(-2400) }
+                  : null
+              }
               a={a}
-              disabled={!!r?.active || r?.checkingOrca || busy}
+              disabled={!!r?.active || !!r?.queue.length || r?.checkingOrca || busy}
               refresh={() => act('refresh')}
               u={value}
             />
           )}
           <div className="tools-end">
             {!replying && <Dictation {...{ text, change, toast, disabled: busy }} />}
-            {replying && !text.trim() && !files.length ? (
+            {replying && (r.group || !ready) ? (
               <Button
                 className="send stop"
                 icon={Square}
-                title={(r.project && !r.requestAccess) || a.desktop ? '停止等待，原窗口继续运行' : '停止回复'}
+                title={
+                  r.group
+                    ? '停止本轮'
+                    : (r.project && a?.id !== 'claude-code' && !project?.localOnly && !r.requestAccess) ||
+                        a.desktop
+                      ? '停止等待，原窗口继续运行'
+                      : '停止回复'
+                }
                 onClick={() => act('stop')}
               />
             ) : (
@@ -281,7 +433,7 @@ export function Composer({ send, toast, controls, r, agent, draftKey, a, project
                 className="send"
                 icon={ArrowUp}
                 title="发送"
-                disabled={(!text.trim() && !files.length) || busy}
+                disabled={!ready || busy}
                 onClick={submit}
               />
             )}
@@ -305,6 +457,7 @@ export function Composer({ send, toast, controls, r, agent, draftKey, a, project
           </div>
         )}
       </div>
+      {project?.id && data.local && <Branches key={project.id} {...{ project, toast }} />}
     </div>
   )
 }

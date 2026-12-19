@@ -1,0 +1,156 @@
+.divider {
+  display: none;
+}
+@media (min-width: 761px) {
+  .app > nav {
+    position: relative;
+    width: var(--resized, clamp(260px, 18.3vw, 338px));
+    flex: none;
+  }
+  .app > nav > .divider {
+    display: block;
+    right: -5px;
+  }
+}
+@media (min-width: 1101px) {
+  .app > aside {
+    position: relative;
+    width: var(--resized, var(--initial-width, clamp(276px, 21vw, 390px)));
+    flex: none;
+  }
+  .app > aside > .divider {
+    display: block;
+    left: -5px;
+  }
+}
+.divider {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  outline: none;
+}
+.divider:after {
+  position: absolute;
+  content: '';
+  inset: 0 4px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 140ms;
+}
+.divider:hover:after,
+.divider:focus-visible:after,
+.divider:active:after {
+  opacity: 0.75;
+}
+.resizing,
+.resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+.resizing iframe {
+  pointer-events: none;
+}
+
+.compose:has(.branch-line) {
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
+}
+.branch-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  min-width: 0;
+}
+.branch-line > span,
+.branch-line button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  max-width: 46%;
+}
+.branch-line button {
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: var(--secondary);
+  height: 26px;
+}
+.branch-line button > svg {
+  width: 14px;
+  height: 14px;
+}
+.branch-line button[aria-expanded='true'] {
+  background: var(--hover);
+}
+.branch-line small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  min-width: 18px;
+  text-align: center;
+  border-radius: 5px;
+  background: var(--hover);
+  padding-inline: 4px;
+}
+.branch-tabs {
+  display: flex;
+  gap: 4px;
+  border-block: 1px solid var(--line);
+  margin: 5px 0;
+  padding: 5px;
+}
+.branch-tabs button {
+  font-size: 13px;
+  color: var(--muted);
+  padding: 3px 10px;
+}
+.branch-tabs button[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--ink);
+}
+.branch-menu .choice {
+  text-align: left;
+  font-size: 14px;
+}
+.branch-menu .choice > span:first-child {
+  overflow-wrap: anywhere;
+}
+.branch-menu .choice[aria-pressed='true'] {
+  color: var(--accent);
+  opacity: 1;
+}
+.branch-menu .choice > small {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.switch-dialog {
+  padding: 20px;
+}
+.switch-dialog > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+}
+.switch-dialog > p {
+  font-size: 14px;
+  color: var(--muted);
+}
+.switch-dialog > p[role='alert'] {
+  color: #e06057;
+}
+.switch-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 16px;
+}

@@ -11,11 +11,20 @@ import {
   Plus,
   CalendarDays,
   MessageCircle,
+  MessagesSquare,
   Layers3,
   UsersRound,
 } from 'lucide-react'
 import { Button, Sheet, api, Clipboard } from './common'
 
+const sources = {
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+  claude: 'Claude Desktop',
+  orca: 'Orca',
+  local: 'OK Harness',
+}
+const sourceOf = (t) => t.source || t.origin?.source || 'local'
 function ProjectRow({ p, active, data, select, id, open, compose, run, toast, query }) {
   const storage = 'expanded:' + p.repo
   const [expanded, toggle] = useState(() => localStorage.getItem(storage) === 'yes' || active)
@@ -23,11 +32,12 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
   const [fetching, wait] = useState(false)
   const [pending, set] = useState('')
   const [limit, more] = useState(12)
+  const [filter, filterBy] = useState('')
   const [archived, includeArchive] = useState(false)
   const [reload, setReload] = useState(0)
   const searching = !!query.trim(),
     visible = expanded || searching
-  const branches = data.projects.filter((w) => w.repo === p.repo && w.path)
+  const branches = data.projects.filter((w) => w.repo === p.repo && w.path && !w.alias)
   const signature = JSON.stringify(branches.map((w) => w.id))
   const loadedAt = useRef(0)
   const sequence = useRef(0)
@@ -90,11 +100,15 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
     local.some(
       (r) =>
         (r.origin?.source === t.source && r.origin?.id === t.id) ||
-        (t.source === 'orca' && r.session === t.id),
+        (t.source === 'orca' && (r.session === t.id || r.previousSessions?.includes(t.id))),
     )
-  const matches = [...local.map((r) => ({ ...r, title: r.topic })), ...history.items.filter((t) => !find(t))]
+  const merged = [...local.map((r) => ({ ...r, title: r.topic })), ...history.items.filter((t) => !find(t))]
     .sort((a, b) => Number(!!b.pin) - Number(!!a.pin) || b.updated - a.updated)
     .filter((t) => t.title.toLowerCase().includes(query.trim().toLowerCase()))
+  const counts = Object.entries(sources)
+    .map(([value, label]) => ({ value, label, n: merged.filter((t) => sourceOf(t) === value).length }))
+    .filter((f) => f.n)
+  const matches = filter ? merged.filter((t) => sourceOf(t) === filter) : merged
   async function choose(t) {
     if (!t.source) return select(t.id)
     if (pending) return
@@ -132,16 +146,32 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
       </div>
       {visible && (
         <div className="children">
+          {(counts.length > 1 || filter) && (
+            <div className="source-filter">
+              <select
+                aria-label={p.name + ' 的对话来源'}
+                value={filter}
+                onChange={(e) => {
+                  filterBy(e.target.value)
+                  more(12)
+                }}
+              >
+                <option value="">全部来源 · {merged.length}</option>
+                {counts.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label} · {o.n}
+                  </option>
+                ))}
+                {filter && !counts.some((x) => x.value === filter) && (
+                  <option value={filter}>{sources[filter]} · 0</option>
+                )}
+              </select>
+            </div>
+          )}
           {matches.slice(0, showCount).map((t) => {
             const type = t.source || t.origin?.source
             const from =
-              t.archived || t.origin?.archived
-                ? '已归档'
-                : type === 'codex'
-                  ? 'Codex'
-                  : type === 'orca'
-                    ? 'Orca'
-                    : ''
+              t.archived || t.origin?.archived ? '已归档' : type === 'claude' ? 'Claude' : sources[type] || ''
             return (
               <Button
                 key={(t.source || 'local') + t.id}
@@ -151,18 +181,18 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
                 disabled={!!pending && !!t.source}
                 onClick={() => choose(t)}
               >
-                {t.kind === 'meeting' && <CalendarDays size={14} />}
+                {t.group ? <MessagesSquare size={14} /> : t.kind === 'meeting' && <CalendarDays size={14} />}
                 <span className="cut">{pending === t.id ? '正在打开…' : t.title}</span>
                 {from && <small>{from}</small>}
               </Button>
             )
           })}
-          {!matches.length && !fetching && !query && (
+          {!matches.length && !fetching && !query && !filter && (
             <Button className="empty-project" icon={Plus} onClick={() => compose(p)}>
               新建第一条对话
             </Button>
           )}
-          {!matches.length && !fetching && query && <small>没有匹配的会话</small>}
+          {!matches.length && !fetching && (query || filter) && <small>没有匹配的会话</small>}
           {fetching && <small role="status">正在读取对话…</small>}
           {matches.length > showCount && (
             <Button className="more-chats" onClick={() => more((n) => n + 30)}>
@@ -240,16 +270,13 @@ export function ProjectTree(props) {
             active={data.projects.some((w) => w.repo === p.repo && w.id === activeProject)}
           />
         ))}
-      {expanded && !roots.length && (
-        <small className="empty-tip">
-          {data.online ? '创建项目，或添加已有文件夹。' : '在设置中启动 Orca，即可关联本机项目。'}
-        </small>
-      )}
+      {expanded && !roots.length && <small className="empty-tip">创建项目，或添加已有文件夹。</small>}
     </section>
   )
 }
 export function ProjectDialog({ item, data, show, run, compose, toast }) {
   const [mode, change] = useState('create'),
+    [localOnly, standalone] = useState(false),
     [path, setPath] = useState(''),
     [busy, wait] = useState(false),
     [error, setError] = useState('')
@@ -261,7 +288,7 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
     wait(true)
     setError('')
     try {
-      const p = await run('projectAdd', { mode, name, path: path.trim() })
+      const p = await run('projectAdd', { mode, name, path: path.trim(), localOnly })
       close()
       compose(p)
       // The selected folder and focused composer show that creation succeeded.
@@ -299,12 +326,19 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
           >
             新建项目对话
           </Button>
+          <Button icon={MessagesSquare} onClick={() => show({ type: 'group', item })}>
+            新建项目群聊
+          </Button>
           <Button icon={UsersRound} onClick={() => show({ type: 'meeting', item })}>
             新建项目会议
           </Button>
-          <h4>在 Orca 中打开</h4>
+          {item.localOnly ? (
+            <small>本机管理 · 项目对话直接调用已安装的 Agent</small>
+          ) : (
+            <h4>在 Orca 中打开</h4>
+          )}
           {data.projects
-            .filter((w) => w.repo === item.repo)
+            .filter((w) => w.repo === item.repo && !w.localOnly)
             .map((w) => (
               <Button
                 key={w.id}
@@ -371,6 +405,14 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
             选择文件夹
           </Button>
         </div>
+        {data.online ? (
+          <label className="row local-choice">
+            <input type="checkbox" checked={localOnly} onChange={(e) => standalone(e.target.checked)} />
+            只在本机管理，不添加到 Orca
+          </label>
+        ) : (
+          <small>本机管理 · 无需 Orca，可使用直连对话和群聊。</small>
+        )}
         <small>
           {mode === 'create'
             ? '新建独立文件夹和本地 Git 仓库，默认分支为 main。不会上传文件。'

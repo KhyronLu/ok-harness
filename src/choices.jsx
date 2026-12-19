@@ -13,8 +13,11 @@ import {
   FolderPen,
   SlidersHorizontal,
   Activity,
+  Search,
+  MessagesSquare,
 } from 'lucide-react'
 import { Avatar, Button, Sheet, effortLabel } from './common'
+import { ContextPanel } from './context'
 
 export function Menu({ anchor, close, children, label, align = 'right', className = '' }) {
   const ref = useRef()
@@ -22,14 +25,26 @@ export function Menu({ anchor, close, children, label, align = 'right', classNam
     const el = ref.current
     function place() {
       const rect = anchor.getBoundingClientRect()
-      const maxW = Math.min(360, window.innerWidth - 20)
-      el.style.width = maxW + 'px'
+      const maxW = Math.min(
+        className === 'context-menu'
+          ? 392
+          : className === 'unified'
+            ? 408
+            : className === 'open-method'
+              ? 242
+              : 360,
+        window.innerWidth - 20,
+      )
+      // Constrain the first frame too, before the resize handler receives
+      // the new viewport (notably when a split view collapses).
+      el.style.width = 'min(' + maxW + 'px, 100vw - 20px)'
       const x = align === 'right' ? rect.right - maxW : rect.left
-      el.style.left = Math.max(10, Math.min(x, window.innerWidth - maxW - 10)) + 'px'
+      el.style.left = 'clamp(10px, ' + x + 'px, 100vw - ' + (maxW + 10) + 'px)'
       const up = rect.top,
         down = window.innerHeight - rect.bottom
       const above = up > down || up >= 380
-      el.style.maxHeight = Math.min(492, Math.max(164, (above ? up : down) - 20)) + 'px'
+      el.style.maxHeight =
+        Math.min(className === 'context-menu' ? 780 : 492, Math.max(164, (above ? up : down) - 20)) + 'px'
       el.style.bottom = above ? window.innerHeight - rect.top + 8 + 'px' : 'auto'
       el.style.top = above ? 'auto' : rect.bottom + 8 + 'px'
     }
@@ -43,7 +58,13 @@ export function Menu({ anchor, close, children, label, align = 'right', classNam
         close()
         anchor.focus()
       }
-      if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return
+      if (e.isComposing || !['ArrowDown', 'ArrowUp'].includes(e.key)) return
+      if (['SELECT', 'TEXTAREA'].includes(e.target.tagName)) return
+      if (e.target.tagName === 'INPUT') {
+        e.preventDefault()
+        el.querySelector('.pick-list button:not(:disabled)')?.focus()
+        return
+      }
       const choices = [...el.querySelectorAll('button:not(:disabled)')]
       if (!choices.length) return
       e.preventDefault()
@@ -60,7 +81,7 @@ export function Menu({ anchor, close, children, label, align = 'right', classNam
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
     }
-  }, [anchor, align, close])
+  }, [anchor, align, close, className])
   return createPortal(
     <div className={'pick-menu ' + className} ref={ref} role="dialog" aria-label={label}>
       {children}
@@ -74,7 +95,7 @@ const short = (n) =>
 const speed = (n) => (n != null ? n.toFixed(1) : '—')
 export const displayName = (m) =>
   m?.label?.replace(/^(GPT-[\d.]+)-/i, '$1 ').replace(/^Gemini 4 /, 'Gemini ') || m?.id
-const level = (v) => (v === 'persistent' ? 'Persistent' : effortLabel(v))
+const level = effortLabel
 function contextText(u, unit) {
   if (!u?.used) return '上下文'
   const hint = u.estimatedUsed ? '≈' : ''
@@ -82,7 +103,7 @@ function contextText(u, unit) {
   if (unit === 'left') return hint + short(Math.max(0, u.window - u.used)) + ' 可用'
   return hint + ((u.used / u.window) * 100).toFixed(1) + '%'
 }
-function Usage({ u, unit, setUnit, rate, setRate, back }) {
+function Usage({ u, unit, setUnit, rate, setRate, back, dashboard }) {
   const row = (k, v) => (
     <div className="stat" key={k}>
       <span>{k}</span>
@@ -97,6 +118,13 @@ function Usage({ u, unit, setUnit, rate, setRate, back }) {
         {back && <Button title="返回模型" icon={ArrowLeft} onClick={back} />}用量
         {u?.live ? ' · 生成中' : u?.preview ? ' · 接续预览' : u ? ' · 最近一轮' : ''}
       </div>
+      {dashboard && (
+        <Button className="choice uc-link" icon={Activity} onClick={dashboard}>
+          用量中心 · 请求、缓存与额度
+          <span className="spacer" />
+          <ChevronRight size={16} />
+        </Button>
+      )}
       {u ? (
         <div className="stats">
           <div className="cut" title={u.model}>
@@ -111,7 +139,12 @@ function Usage({ u, unit, setUnit, rate, setRate, back }) {
           {!u.preview && (
             <>
               {row('输入', shown(u.input, u.estimatedInput))}
-              {u.cached != null && row('其中命中缓存', format(u.cached))}
+              {u.cached != null &&
+                row(
+                  '其中命中缓存',
+                  format(u.cached) +
+                    (u.input > 0 ? ' · ' + ((100 * u.cached) / u.input).toFixed(1) + '%' : ''),
+                )}
               {row('输出', shown(u.output, u.estimatedOutput))}
               {u.reasoning != null && row('其中推理', format(u.reasoning))}
               {row('首段文字', seconds(u.ttftMs))}
@@ -129,6 +162,7 @@ function Usage({ u, unit, setUnit, rate, setRate, back }) {
               '接续历史',
               u.history.included + ' / ' + u.history.total + ' 条' + (u.history.partial ? ' · 已节选' : ''),
             )}
+          {!!u.history?.retrieved && row('按问题找回', u.history.retrieved + ' 条')}
           {u.preview ? (
             <p>按最近可接续的历史文本估算，实际用量以发出后的模型报告为准。原会话未提供速度。</p>
           ) : (
@@ -172,7 +206,22 @@ function usePref(key, fallback) {
     },
   ]
 }
-export function ModelTools({ a, value, effort, change, disabled, refresh, original, u }) {
+export function ModelTools({
+  a,
+  value,
+  effort,
+  change,
+  disabled,
+  refresh,
+  original,
+  u,
+  providers,
+  dashboard,
+  groupFrom,
+  handoff,
+  continuing,
+  context,
+}) {
   const models = a?.models || []
   const selected = models.find((m) => m.id === value)
   const current = selected || models.find((m) => m.id === a?.model) || models[0]
@@ -185,22 +234,38 @@ export function ModelTools({ a, value, effort, change, disabled, refresh, origin
   const trigger = (type) => (ev) => set(menu?.type === type ? null : { type, anchor: ev.currentTarget })
   const open = (type, props = {}) => set({ ...menu, ...props, type })
   const chosen = menu?.model
-  const pick = async (m, v) => {
+  const multi = !!providers?.length && !!handoff
+  const currentChoice = menu?.provider || a
+  const list = multi ? providers : [a]
+  const query = menu?.query?.trim().toLowerCase()
+  const focused = list.find((x) => x.id === (menu?.tab || a?.id)) || list[0]
+  const choices = (query ? list : [focused]).flatMap((x) =>
+    (x?.models || [])
+      .filter(
+        (m) =>
+          !query || [x.name, x.id, m.label, m.id, displayName(m)].join(' ').toLowerCase().includes(query),
+      )
+      .map((m) => ({ m, provider: x })),
+  )
+  const pick = async (m, v, provider = currentChoice) => {
     wait(true)
     try {
-      await change(m.id, v)
+      if (provider.id !== a.id) await handoff(provider.id, m.id, v)
+      else await change(m.id, v)
       close()
     } finally {
       wait(false)
     }
   }
   const ratio = u?.window ? Math.min(100, (u.used / u.window) * 100) : 0
+  const inspecting = menu?.type === 'usage' && !!context
+  const group = !!context?.room?.group
   const tps = rate === 'whole' ? u?.wholeTps : u?.tps
   const pct = contextText(u, unit)
-  const name = inherit ? '沿用 Orca 模型' : displayName(current)
+  const name = inherit ? '沿用 Orca 模型' : displayName(current) || '选择接续成员'
   return (
     <>
-      <div className="usage-buttons">
+      <div className={'usage-buttons' + (group ? ' group-usage' : '')}>
         <Button className="usage-amount" title="查看上下文和用量" onClick={trigger('usage')}>
           <span
             className={'context-ring' + (ratio > 85 ? ' warning' : '')}
@@ -220,16 +285,21 @@ export function ModelTools({ a, value, effort, change, disabled, refresh, origin
           </span>
         </Button>
       </div>
-      {models.length ? (
+      {group ? null : models.length || multi ? (
         <Button
           className="model-trigger"
           title="选择模型与推理强度"
           onClick={trigger('model')}
           aria-expanded={!!menu?.type && menu.type !== 'usage' && menu.type !== 'speed'}
         >
+          {multi && (
+            <span className="provider-mark" title={a.name}>
+              <Avatar id={a.id} />
+            </span>
+          )}
           <span className="cut">{name}</span>
-          {!inherit && current.efforts?.length > 0 && (
-            <span className="strength">{level(effort || current.defaultEffort) || '默认'}</span>
+          {!inherit && current?.efforts?.length > 0 && (
+            <span className="strength">{level(effort || current.defaultEffort) || 'Default'}</span>
           )}
           <ChevronDown size={14} />
         </Button>
@@ -240,13 +310,49 @@ export function ModelTools({ a, value, effort, change, disabled, refresh, origin
         <Menu
           close={close}
           anchor={menu.anchor}
-          label={menu.type === 'model' ? '模型' : menu.type === 'level' ? '推理强度' : '用量'}
+          className={
+            inspecting ? 'context-menu' : multi && ['model', 'level'].includes(menu.type) ? 'unified' : ''
+          }
+          label={
+            inspecting
+              ? '上下文'
+              : menu.type === 'model'
+                ? '模型'
+                : menu.type === 'level'
+                  ? '推理强度'
+                  : '用量'
+          }
         >
           {menu.type === 'model' ? (
             <>
               <div className="cap">
-                模型 <span className="spacer" />
-                <small>{a.name}</small>
+                {multi ? (
+                  <>
+                    <Search size={16} />
+                    <input
+                      type="search"
+                      className="model-search"
+                      aria-label="搜索所有模型和成员"
+                      placeholder="搜索所有模型和成员"
+                      value={menu.query || ''}
+                      onChange={(e) => open('model', { query: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                          e.preventDefault()
+                          e.currentTarget
+                            .closest('.pick-menu')
+                            .querySelector('.pick-list button:not(:disabled)')
+                            ?.click()
+                        }
+                      }}
+                    />
+                  </>
+                ) : (
+                  <>
+                    模型 <span className="spacer" />
+                    <small>{a.name}</small>
+                  </>
+                )}
                 <Button
                   icon={RefreshCw}
                   title="刷新模型"
@@ -263,27 +369,66 @@ export function ModelTools({ a, value, effort, change, disabled, refresh, origin
                 />
               </div>
               {disabled && <p>回复完成后可切换模型和强度。</p>}
-              <div className="pick-list">
-                {models.map((m) => {
-                  const active = m.id === current.id && !inherit
-                  return (
-                    <Button
-                      className="choice"
-                      key={m.id}
-                      onClick={() => (m.efforts?.length ? open('level', { model: m }) : pick(m, ''))}
-                      disabled={disabled || busy}
-                      aria-pressed={active}
-                    >
-                      <Avatar id={a.id} />
-                      <span className="cut">{displayName(m)}</span>
-                      <small>{level(active ? effort || m.defaultEffort : m.defaultEffort)}</small>
-                      <span className="spacer" />
-                      {active ? <Check size={16} /> : !!m.efforts?.length && <ChevronRight size={15} />}
-                    </Button>
-                  )
-                })}
+              <div className="model-columns">
+                {multi && (
+                  <div className="agent-rail" role="group" aria-label="切换成员">
+                    {list.map((x) => (
+                      <Button
+                        title={x.name + ' 的模型'}
+                        key={x.id}
+                        aria-pressed={!query && focused?.id === x.id}
+                        onClick={() => open('model', { tab: x.id, query: '' })}
+                      >
+                        <Avatar id={x.id} />
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                <div className="pick-list" key={focused?.id + (query || '')}>
+                  {multi && <div className="model-section">{query ? '搜索结果' : focused?.name}</div>}
+                  {!choices.length && <p>没有匹配的模型，请更换关键词或刷新。</p>}
+                  {choices.map(({ m, provider }) => {
+                    const active = provider.id === a.id && m.id === current?.id && !inherit
+                    return (
+                      <Button
+                        className="choice"
+                        key={provider.id + m.id}
+                        title={provider.name + ' · ' + displayName(m)}
+                        onClick={() =>
+                          m.efforts?.length ? open('level', { model: m, provider }) : pick(m, '', provider)
+                        }
+                        disabled={disabled || busy}
+                        aria-pressed={active}
+                      >
+                        {!multi && <Avatar id={provider.id} />}
+                        <span className="cut">
+                          {multi && query && <small>{provider.name} · </small>}
+                          {displayName(m)}
+                        </span>
+                        <small>{level(active ? effort || m.defaultEffort : m.defaultEffort)}</small>
+                        <span className="spacer" />
+                        {active ? <Check size={16} /> : !!m.efforts?.length && <ChevronRight size={15} />}
+                      </Button>
+                    )
+                  })}
+                </div>
               </div>
-              <div className="pick-foot">
+              {multi && continuing && (
+                <p className="handoff-hint">在这条对话中接着答。发送时共享可用历史和文本附件。</p>
+              )}
+              <div className={'pick-foot' + (multi ? ' multi-foot' : '')}>
+                {groupFrom && (
+                  <Button
+                    icon={MessagesSquare}
+                    disabled={disabled || busy}
+                    onClick={() => {
+                      close()
+                      groupFrom(focused?.id)
+                    }}
+                  >
+                    从此对话建群聊
+                  </Button>
+                )}
                 <Button icon={Gauge} onClick={() => open('details')}>
                   查看用量
                   <span className="spacer" />
@@ -295,7 +440,10 @@ export function ModelTools({ a, value, effort, change, disabled, refresh, origin
             <>
               <div className="cap">
                 <Button title="返回模型" icon={ArrowLeft} onClick={() => open('model')} />
-                <span className="cut">{displayName(chosen)}</span>
+                <span className="cut">
+                  {multi && currentChoice.name + ' · '}
+                  {displayName(chosen)}
+                </span>
                 <span className="spacer" />
                 推理强度
               </div>
@@ -303,7 +451,7 @@ export function ModelTools({ a, value, effort, change, disabled, refresh, origin
                 {[
                   {
                     value: '',
-                    label: '默认' + (chosen.defaultEffort ? ' · ' + level(chosen.defaultEffort) : ''),
+                    label: 'Default' + (chosen.defaultEffort ? ' · ' + level(chosen.defaultEffort) : ''),
                   },
                   ...chosen.efforts,
                 ].map((o) => (
@@ -316,16 +464,34 @@ export function ModelTools({ a, value, effort, change, disabled, refresh, origin
                     <Activity size={16} />
                     {o.value ? level(o.value) : o.label}
                     <span className="spacer" />
-                    {chosen.id === current.id && !inherit && (effort || '') === o.value && (
-                      <Check size={17} />
-                    )}
+                    {currentChoice.id === a.id &&
+                      chosen.id === current?.id &&
+                      !inherit &&
+                      (effort || '') === o.value && <Check size={17} />}
                   </Button>
                 ))}
               </div>
             </>
+          ) : inspecting ? (
+            <ContextPanel
+              {...{ context, u, close }}
+              details={() => open('speed')}
+              dashboard={() => {
+                close()
+                dashboard()
+              }}
+            />
           ) : (
             <Usage
               {...{ u, unit, setUnit, rate, setRate }}
+              dashboard={
+                dashboard
+                  ? () => {
+                      close()
+                      dashboard()
+                    }
+                  : null
+              }
               back={menu.type === 'details' ? () => open('model') : null}
             />
           )}
@@ -357,34 +523,43 @@ export function Access({ a, project, local, value, onChange, disabled, images })
     [confirm, show] = useState(false)
   const codex = a.id === 'codex',
     agy = a.id === 'antigravity',
+    code = a.id === 'claude-code',
     linked = !!project
-  const original = linked && !a.desktop && !a.external
-  const direct = linked && images
+  const original = linked && !code && !project.localOnly && !a.desktop && !a.external
+  const direct = linked && (images || (project.localOnly && (codex || agy)))
   const current = value || (direct ? (codex ? 'read-only' : 'sandbox') : '')
   const options = [
     ...(!direct
       ? [
           {
             id: '',
-            label: original
-              ? 'Orca 管理'
-              : codex
+            label: code
+              ? linked
                 ? '只读'
-                : agy
-                  ? '沙盒'
-                  : a.desktop
-                    ? 'Grok Bot'
-                    : a.external
-                      ? '外部成员'
-                      : '成员默认',
+                : '仅对话'
+              : original
+                ? 'Orca 管理'
+                : codex
+                  ? '只读'
+                  : agy
+                    ? '沙盒'
+                    : a.desktop
+                      ? 'Grok Bot'
+                      : a.external
+                        ? '外部成员'
+                        : '成员默认',
             icon: original ? SlidersHorizontal : ShieldCheck,
-            detail: original
-              ? '使用项目的 Orca 会话及其权限设置。'
-              : codex
-                ? '在临时目录中只读运行，限制网络访问。'
-                : agy
-                  ? '使用 Antigravity 本机沙盒。'
-                  : '此成员使用原应用的权限。',
+            detail: code
+              ? linked
+                ? 'Claude Code 只能在项目内读取和搜索文件。'
+                : 'Claude Code 不调用工具。'
+              : original
+                ? '使用项目的 Orca 会话及其权限设置。'
+                : codex
+                  ? '在临时目录中只读运行，限制网络访问。'
+                  : agy
+                    ? '使用 Antigravity 本机沙盒。'
+                    : '此成员使用原应用的权限。',
           },
         ]
       : []),
@@ -431,7 +606,7 @@ export function Access({ a, project, local, value, onChange, disabled, images })
       {anchor && (
         <Menu anchor={anchor} align="left" label="访问权限" close={() => set(null)}>
           <div className="cap">访问权限</div>
-          {direct && <p>图片将通过本机模型发送，本轮不调用 Orca。</p>}
+          {direct && images && <p>图片将通过本机模型发送，本轮不调用 Orca。</p>}
           {options.map((o) => (
             <Button
               key={o.id}

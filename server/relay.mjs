@@ -28,7 +28,8 @@ export const schema = {
 }
 const management = ['meeting_create', 'meeting_invite', 'meeting_close', 'relay_create_task']
 const canSee = (actor, r) =>
-  (r.kind === 'meeting' || (r.kind === 'chat' && r.members.length === 1 && external(r.members[0]))) &&
+  ((!r.group && r.kind === 'meeting') ||
+    (r.kind === 'chat' && r.members.length === 1 && external(r.members[0]))) &&
   (actor === 'host' || r.members.includes(actor))
 const taskVisible = (actor, t) =>
   t.kind === 'relay' && (actor === 'host' || t.target === actor || t.owner === actor)
@@ -90,7 +91,11 @@ export function tool(s, actor, name, a) {
     }
     if (name === 'relay_create_task') {
       check(external(a.target) && enabled(a.target), '外部成员尚未启用')
-      if (a.meetingId) check(host && s.room(a.meetingId).members.includes(a.target), '请先邀请成员')
+      if (a.meetingId)
+        check(
+          host && !s.room(a.meetingId).group && s.room(a.meetingId).members.includes(a.target),
+          '请先邀请成员',
+        )
       const t = s.makeTask({ ...a, owner: actor })
       if (t.target === 'grok') t.notice = 'queued'
       return s.saveTask(t)
@@ -123,7 +128,7 @@ export function tool(s, actor, name, a) {
   })
 }
 export function mcp(s, actor) {
-  const server = new McpServer({ name: 'ok-harness', version: '0.1.0' })
+  const server = new McpServer({ name: 'ok-harness', version: '0.5.1' })
   for (const [name, shape] of Object.entries(schema)) {
     if (
       management.includes(name) &&

@@ -1,0 +1,644 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, symlinkSync, renameSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
+import { database } from '../server/store.mjs'
+import { engine } from '../server/engine.mjs'
+import { tool } from '../server/relay.mjs'
+import { contextFor, historyFor } from '../server/context.mjs'
+import { estimate } from '../server/usage.mjs'
+import { projectHint, toolLog } from '../server/tools.mjs'
+import { importedPrompt, presentMessage, referenceText } from '../server/imported.mjs'
+import { projectCatalog, registerProject, rememberLocal, verifyProject } from '../server/projects.mjs'
+function setup(t, ask = async () => 'ok') {
+  const root = mkdtempSync(join(tmpdir(), 'harness-discussion-'))
+  const s = database(root)
+  const inv = {
+    online: false,
+    agents: ['codex', 'antigravity', 'dsh', 'workbuddy'].map((id) => ({
+      id,
+      name: id,
+      model: 'a',
+      models: [{ id: 'a', efforts: [{ value: 'high' }] }, { id: 'b' }],
+      provider: id === 'workbuddy' ? 'dsh' : undefined,
+    })),
+    projects: [],
+  }
+  const e = engine(s, () => inv, ask)
+  t.after(async () => {
+    await done(e)
+    s.db.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  return { s, e, root, inv }
+}
+async function done(e) {
+  for (let i = 0; i < 150 && e.running.size; i++) await delay(10)
+  assert.equal(e.running.size, 0)
+}
+const params = {
+  kind: 'meeting',
+  group: true,
+  members: ['codex', 'antigravity'],
+  efforts: { codex: 'high' },
+  models: { antigravity: 'b' },
+}
+test('no Bot group uses one snapshot, independent parallel calls, cross-review, mention and a summary', async (t) => {
+  const calls = []
+  const gates = []
+  const { s, e } = setup(t, async (id, prompt, model, _signal, _delta, _list, level, options) => {
+    if (prompt.startsWith('只做会议记录')) {
+      assert.ok(options.meter)
+      return '## Summary'
+    }
+    calls.push({ id, prompt, model, level, options })
+    assert.equal(options.cwd, undefined)
+    assert.equal(options.sandbox, 'read-only')
+    if (calls.length <= 2) await new Promise((resolve) => gates.push(resolve))
+    return '**Answer ' + id + '**'
+  })
+  const { id } = e.action('create', params)
+  assert.equal(s.read(id).length, 0)
+  assert.equal(calls.length, 0)
+  e.action('post', { id, body: 'Design an editor' })
+  assert.equal(gates.length, 2)
+  try {
+    assert.equal(calls[0].level, 'high')
+    assert.equal(calls[1].model, 'b')
+    assert.deepEqual(s.room(id).responding, params.members)
+    for (const c of calls) {
+      assert.match(c.prompt, /Design an editor/)
+      assert.doesNotMatch(c.prompt, /Answer/)
+    }
+    assert.throws(() => e.action('post', { id, body: 'x' }), /本轮/)
+    assert.throws(() => e.action('round', { id }))
+    assert.throws(() => e.action('close', { id }))
+    gates[1]()
+    await delay(10)
+    assert.deepEqual(s.room(id).responding, ['codex'])
+  } finally {
+    gates.forEach((f) => f())
+  }
+  await done(e)
+  assert.equal(s.read(id).length, 3)
+  e.action('round', { id })
+  await done(e)
+  for (const c of calls.slice(2)) {
+    assert.match(c.prompt, /Answer codex/)
+    assert.match(c.prompt, /Answer antigravity/)
+    assert.match(c.prompt, /分歧/)
+  }
+  assert.equal(s.read(id).filter((m) => m.review).length, 2)
+  const post = { id, body: '@Codex do you agree?', key: 'once' }
+  e.action('post', post)
+  e.action('post', post)
+  await done(e)
+  assert.equal(calls.length, 5)
+  assert.equal(calls.at(-1).id, 'codex')
+  assert.equal(s.read(id).at(-1).round, 3)
+  e.action('close', { id })
+  await delay(10)
+  assert.equal(s.room(id).summary, '## Summary')
+  const events = s.db
+    .prepare('SELECT body FROM usage_events ORDER BY seq')
+    .all()
+    .map((r) => JSON.parse(r.body))
+  assert.deepEqual(
+    events.map((e) => e.phase),
+    ['group', 'group', 'review', 'review', 'group', 'minutes'],
+  )
+  assert.ok(!JSON.stringify(events).includes('Design an editor'))
+})
+test('group refuses bots and auto-talk, blocks relay access and isolates denied members', async (t) => {
+  const { s, e } = setup(t, async (id) => {
+    if (id === 'dsh') throw Error('private provider error')
+    return 'retained'
+  })
+  s.set('persona:local:sample', {
+    id: 'local:sample',
+    provider: 'codex',
+    name: 'sample',
+    persona: true,
+    model: 'a',
+  })
+  s.set('access:grok', 'enabled')
+  for (const member of ['codex', 'grok', 'claude', 'local:sample', 'bot:unknown'])
+    assert.throws(() => e.action('create', { ...params, members: ['codex', member] }))
+  assert.throws(() => e.action('create', { ...params, auto: true }))
+  const { id } = e.action('create', { ...params, members: ['codex', 'workbuddy'], body: 'test', limit: 1 })
+  await done(e)
+  assert.equal(s.room(id).state, 'open')
+  assert.ok(s.room(id).groupIssues.workbuddy)
+  assert.doesNotMatch(JSON.stringify(s.room(id)), /private provider error/)
+  assert.equal(s.read(id).at(-1).body, 'retained')
+  assert.throws(() => e.action('round', { id }), /两位/)
+  assert.throws(() => e.action('invite', { id, member: 'grok' }))
+  assert.throws(() => tool(s, 'host', 'meeting_read', { meetingId: id }))
+  assert.throws(() => tool(s, 'host', 'meeting_invite', { meetingId: id, member: 'grok' }))
+  e.action('post', { id, body: '@codex continue' })
+  await done(e)
+  assert.equal(s.room(id).round, 2)
+})
+test('group stops discard late answers and recovery never resends a paid request', async (t) => {
+  const { s, e } = setup(t, async () => {
+    await delay(16)
+    return 'late'
+  })
+  const { id } = e.action('create', { ...params, body: 'stop' })
+  e.action('stop', { id })
+  await done(e)
+  assert.equal(s.read(id).length, 1)
+  s.save({ ...s.room(id), responding: params.members, active: 'codex' })
+  e.recover()
+  assert.equal(s.room(id).active, null)
+  assert.deepEqual(s.room(id).queue, [])
+  assert.equal(s.room(id).interrupted, true)
+  e.action('post', { id, body: '@antigravity new' })
+  await done(e)
+  assert.equal(s.read(id).length, 3)
+})
+test('file references, annotations and GFM preserve the original Codex record and literal examples', () => {
+  const room = { origin: { source: 'codex', through: 10 } }
+  const marker = ':codex-annotation{index="1" id="00000000-0000-0000-0000-000000000000"}'
+  const md = '## 本轮\n\n**确认** \x60literal\x60'
+  const original =
+    '# Files pasted by the user:\r\n\r\n## "A: B...": /not-opened/demo folder/notes.txt\r\n## C.png: C:\\Demo\\C.png\r\nImage attachment: true\r\n\r\n## My request:\r\n' +
+    md
+  const m = { seq: 1, author: 'me', body: original }
+  const visible = presentMessage(room, m)
+  assert.equal(visible.body, md)
+  assert.deepEqual(
+    visible.references.map((r) => r.name),
+    ['notes.txt', 'C.png'],
+  )
+  assert.doesNotMatch(JSON.stringify(visible), /not-opened/)
+  assert.equal(m.body, original)
+  assert.equal(presentMessage({ ...room, origin: { source: 'orca', through: 1 } }, m), m)
+  assert.equal(presentMessage(room, { ...m, seq: 11 }).body, original)
+  const quote =
+    '# Response annotations:\n<response-annotations>' +
+    JSON.stringify([{ text: 'prior' + marker, annotation: 'keep' }]) +
+    '</response-annotations>\n## My request:\n'
+  assert.match(referenceText(importedPrompt(quote)), /prior\n用户批注：keep/)
+  assert.equal(
+    importedPrompt(
+      '# Response annotations:\n<response-annotations>unexpected</response-annotations>\n## My request:\nok',
+    ),
+    null,
+  )
+  assert.equal(importedPrompt('## My request:\nDo not alter'), null)
+  const code = '\x60\x60\x60md\n' + marker + '\n\x60\x60\x60'
+  assert.equal(
+    presentMessage(room, { body: 'done' + marker + '\n' + code, author: 'codex', seq: 2 }).body,
+    'done\n' + code,
+  )
+})
+
+test('bounded recall keeps remote facts and neighbors, prioritizes pins, honors runtime window and UTF-8', (t) => {
+  const { s } = setup(t)
+  const room = s.create({ topic: 'test', kind: 'chat', members: ['codex'] })
+  const append = (who, text) => s.append(room.id, who, text, []).seq
+  s.tx(() => {
+    for (let i = 0; i < 420; i++) {
+      const text =
+        i === 40
+          ? 'How many documents were exported in migration owl_archives?'
+          : i === 41
+            ? 'Verified receipt: 47 files.'
+            : i === 190
+              ? 'Always preserve Ω sample #92.'
+              : 'ordinary '.repeat(24) + i
+      const n = append(i % 2 ? 'codex' : 'me', text)
+      if (i === 190) room.contextPins = [n]
+    }
+  })
+  const q = 'Find the verification of owl_archives migration'
+  const next = append('me', q)
+  const c = contextFor(s, room, next, q, 11500, 'a')
+  assert(c.stats.retrieved >= 2 && c.stats.included < 420)
+  assert(c.text.includes('47 files') && c.text.includes('419') && c.text.includes('sample #92'))
+  assert(!c.text.includes(q))
+  room.usage = { model: 'a', window: 1500 }
+  const small = contextFor(s, room, next, q, 55000, 'a')
+  assert(estimate(small.text) + estimate(q) <= 1125)
+  assert(contextFor(s, room, next, q, 55000, 'b').text.length > small.text.length)
+  const needle = 'PRESERVE_ME'
+  const huge = '🟢"\n'.repeat(700) + needle + '尾部'.repeat(1300)
+  const hugeSeq = append('me', huge)
+  room.contextPins = [hugeSeq]
+  const h = historyFor(s, room, Infinity, 11800, needle)
+  assert(h.text.includes(needle))
+  assert(!h.text.includes('�'))
+  assert(h.text.isWellFormed())
+  for (const n of [0, 25, 489, 5143, 10023]) {
+    const hist = historyFor(s, room, Infinity, n, needle)
+    assert(Buffer.byteLength(hist.text) <= n)
+    if (hist.text)
+      assert.equal(
+        JSON.parse(hist.text.slice(hist.text.indexOf('['), hist.text.lastIndexOf(']') + 1)).length,
+        hist.included,
+      )
+  }
+  assert.equal(s.read(room.id).length, 422)
+})
+test('local projects work without Orca and replaced directories cannot inherit access', async (t) => {
+  const { s, root, inv, e } = setup(t)
+  const path = await registerProject({ mode: 'create', path: root, name: 'offline' }, null)
+  const linked = await rememberLocal(s, path)
+  inv.projects = await projectCatalog(s, inv)
+  assert.equal(inv.projects[0].id, linked.id)
+  const { id } = e.action(
+    'create',
+    { project: linked.id, kind: 'chat', topic: 'test', members: ['codex'], body: 'hello' },
+    { local: true },
+  )
+  await done(e)
+  assert.equal(s.read(id).at(-1).body, 'ok')
+  assert.equal(s.room(id).returnContext, true)
+  assert.throws(() => e.action('post', { id, body: 'remote' }), /本机/)
+  const orca = { ...linked, localOnly: false, id: 'worktree', repo: 'parent', branch: 'main' }
+  const online = await projectCatalog(s, { online: true, projects: [orca] })
+  assert.equal(online.filter((p) => p.alias).length, 1)
+  const cached = await projectCatalog(s, { online: false })
+  assert(cached.every((p) => p.localOnly && !p.branch))
+  renameSync(path, path + '-old')
+  mkdirSync(path)
+  await assert.rejects(verifyProject(s, linked), /已移动|替换/)
+  assert.deepEqual(await projectCatalog(s, { online: false }), [])
+  e.action('post', { id, body: 'new' }, { local: true })
+  await done(e)
+  assert.match(s.room(id).error, /被替换/)
+})
+test('AGY filename hint is bounded and excludes hidden/private/symlink paths', async (t) => {
+  const { root } = setup(t)
+  const path = join(root, 'example')
+  mkdirSync(path)
+  for (const name of [
+    '.env.json',
+    'api-token.txt',
+    'secret.json',
+    'private_key.py',
+    'notes.md',
+    'source.swift',
+    'screen.png',
+    'auth.json',
+    'credentials.csv',
+  ])
+    writeFileSync(join(path, name), 'sensitive contents')
+  symlinkSync(root, join(path, 'link'), 'dir')
+  symlinkSync(join(path, 'secret.json'), join(path, 'linked.md'))
+  assert.equal(await projectHint(path, 'hi'), '')
+  const hint = await projectHint(path, 'read project files')
+  assert.match(hint, /source.swift/)
+  assert.match(hint, /notes.md/)
+  assert.doesNotMatch(hint, /token|key|secret|env|auth|credential|link|png|sensitive|sqlite/i)
+})
+test('tool logs persist only status, timing and kind, including denied requests', async (t) => {
+  let tick = 0
+  const log = toolLog(
+    () => ++tick,
+    () => {},
+  )
+  log.acp({ sessionUpdate: 'tool_call', toolCallId: 'private-id', kind: 'execute', rawInput: 'sensitive' })
+  log.denied({ toolCallId: 'private-id' })
+  log.acp({ sessionUpdate: 'tool_call_update', toolCallId: 'private-id', status: 'completed' })
+  log.codex({ type: 'commandExecution', id: 'other-id', exitCode: 2, command: 'sensitive' }, true)
+  const result = log.read()
+  assert.deepEqual(
+    result.tools.map((t) => t.state),
+    ['denied', 'failed'],
+  )
+  assert.doesNotMatch(JSON.stringify(result), /private|sensitive|other-id/)
+  const { s, e } = setup(t, async (id, prompt, model, signal, delta, list, effort, { meter }) => {
+    meter.tools.codex({ type: 'fileChange', id: 'other-id', status: 'completed' }, true)
+    return 'saved'
+  })
+  const { id } = e.action('create', { topic: 'test', members: ['codex'], kind: 'chat', body: 'test' })
+  await done(e)
+  assert.equal(s.read(id).at(-1).tools[0].kind, 'edit')
+  assert.doesNotMatch(JSON.stringify(s.read(id)), /other-id/)
+})
+
+test('group first question honors mentions and stays paused for other members', async (t) => {
+  const { s, e } = setup(t)
+  const { id } = e.action('create', { ...params, body: '@antigravity please start' })
+  await done(e)
+  assert.deepEqual(
+    s.read(id).map((m) => m.author),
+    ['me', 'antigravity'],
+  )
+})
+test('helpers do not inherit unrelated provider and publishing secrets', async () => {
+  const { cleanEnv } = await import('../server/runtime.mjs')
+  const env = Object.fromEntries(
+    [
+      'GITHUB_TOKEN',
+      'OKH_WEBHOOK_KEY',
+      'SSH_AUTH_SOCK',
+      'OPENAI_API_KEY',
+      'DEEPSEEK_API_KEY',
+      'GOOGLE_API_KEY',
+      'GH_TOKEN',
+      'AUTHORIZATION',
+      'GIT_CONFIG_VALUE_0',
+      'AWS_SECRET_ACCESS_KEY',
+      'PATH',
+      'HOME',
+    ].map((k) => [k, 'fixture']),
+  )
+  assert.deepEqual(Object.keys(cleanEnv('codex', env)), ['OPENAI_API_KEY', 'PATH', 'HOME'])
+  assert.deepEqual(Object.keys(cleanEnv('dsh', env)), ['DEEPSEEK_API_KEY', 'PATH', 'HOME'])
+  assert.deepEqual(Object.keys(cleanEnv('antigravity', env)), ['GOOGLE_API_KEY', 'PATH', 'HOME'])
+  assert.deepEqual(Object.keys(cleanEnv(undefined, env)), ['PATH', 'HOME'])
+})
+test('publication checks cover index paths and recognizable keys without printing matches', async () => {
+  const { problem } = await import('../scripts/check-public.mjs')
+  for (const name of [
+    '.env.local',
+    'a/.codex/auth.json',
+    'state/data.sqlite-wal',
+    'static/signing.key',
+    'test/credentials.json',
+    'tmp/oauth.json',
+    'docs/captures/sample.md',
+    'result.jsonl',
+    'x.session',
+  ])
+    assert.ok(problem(name, Buffer.alloc(0)), name)
+  for (const input of [
+    's' + 'k-' + 'X'.repeat(32),
+    'access_' + 'token="' + 'a'.repeat(29) + '"',
+    'Bearer ' + 'x'.repeat(42),
+    '/Users' + '/local' + '/repo/file',
+    'https://' + 'user' + ':word' + '@example.invalid',
+  ]) {
+    const reason = problem('src/example.mjs', Buffer.from(input))
+    assert.ok(reason && !reason.includes(input))
+  }
+  assert.equal(problem('docs/test.md', Buffer.from('use the CLI and log in locally')), null)
+})
+
+test('only restore whole-document escapes in Codex pastes, preserving literal code and ordinary backslashes', () => {
+  const room = { origin: { source: 'codex', through: 10 } }
+  const raw = [
+    '\\### Notes',
+    '1\\. \\*\\*stable\\*\\*',
+    '&#x20;  \\- \\\x60C:\\map\\archive\\\x60',
+    '\\\x60\\\x60\\\x60js',
+    'const p = /\\d+\\.\\*/',
+    '\\\x60\\\x60\\\x60',
+  ].join('\\\n')
+  const m = { seq: 1, author: 'me', body: raw }
+  const fixed = presentMessage(room, m)
+  assert.equal(
+    fixed.body,
+    '### Notes\n1. **stable**\n   - \x60C:\\map\\archive\x60\n\x60\x60\x60js\nconst p = /\\d+\\.\\*/\n\x60\x60\x60',
+  )
+  assert.equal(presentMessage(room, { ...m, author: 'codex' }).body, raw)
+  assert.equal(presentMessage(room, { ...m, seq: 11 }).body, raw)
+  assert.equal(
+    presentMessage(room, { ...m, body: '\\# literal\\\n\\*\\*literal\\*\\*' }).body,
+    '\\# literal\\\n\\*\\*literal\\*\\*',
+  )
+})
+
+test('no text after a denied tool keeps a redacted receipt until retry', async (t) => {
+  let count = 0
+  const { s, e } = setup(t, async (_id, _msg, _m, _s, _cb, _l, _f, opts) => {
+    if (count++) return 'recovered'
+    opts.meter.tools.denied({ toolCallId: 'sensitive-id', kind: 'execute', command: 'sensitive-data' })
+    return ''
+  })
+  const { id } = e.action('create', { topic: 'test', kind: 'chat', members: ['antigravity'], body: 'test' })
+  await done(e)
+  const r = s.room(id)
+  assert.equal(r.state, 'paused')
+  assert.equal(r.failedTools.tools[0].state, 'denied')
+  assert.doesNotMatch(JSON.stringify(r), /sensitive/)
+  e.action('resume', { id })
+  await done(e)
+  assert.equal(s.room(id).failedTools, undefined)
+  assert.equal(s.read(id).at(-1).body, 'recovered')
+})
+test('native follow-up pins respect the remaining byte budget and exclude unmarked history and file contents', (t) => {
+  const { s } = setup(t)
+  const r = s.create({ topic: 'test', kind: 'chat', members: ['codex'] })
+  const seq = s.post(r, 'me', 'pin task ' + '长文'.repeat(2500)).seq
+  r.contextPins = [seq]
+  s.set('files:' + seq, [{ name: 'secret.txt', id: 'input-id' }])
+  s.set('text:input-id', 'do not resend')
+  s.post(r, 'codex', 'unmarked')
+  const before = s.post(r, 'me', 'ask').seq
+  for (const limit of [0, 35, 1200, 24000]) {
+    const { text, stats } = contextFor(s, r, before, 'task', limit, 'a', true)
+    assert(Buffer.byteLength(text) <= limit)
+    assert.equal(stats.total, 1)
+    assert.doesNotMatch(text, /do not resend|secret.txt|unmarked/)
+    if (limit >= 1200) assert.match(text, /pin task/)
+  }
+})
+
+test('handoff keeps one room, restores unsent native handles and replays each responder exactly once', async (t) => {
+  const calls = []
+  const { s, e } = setup(t, async (id, prompt, model, signal, delta, l, effort, options) => {
+    calls.push({ id, prompt, model, effort, options })
+    return 'response-' + id + '-' + calls.length
+  })
+  const { id } = e.action('create', {
+    kind: 'chat',
+    topic: 'Offline ideas',
+    members: ['codex'],
+    body: 'goal-one',
+  })
+  await done(e)
+  const before = s.room(id)
+  before.sessions.codex = 'native-1'
+  s.save(before)
+  const change = { id, from: 'codex', member: 'antigravity', model: 'a', effort: 'high' }
+  const swap = (args) => e.action('handoff', { ...change, ...args }, { local: true })
+  assert.throws(() => e.action('handoff', change))
+  for (const member of ['claude', 'grok', 'me', 'codex']) assert.throws(() => swap({ member }))
+  assert.throws(() => swap({ model: 'missing' }))
+  assert.throws(() => swap({ model: 'b', effort: 'high' }))
+  swap()
+  assert.equal(s.room(id).handoff.from, 'codex')
+  assert.equal(s.read(id).length, 2)
+  assert.equal(calls.length, 1)
+  assert.throws(() => e.action('post', { id, body: 'stale', expectedMember: 'codex' }), /成员已变化/)
+  e.action('undoHandoff', { id }, { local: true })
+  assert.equal(s.room(id).sessions.codex, 'native-1')
+  assert.deepEqual(s.room(id).members, ['codex'])
+  swap()
+  e.action('post', { id, body: 'next-two', expectedMember: 'antigravity' })
+  assert.throws(() => swap({ from: 'antigravity', member: 'codex' }))
+  await done(e)
+  assert.deepEqual(s.room(id).previousSessions, ['native-1'])
+  assert.equal(calls[1].effort, 'high')
+  assert.equal(calls[1].options.sandbox, 'read-only')
+  swap({ from: 'antigravity', member: 'codex', model: 'b', effort: '' })
+  e.action('post', { id, body: 'return-three' })
+  await done(e)
+  assert.equal(s.rooms().length, 1)
+  assert.equal(calls[2].model, 'b')
+  for (const token of ['goal-one', 'response-codex-1', 'next-two', 'response-antigravity-2', 'return-three'])
+    assert.equal(calls[2].prompt.split(token).length, 2)
+  assert.deepEqual(
+    s.read(id).map((m) => m.author),
+    ['me', 'codex', 'me', 'antigravity', 'me', 'codex'],
+  )
+  assert.throws(() => e.action('undoHandoff', { id }, { local: true }))
+})
+test('discussion from a chat includes only the confirmed snapshot, capped review and named synthesis', async (t) => {
+  const calls = []
+  const { s, e } = setup(t, async (id, prompt) => {
+    calls.push({ id, prompt })
+    return 'reply-' + calls.length
+  })
+  const room = s.create({ kind: 'chat', topic: 'Decision', members: ['codex'] })
+  s.post(room, 'me', 'snap-before')
+  const through = s.post(room, 'codex', 'first-answer').seq
+  const config = { ...params, fromRoom: room.id, through }
+  assert.throws(() => e.action('create', config))
+  assert.throws(() => e.action('create', { ...config, through: through + 1 }, { local: true }))
+  const { id } = e.action('create', config, { local: true })
+  s.post(room, 'me', 'snap-after')
+  assert.equal(calls.length, 0)
+  assert.throws(() => e.action('post', { id, body: '@codex only', discuss: true }))
+  assert.throws(() => e.action('post', { id, body: 'wrong person', discuss: true, lead: 'grok' }))
+  e.action('post', { id, body: 'one question', discuss: true, lead: 'antigravity', key: 'q1' })
+  await done(e)
+  assert.equal(calls.length, 5)
+  for (const { prompt } of calls) {
+    assert.match(prompt, /snap-before/)
+    assert.match(prompt, /one question/)
+    assert.doesNotMatch(prompt, /snap-after/)
+  }
+  for (const { prompt } of calls.slice(2)) assert.match(prompt, /reply-1.*reply-2/s)
+  assert.match(calls[4].prompt, /reply-3.*reply-4.*汇总/s)
+  assert.equal(calls[4].id, 'antigravity')
+  assert.equal(s.read(id).at(-1).phase, 'synthesis')
+  assert.equal(s.room(id).phase, undefined)
+  assert.equal(s.room(id).state, 'open')
+  assert.equal(s.read(room.id).length, 3)
+  e.action('post', { id, body: '@codex continue' })
+  await done(e)
+  assert.equal(calls.length, 6)
+})
+test('guided discussion stops on a missing answer and will not start another round', async (t) => {
+  let count = 0
+  const { s, e } = setup(t, async (id) => {
+    count++
+    if (id === 'antigravity') throw new Error('missing')
+    return 'ok'
+  })
+  const { id } = e.action('create', { ...params, body: 'write down options', discuss: true })
+  await done(e)
+  assert.equal(count, 2)
+  assert.equal(s.room(id).phase, undefined)
+  assert.equal(s.read(id).length, 2)
+  assert.ok(s.room(id).groupIssues.antigravity)
+})
+
+test('four long answers and reviews keep the question and every member in the final turn', async (t) => {
+  const seen = []
+  const { s, e } = setup(t, async (_id, prompt) => {
+    seen.push(prompt)
+    const i = seen.length
+    return 'BEGIN-' + i + ' ' + '讨论证据'.repeat(8300) + ' END-' + i
+  })
+  const { id } = e.action('create', {
+    ...params,
+    members: ['codex', 'antigravity', 'dsh', 'workbuddy'],
+    body: 'Preserve the atlas decision and give a plan',
+    discuss: true,
+    lead: 'codex',
+  })
+  await done(e)
+  assert.equal(seen.length, 9)
+  for (const [i, input] of seen.entries()) {
+    assert.match(input, /Preserve the atlas decision/)
+    assert.ok(Buffer.byteLength(input) < 180000)
+    const expected = i < 4 ? 0 : i < 8 ? 4 : 8
+    for (let j = 1; j <= expected; j++) {
+      assert.ok(
+        input.includes('BEGIN-' + j) && input.includes('END-' + j),
+        'missing peer ' + j + ' in call ' + (i + 1),
+      )
+    }
+    if (expected < 8) assert.ok(!input.includes('BEGIN-' + (expected + 1)))
+  }
+  assert.match(seen[8], /"phase":"review"/)
+  assert.match(seen[8], /"phase":"answers"/)
+  assert(s.room(id).usage.history.partial)
+})
+
+test('reopening a previous Orca session goes back to the single mixed room', async (t) => {
+  const { s } = setup(t)
+  const { importHistory } = await import('../server/projects.mjs')
+  const project = { id: 'demo' }
+  const r = s.create({ kind: 'chat', topic: 'Same timeline', members: ['antigravity'], project: project.id })
+  r.previousSessions = ['previous-handle']
+  r.sessions.antigravity = 'current-handle'
+  s.save(r)
+  for (const handle of ['previous-handle', 'current-handle']) {
+    const opened = await importHistory(s, project, 'orca', handle, () =>
+      assert.fail('must not be reimported'),
+    )
+    assert.equal(opened.id, r.id)
+  }
+  assert.equal(s.rooms().length, 1)
+})
+
+test('standalone groups support opt-in local bots without copying their profile into another request', async (t) => {
+  const calls = []
+  const { s, e } = setup(t, async (member, prompt, model, signal, delta, list, effort, options) => {
+    calls.push({ member, prompt, model, effort, options })
+    return member + ' opinion'
+  })
+  const bot = {
+    id: 'local:reviewer',
+    persona: true,
+    role: 'spot regressions',
+    provider: 'workbuddy',
+    model: 'a',
+    effort: 'high',
+    memory: 'chartreuse-notebook',
+    name: 'Reviewer',
+  }
+  s.set('persona:' + bot.id, bot)
+  const data = {
+    ...params,
+    members: [bot.id, 'antigravity'],
+    body: 'Review migration',
+    discuss: true,
+    lead: bot.id,
+  }
+  assert.throws(() => e.action('create', data), /本机/)
+  const { id } = e.action('create', data, { local: true })
+  await done(e)
+  assert.equal(calls.length, 5)
+  const mine = calls.filter((c) => c.member === 'dsh')
+  assert.equal(mine.length, 3)
+  for (const c of mine) {
+    assert.match(c.prompt, /spot regressions/)
+    assert.match(c.prompt, /chartreuse-notebook/)
+    assert.equal(c.effort, 'high')
+    assert.equal(c.options.sandbox, 'read-only')
+    assert(!c.options.cwd && !c.options.chat)
+  }
+  const peer = calls.filter((c) => c.member === 'antigravity')
+  for (const c of peer) assert.doesNotMatch(c.prompt, /chartreuse-notebook|spot regressions/)
+  assert.match(peer[1].prompt, /dsh opinion/)
+  assert.equal(s.read(id).length, 6)
+  assert.throws(() => e.action('post', { id, body: '@Reviewer test' }), /本机/)
+  e.action('post', { id, body: '@Reviewer more' }, { local: true })
+  await done(e)
+  assert.equal(calls.length, 6)
+  s.set('persona:' + bot.id, { ...bot, provider: 'codex' })
+  e.action('post', { id, body: '@Reviewer no reroute' }, { local: true })
+  await done(e)
+  assert.equal(calls.length, 6)
+  assert.match(s.room(id).groupIssues[bot.id], /变化/)
+})

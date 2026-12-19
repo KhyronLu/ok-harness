@@ -1,6 +1,17 @@
 import React from 'react'
-import { UserRound, Bot, Sparkle, AudioLines, Orbit, MessagesSquare, X, Check, Copy } from 'lucide-react'
-import Markdown from 'react-markdown'
+import {
+  UserRound,
+  CodeXml,
+  Bot,
+  Sparkle,
+  AudioLines,
+  Orbit,
+  MessagesSquare,
+  X,
+  Check,
+  Copy,
+} from 'lucide-react'
+import Markdown, { defaultUrlTransform } from 'react-markdown'
 import gfm from 'remark-gfm'
 export const time = (ms) =>
   new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -53,6 +64,7 @@ export function Avatar({ id }) {
       grok: Orbit,
       'grok-local': Orbit,
       claude: MessagesSquare,
+      'claude-code': CodeXml,
     }[id.split(':')[0]] || Bot
   return (
     <span className={'avatar ' + id.split(':')[0]}>
@@ -92,26 +104,70 @@ export function Sheet({ title, close, children }) {
     </dialog>
   )
 }
+export const PreviewContext = React.createContext(null)
+export function publicURL(raw) {
+  if (
+    typeof raw !== 'string' ||
+    !/^https?:\/\//i.test(raw) ||
+    raw.length > 8192 ||
+    /[\u0000-\u001f]/.test(raw)
+  )
+    return
+  try {
+    const url = new URL(raw)
+    if (url.host && !url.username && !url.password && url.origin !== location.origin) return url.href
+  } catch {}
+}
+function MessageLink({ href, children }) {
+  const preview = React.useContext(PreviewContext)
+  const url = publicURL(href)
+  const local = (href && !/^(?:\/\/|#|[a-z][a-z\d+.-]*:)/i.test(href)) || /^file:\/\/\//i.test(href || '')
+  if (!url && (!preview || !local)) return <span>{children}</span>
+  if (!url)
+    return (
+      <button
+        type="button"
+        className="document-link"
+        title={href}
+        onClick={(e) => {
+          const seq = Number(
+            e.currentTarget.closest('[data-quote-source]')?.getAttribute('data-quote-source'),
+          )
+          preview({ href, seq, kind: 'file' })
+        }}
+      >
+        {children}
+      </button>
+    )
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => {
+        if (!preview || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+        e.preventDefault()
+        preview({ url, kind: 'site' })
+      }}
+    >
+      {children}
+    </a>
+  )
+}
 export const Rich = React.memo(function Rich({ body }) {
   return (
     <div className="rich">
       <Markdown
         remarkPlugins={[gfm]}
+        urlTransform={(s) => (s.startsWith('file:///') ? s : defaultUrlTransform(s))}
         components={{
           table: ({ children }) => (
             <div className="table-scroll">
               <table>{children}</table>
             </div>
           ),
-          img: ({ alt }) => <span>{alt}</span>,
-          a: ({ href, children }) =>
-            /^https?:\/\//.test(href) ? (
-              <a href={href} target="_blank" rel="noreferrer">
-                {children}
-              </a>
-            ) : (
-              <span>{children}</span>
-            ),
+          img: ({ alt, src }) => <MessageLink href={src}>{alt || '查看图片'}</MessageLink>,
+          a: ({ href, children }) => <MessageLink href={href}>{children}</MessageLink>,
         }}
       >
         {body}
@@ -138,16 +194,18 @@ export function Clipboard({ body }) {
   )
 }
 const effortNames = {
-  off: '关闭',
-  none: '关闭',
-  minimal: '极低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '超高',
-  max: '最大',
+  off: 'Off',
+  none: 'None',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra High',
+  max: 'Max',
   ultra: 'Ultra',
-  persistent: '持续',
+  persistent: 'Persistent',
+  auto: 'Auto',
+  default: 'Default',
 }
 export const effortLabel = (v) => effortNames[v] || v
 export function Model({ agent, value, effort = '', change, disabled = false, original = false }) {
@@ -159,8 +217,8 @@ export function Model({ agent, value, effort = '', change, disabled = false, ori
   const fallback = originalModel
     ? '沿用原会话'
     : model.defaultEffort
-      ? '默认 · ' + effortLabel(model.defaultEffort)
-      : '默认'
+      ? 'Default · ' + effortLabel(model.defaultEffort)
+      : 'Default'
   return (
     <>
       <select
@@ -194,10 +252,10 @@ export function Model({ agent, value, effort = '', change, disabled = false, ori
         value={effort}
         onChange={(event) => change(model.id, event.target.value)}
       >
-        <option value="">{levels.length ? '推理 · ' + fallback : '推理 · 自动'}</option>
+        <option value="">{levels.length ? fallback : 'Auto'}</option>
         {levels.map((o) => (
           <option key={o.value} value={o.value}>
-            推理 · {effortLabel(o.value)}
+            {effortLabel(o.value)}
           </option>
         ))}
       </select>
@@ -217,6 +275,7 @@ export function Project({ data, value, change }) {
     </select>
   )
 }
+export const directIds = ['codex', 'antigravity', 'dsh', 'workbuddy', 'claude-code']
 export const shown = (a) => !a.disabled
 export const kind = (a) =>
   a?.desktop ? '本机直连' : a?.bot ? 'Orca Bot' : a?.persona ? '本地 Bot' : a?.external ? '外部成员' : 'Agent'

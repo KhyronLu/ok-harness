@@ -1,0 +1,644 @@
+/* Forms use the same surfaces as the conversation and model menu. */
+dialog:has(.group-form, .persona-form) {
+  width: min(574px, 94vw);
+  border-radius: 20px;
+  box-shadow:
+    0 18px 70px #0003,
+    0 2px 16px #0001;
+}
+dialog:has(.group-form, .persona-form) header {
+  padding-inline: 24px 16px;
+  height: 59px;
+  border: 0;
+}
+:is(.group-form, .persona-form) {
+  gap: 17px;
+  padding: 0 24px 17px;
+}
+:is(.group-form, .persona-form) :is(.label, label) {
+  font-weight: 520;
+}
+:is(.group-form, .persona-form) :is(input:not([type='checkbox'], [type='radio']), textarea, select) {
+  border-radius: 10px;
+  min-height: 40px;
+  line-height: 1.5;
+  padding: 9px 11px;
+  width: 100%;
+  font-size: 14px;
+  font-weight: 400;
+  background-color: var(--paper);
+  max-width: 100%;
+}
+:is(.group-form, .persona-form) textarea {
+  min-height: 70px;
+}
+:is(.group-form, .persona-form) :is(select, input, textarea):focus {
+  border-color: var(--accent);
+  outline: 2px solid color-mix(in srgb, var(--accent) 14%, transparent);
+  outline-offset: 0;
+}
+:is(.group-form, .persona-form) footer {
+  gap: 7px;
+}
+:is(.group-form, .persona-form) footer button {
+  padding: 8px 18px;
+  border-radius: 10px;
+}
+.form-intro,
+.local-info,
+.provider-tabs,
+.discussion-links,
+.group-issue {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.form-intro {
+  color: var(--secondary);
+  border-radius: 13px;
+  background: var(--rail);
+  padding: 13px 15px;
+  line-height: 1.55;
+}
+.form-intro small {
+  display: block;
+  margin-top: 2px;
+}
+.form-intro > svg,
+.form-intro .avatar {
+  color: var(--accent);
+}
+.form-intro > .avatar {
+  height: 34px;
+  width: 34px;
+}
+.local-info {
+  font-size: 13px;
+  align-items: flex-start;
+  gap: 7px;
+}
+.local-info svg {
+  margin-top: 2px;
+}
+.group-form .label {
+  display: flex;
+  justify-content: space-between;
+}
+.group-form .choices {
+  display: grid;
+  gap: 6px;
+}
+.group-form .choices .row {
+  min-height: 52px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.group-form .choices .row:not(.chosen) .check {
+  flex: 1;
+  min-height: 34px;
+}
+.group-form .choices .row.chosen {
+  background: var(--rail);
+  border-color: var(--edge);
+}
+.group-form .choices .row:has(.pick-model) {
+  grid-template-columns: minmax(147px, 0.98fr) minmax(0, 1.18fr) minmax(0, 0.95fr);
+}
+.group-form .choices .row select {
+  padding: 6px 8px;
+  min-height: 34px;
+  font-size: 13px;
+}
+.group-form .check {
+  gap: 7px;
+}
+.group-form .check > .avatar {
+  height: 24px;
+  width: 24px;
+}
+.group-form .check > .avatar svg {
+  width: 17px;
+}
+.group-form label:has([name='question']) {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+.group-form [name='question'] {
+  grid-column: 1/-1;
+}
+.persona-runtime {
+  display: grid;
+  gap: 9px;
+}
+.provider-tabs {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.provider-tabs button {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  border-radius: 10px;
+  gap: 6px;
+  flex: 1;
+}
+.provider-tabs button[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--paper));
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+}
+.provider-tabs .avatar {
+  background: none;
+  color: inherit;
+  width: 18px;
+  height: 20px;
+}
+.provider-tabs .avatar svg {
+  width: 17px;
+}
+.runtime-fields {
+  display: grid;
+  gap: 4px 10px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+}
+.runtime-fields .pick-effort {
+  color: var(--level);
+}
+.discussion-links {
+  gap: 4px;
+  justify-content: center;
+}
+.empty-group {
+  text-align: center;
+  color: var(--muted);
+  margin: clamp(60px, 19dvh, 190px) 0;
+}
+.empty-group > div,
+.empty-group h3 {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: 12px 0 5px;
+  color: var(--text);
+}
+.empty-group h3 {
+  font-size: 21px;
+}
+.empty-group p {
+  font-size: 14px;
+}
+.group-issue {
+  color: var(--risk);
+  font-size: 14px;
+  flex-wrap: wrap;
+  margin: 15px 0;
+}
+.tools button.review {
+  gap: 6px;
+  color: var(--accent);
+  font-size: 14px;
+  border-radius: 20px;
+  background: var(--hover);
+  padding: 5px 12px;
+}
+.group-progress {
+  white-space: nowrap;
+}
+.tool-activity {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+  margin: 0 0 13px;
+  width: fit-content;
+  max-width: 100%;
+}
+.tool-activity summary {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+  flex-wrap: wrap;
+  outline-offset: 4px;
+}
+.tool-activity summary::-webkit-details-marker {
+  display: none;
+}
+.tool-activity[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.tool-activity summary:hover {
+  color: var(--text);
+}
+.tool-activity ol {
+  list-style: none;
+  padding: 0 0 0 14px;
+  border-left: 1px solid var(--edge);
+  margin: 10px 0 15px 7px;
+  max-height: 212px;
+  overflow: auto;
+}
+.tool-activity li {
+  display: grid;
+  grid-template-columns: minmax(6em, 1fr) auto auto;
+  align-items: center;
+  gap: 15px;
+  line-height: 2;
+  font-variant-numeric: tabular-nums;
+}
+.tool-activity li small:last-child {
+  text-align: right;
+  min-width: 5em;
+}
+.tool-activity :is(summary span, [data-state='failed'], [data-state='denied']) {
+  color: var(--risk);
+}
+@media (max-width: 590px) {
+  :is(.group-form, .persona-form) {
+    padding-inline: 16px;
+    gap: 12px;
+  }
+  .group-form .choices .row:has(.pick-model) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .group-form .choices .row:has(.pick-model) .check {
+    grid-column: 1/-1;
+  }
+  .group-topic {
+    display: grid;
+  }
+  .provider-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .runtime-fields {
+    grid-template-columns: 1fr;
+  }
+  .runtime-fields .pick-model {
+    grid-row: 2;
+  }
+  .runtime-fields small:nth-child(2) {
+    margin-top: 5px;
+  }
+}
+@media (max-width: 410px) {
+  .group-progress {
+    display: none;
+  }
+}
+
+/* WKWebView's system menu buttons otherwise ignore padding and min-height. */
+:is(.persona-form, .group-form) select,
+.group-form .choices .row select,
+.member :is(.pick-model, .pick-effort),
+.coordinate select,
+.choices .row select,
+.start-pickers select {
+  -webkit-appearance: none;
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 49%, var(--muted) 51% 68%, transparent 70%),
+    linear-gradient(-45deg, transparent 49%, var(--muted) 51% 68%, transparent 70%);
+  background-position:
+    right 13px top calc(50% + 1px),
+    right 9px top calc(50% + 1px);
+  background-size: 5px 6px;
+  background-repeat: no-repeat;
+  padding-right: 24px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+:is(.persona-form, .group-form) select {
+  height: 40px;
+  padding-right: 28px;
+}
+.group-form .choices .row select {
+  height: 35px;
+}
+.member :is(.pick-model, .pick-effort),
+.coordinate select {
+  min-height: 29px;
+  padding-block: 4px;
+  padding-left: 8px;
+  border-radius: 7px;
+  background-color: var(--rail);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--secondary);
+}
+.member .pick-effort {
+  color: var(--level);
+}
+:is(.group-form, .persona-form, .member, .coordinate) select:hover {
+  border-color: var(--muted);
+}
+@media (forced-colors: active) {
+  :is(.group-form, .persona-form, .member, .coordinate, .choices, .start-pickers) select {
+    appearance: auto;
+  }
+}
+
+.plan-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--rail);
+  color: var(--secondary);
+  border-radius: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.plan-status svg {
+  color: var(--level);
+}
+.plan-status small {
+  color: var(--muted);
+}
+
+.model-columns {
+  display: flex;
+  min-height: 46px;
+  overflow: hidden;
+}
+.model-columns > .pick-list {
+  flex: 1;
+  min-width: 0;
+}
+.pick-menu.unified {
+  padding: 7px;
+}
+.pick-menu.unified .cap {
+  padding: 5px 9px 8px;
+  min-height: 41px;
+  border-bottom: 1px solid var(--line);
+}
+.pick-menu .cap input.model-search {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+  height: 26px;
+}
+.pick-menu .agent-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  border-right: 1px solid var(--line);
+  margin-right: 6px;
+  padding: 8px 7px 5px 1px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  flex: none;
+}
+.pick-menu .agent-rail button {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 11px;
+}
+.agent-rail .avatar,
+.provider-mark .avatar {
+  background: none;
+  color: var(--secondary);
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+}
+.agent-rail button[aria-pressed='true'] {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.agent-rail button[aria-pressed='true'] .avatar,
+.tools .discussion-mode.chosen {
+  color: var(--accent);
+}
+.agent-rail .avatar.antigravity,
+.provider-mark .avatar.antigravity {
+  color: #589cf9;
+}
+.agent-rail .avatar.dsh,
+.provider-mark .avatar.dsh {
+  color: #547aff;
+}
+.agent-rail .avatar.workbuddy,
+.provider-mark .avatar.workbuddy {
+  color: var(--green);
+}
+.provider-mark .avatar,
+.provider-mark .avatar svg {
+  height: 16px;
+  width: 16px;
+}
+.unified .model-columns {
+  min-height: 90px;
+}
+.unified .model-columns .pick-list {
+  min-height: 175px;
+}
+.unified .model-section {
+  padding: 9px 9px 3px;
+  font-weight: 550;
+  color: var(--muted);
+  font-size: 12px;
+}
+.unified .model-columns .choice[aria-pressed='true'] {
+  background: var(--hover);
+}
+.unified .choice > small {
+  white-space: nowrap;
+}
+.unified .pick-foot.multi-foot {
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+}
+.unified .pick-foot.multi-foot button {
+  width: auto;
+  font-size: 13px;
+  padding-inline: 7px;
+}
+.unified p.handoff-hint {
+  font-size: 12px;
+  padding: 8px 8px 2px;
+  margin: 0;
+}
+.group-form label.discuss-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  font-weight: 500;
+}
+.discuss-option input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex: none;
+}
+.discuss-option small {
+  display: block;
+  font-size: 12.5px;
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-weight: 400;
+}
+.group-form small.context-note {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+.tools .discussion-mode {
+  font-size: 13px;
+  gap: 3px;
+  white-space: nowrap;
+}
+@container (max-width:445px) {
+  .provider-mark {
+    display: none;
+  }
+  .tools button.discussion-mode {
+    font-size: 12px;
+  }
+  .meeting-tools .discussion-mode ~ .group-progress {
+    display: none;
+  }
+}
+@media (max-height: 650px) {
+  .unified .model-columns .pick-list {
+    min-height: 68px;
+  }
+}
+
+.children .source-filter {
+  margin: 2px 8px 5px 31px;
+  display: flex;
+}
+.source-filter select {
+  max-width: 100%;
+  width: auto;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 3px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.source-filter select:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.discuss-plan {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.group-form .discuss-plan .discuss-option {
+  flex: 1 1 237px;
+  margin: 0;
+  line-height: 1.48;
+}
+.group-form .discuss-plan select {
+  width: auto;
+  min-height: 34px;
+  padding-block: 5px;
+  flex: 0 1 auto;
+}
+
+/* Public progress is part of the reading column. Only the receipts fold. */
+.activity-trace,
+.history-activity {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.history-activity {
+  margin: 0 0 13px;
+}
+.history-activity > div:first-child,
+.compact-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.history-activity > div:first-child button {
+  padding: 3px 0;
+  gap: 7px;
+  color: inherit;
+  font-size: inherit;
+  text-align: start;
+}
+.history-activity > div:first-child button:hover {
+  color: var(--ink);
+  background: transparent;
+}
+.history-activity > div:first-child button[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.history-activity > .activity-trace {
+  margin-top: 12px;
+}
+.activity-trace .stage-note,
+.compact-step {
+  margin: 0 0 18px;
+}
+.activity-trace .rich > :first-child {
+  margin-top: 0;
+}
+.activity-trace .rich > :last-child {
+  margin-bottom: 0;
+}
+.tool-activity[open] {
+  width: 100%;
+}
+.tool-activity li {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 9px;
+  padding: 4px 0;
+  line-height: 1.6;
+}
+.tool-activity li div {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--secondary);
+}
+.tool-activity li code {
+  font-size: 13px;
+  word-break: break-word;
+  font-family: ui-monospace, monospace;
+}
+.tool-activity li small:last-child:empty {
+  display: none;
+}
+.tool-activity summary:focus-visible,
+.trace-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.tool-activity summary:has(+ ol):hover,
+.tool-activity[open] summary {
+  color: var(--secondary);
+}
+.tool-activity .activity-hint {
+  margin: -8px 0 13px 22px;
+  display: block;
+  font-size: 12px;
+}
+.tool-activity:has([data-state='running']) summary svg:first-child {
+  color: var(--accent);
+}

@@ -1,0 +1,396 @@
+// Read only the workspace index and user-visible transcript. Do not touch
+// credential stores, encrypted chats, tool output, model thinking or arbitrary files.
+import { activityLog, commandLabel } from './activity.mjs'
+import { DatabaseSync } from 'node:sqlite'
+import { realpath } from 'node:fs/promises'
+import { dir, regular, openFile, jsonLines } from './history-files.mjs'
+import { homedir } from 'node:os'
+import { isAbsolute, join, resolve, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { check, hash } from './store.mjs'
+
+const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
+const identifier = new RegExp('^' + uuid + '$', 'i')
+const agyDB = new RegExp('^' + uuid + '\\.db$', 'i')
+const claudeIndex = new RegExp('^local_' + uuid + '\\.json$', 'i')
+const canonical = (path) =>
+  typeof path === 'string' && isAbsolute(path) && !path.includes('\0') ? resolve(path).normalize('NFC') : ''
+const inProject = (root, cwd) => !!root && (root === cwd || cwd.startsWith(root + sep))
+const titleOf = (t, fallback) =>
+  ((typeof t === 'string' && t.trim()) || fallback).replace(/[\0\s]+/g, ' ').slice(0, 160)
+const visible = (t) => (typeof t === 'string' ? t.replaceAll('\0', '').trim() : '')
+// Only decode length-delimited workspace fields in the small protobuf
+// metadata blob. Never infer the project by looking for a path in chat text.
+function* strings(blob) {
+  let i = 0
+  function integer() {
+    let v = 0
+    for (let n = 0; n < 10 && i < blob.length; n++) {
+      const b = blob[i++]
+      v += (b & 127) * 2 ** (7 * n)
+      if (b < 128) return v
+    }
+    throw Error('invalid varint')
+  }
+  while (i < blob.length) {
+    const tag = integer(),
+      field = Math.floor(tag / 8),
+      wire = tag % 8
+    if (!field) throw Error('invalid field')
+    if (wire === 0) {
+      integer()
+      continue
+    }
+    const size = wire === 2 ? integer() : wire === 1 ? 8 : wire === 5 ? 4 : -1
+    if (size < 0 || size > blob.length - i) throw Error('invalid size')
+    if (wire === 2) yield [field, blob.subarray(i, i + size)]
+    i += size
+  }
+}
+function uriPath(data) {
+  try {
+    const url = new URL(Buffer.from(data).toString('utf8'))
+    if (url.protocol === 'file:' && !url.host && !url.search && !url.hash)
+      return canonical(fileURLToPath(url))
+  } catch {}
+}
+function inWorkspace(dbPath, root) {
+  const db = new DatabaseSync(pathToFileURL(dbPath).href + '?immutable=1', {
+    readOnly: true,
+    allowExtension: false,
+  })
+  try {
+    db.exec('PRAGMA trusted_schema=OFF;PRAGMA query_only=ON;')
+    const row = db
+      .prepare('SELECT data FROM trajectory_metadata_blob WHERE length(data) <= 1048576 LIMIT 1')
+      .get()
+    if (!(row?.data instanceof Uint8Array)) return false
+    const folders = new Set()
+    let cwd
+    for (const [n, data] of strings(row.data)) {
+      if (n === 7) cwd = uriPath(data)
+      if (n === 1) for (const [k, v] of strings(data)) if (k === 1) folders.add(uriPath(v))
+    }
+    return cwd ? cwd === root : folders.has(root)
+  } finally {
+    db.close()
+  }
+}
+function agyText(o) {
+  if (o.status !== 'DONE') return
+  const raw = visible(o.content)
+  if (!raw) return
+  const at = Date.parse(o.created_at) || 0
+  if (o.type === 'USER_INPUT' && o.source === 'USER_EXPLICIT') {
+    const m = raw.match(/^<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/)
+    const text = m
+      ? m[1].trim()
+      : raw.includes('<ADDITIONAL_METADATA>') || raw.startsWith('<USER_REQUEST>')
+        ? ''
+        : raw
+    if (text) return { author: 'me', body: text, at }
+  }
+  if (o.type === 'PLANNER_RESPONSE' && o.source === 'MODEL' && !o.tool_calls?.length)
+    return { author: 'antigravity', body: raw, at }
+}
+function limitText(m) {
+  if (m.body.length > 60000) m.body = m.body.slice(0, 59980) + '\n…（已节选）'
+  return m
+}
+function matches(m, target) {
+  return m && target && m.body === target.body && m.author === target.author && m.at === target.at
+}
+// A historical tool request without a separate outcome is not a success.
+function agySteps(log, row) {
+  if (
+    row.source !== 'MODEL' ||
+    row.type !== 'PLANNER_RESPONSE' ||
+    row.status !== 'DONE' ||
+    !Array.isArray(row.tool_calls) ||
+    !row.tool_calls.length
+  )
+    return
+  log.note(row.content)
+  for (const c of row.tool_calls) {
+    const kind = {
+      run_command: 'execute',
+      read_file: 'read',
+      edit_file: 'edit',
+      write_file: 'edit',
+      list_dir: 'read',
+      grep_search: 'search',
+      search_web: 'search',
+      find_by_name: 'search',
+    }[c?.name]
+    if (typeof kind === 'string')
+      log.tool(null, kind, 'unknown', { command: c.args?.CommandLine, path: c.args?.Path })
+  }
+}
+async function* antigravityRecords(project, home, want, target) {
+  const root = canonical(project.path)
+  for (const name of ['antigravity', 'antigravity-cli']) {
+    const base = join(home, '.gemini', name)
+    for (const entry of await dir(join(base, 'conversations'))) {
+      if (!entry.isFile() || !agyDB.test(entry.name)) continue
+      const uuid = entry.name.slice(0, -3)
+      const id = hash('agy:' + name + ':' + uuid)
+      if (want && id !== want) continue
+      const index = join(base, 'conversations', entry.name)
+      try {
+        if (!(await regular(index)) || !inWorkspace(index, root)) continue
+        const logs = join(base, 'brain', uuid, '.system_generated', 'logs')
+        for (const file of ['transcript_full.jsonl', 'transcript.jsonl']) {
+          const path = join(logs, file)
+          const st = await regular(path)
+          if (!st?.size) continue
+          const messages = []
+          let first,
+            log = target && activityLog(),
+            pending,
+            activity
+          for await (const row of jsonLines(path)) {
+            const m = agyText(row)
+            if (!m) {
+              if (log) agySteps(log, row)
+              continue
+            }
+            if (log) {
+              if (pending || (m.author !== 'me' && matches(limitText(m), target))) activity = log.read(true)
+              pending = m.author === 'me' && matches(limitText(m), target)
+              log = activityLog()
+            }
+            if (m.author === 'me' && !first) first = m
+            if (want) messages.push(limitText(m))
+            else if (first) break
+          }
+          if (!first) continue
+          yield {
+            source: 'antigravity',
+            agent: 'antigravity',
+            id,
+            project: project.id,
+            title: titleOf(first.body, 'Antigravity 对话'),
+            updated: Math.floor(st.mtimeMs),
+            archived: false,
+            ...(want ? { messages } : {}),
+            ...(target ? { activity: pending ? log.read(true) : activity } : {}),
+          }
+          break
+        }
+      } catch {
+        continue
+      }
+    }
+  }
+}
+
+function claudeText(o) {
+  if (
+    !['user', 'assistant'].includes(o.type) ||
+    o.message?.role !== o.type ||
+    o.isSidechain ||
+    o.isMeta ||
+    o.isCompactSummary ||
+    o.isApiErrorMessage ||
+    o.isSynthetic ||
+    o.toolUseResult ||
+    o.message?.model === '<synthetic>'
+  )
+    return
+  const content = o.message.content
+  if (Array.isArray(content) && content.some((b) => b?.type === 'tool_result')) return
+  const raw = Array.isArray(content)
+    ? content
+        .filter((b) => b?.type === 'text')
+        .map((b) => visible(b.text))
+        .join('\n')
+    : visible(content)
+  const text = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, '').trim()
+  if (
+    !text ||
+    /^<(?:local-command|command-|task-notification|teammate-message|system-reminder|user-prompt-submit-hook|ide_|bash-)/i.test(
+      text,
+    ) ||
+    /^\[Request interrupted by user/i.test(text)
+  )
+    return
+  return { author: o.type === 'user' ? 'me' : 'claude-history', body: text, at: Date.parse(o.timestamp) || 0 }
+}
+function claudeSteps(o) {
+  if (o.isMeta || o.isSynthetic || o.isApiErrorMessage || o.isCompactSummary) return []
+  if (o.type === 'system' && o.subtype === 'compact_boundary') return [{ compact: true }]
+  if (o.type !== o.message?.role || !Array.isArray(o.message?.content)) return []
+  const steps = []
+  for (const b of o.message.content) {
+    if (o.type === 'user' && b?.type === 'tool_result' && typeof b.tool_use_id === 'string')
+      steps.push({ id: b.tool_use_id, done: b.is_error ? 'failed' : 'completed' })
+    if (o.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string') {
+      const kind = {
+        Bash: 'execute',
+        Read: 'read',
+        Glob: 'search',
+        Grep: 'search',
+        Edit: 'edit',
+        Write: 'edit',
+        WebFetch: 'fetch',
+        WebSearch: 'search',
+        Task: 'delegate',
+        Agent: 'delegate',
+      }[b.name]
+      steps.push({
+        id: b.id,
+        kind: typeof kind === 'string' ? kind : 'tool',
+        label: kind === 'execute' ? commandLabel(b.input?.command) : undefined,
+      })
+    }
+  }
+  return steps
+}
+async function claudeTranscript(path, session, root, target) {
+  const nodes = new Map()
+  let leaf, lastVisible
+  for await (const o of jsonLines(path)) {
+    if (!identifier.test(o.uuid) || o.isSidechain || !identifier.test(o.sessionId)) continue
+    const valid = inProject(root, canonical(o.cwd))
+    const message = valid ? claudeText(o) : undefined
+    // A resumed desktop branch can carry ancestor records under older
+    // session ids. Only follow the ancestors of this session's own leaf.
+    nodes.set(o.uuid, {
+      steps: valid && target ? claudeSteps(o) : [],
+      parent: o.parentUuid || o.logicalParentUuid,
+      message: message && limitText(message),
+    })
+    if (message) lastVisible = o.uuid
+    if (o.sessionId === session && ['user', 'assistant', 'system', 'progress'].includes(o.type)) leaf = o.uuid
+  }
+  const chain = []
+  const seen = new Set()
+  // A just-forked desktop transcript contains only the copied ancestors.
+  // The index and exact CLI filename already identify the local fork.
+  for (let key = leaf || lastVisible; nodes.has(key) && !seen.has(key);) {
+    seen.add(key)
+    const node = nodes.get(key)
+    if (node.message || node.steps.length) chain.push(node)
+    key = node.parent
+  }
+  const messages = []
+  let log = target && activityLog(),
+    active = new Map(),
+    pending,
+    activity
+  for (const node of chain.reverse()) {
+    const m = node.message
+    if (m) {
+      messages.push(m)
+      if (log) {
+        if (pending || (m.author !== 'me' && matches(m, target))) activity = log.read(true)
+        pending = m.author === 'me' && matches(m, target)
+        log = activityLog()
+        active.clear()
+      }
+    }
+    for (const step of node.steps) {
+      if (step.compact) {
+        log.compact(null, true)
+        continue
+      }
+      if (!step.done) active.set(step.id, step)
+      const entry = active.get(step.id)
+      if (entry) {
+        log.tool(entry.id, entry.kind, step.done || 'running', {}, undefined, entry.label)
+        if (step.done) active.delete(step.id)
+      }
+    }
+  }
+  return { messages, ...(target ? { activity: pending ? log.read(true) : activity } : {}) }
+}
+async function* claudeRecords(project, home, want, archived, target) {
+  const root = canonical(project.path)
+  const sessions = join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions')
+  for (const org of await dir(sessions)) {
+    if (!org.isDirectory() || !identifier.test(org.name)) continue
+    for (const account of await dir(join(sessions, org.name))) {
+      if (!account.isDirectory() || !identifier.test(account.name)) continue
+      const base = join(sessions, org.name, account.name)
+      for (const entry of await dir(base)) {
+        if (!entry.isFile() || !claudeIndex.test(entry.name)) continue
+        const path = join(base, entry.name)
+        const id = hash('desktop:' + entry.name)
+        if (want && id !== want) continue
+        try {
+          const st = await regular(path)
+          if (!st || st.size > 4 * 1024 * 1024) continue
+          const f = await openFile(path)
+          let o
+          try {
+            o = JSON.parse(await f.readFile('utf8'))
+          } finally {
+            await f.close()
+          }
+          const cwd = canonical(o.cwd)
+          if (
+            o.sessionId !== entry.name.slice(0, -5) ||
+            !identifier.test(o.cliSessionId) ||
+            !!o.isArchived !== archived ||
+            !(cwd === root || (canonical(o.originCwd) === root && inProject(root, cwd)))
+          )
+            continue
+          const file = join(
+            home,
+            '.claude',
+            'projects',
+            o.cwd.replace(/[^a-zA-Z0-9-]/g, '-'),
+            o.cliSessionId + '.jsonl',
+          )
+          const transcript = await regular(file)
+          if (!transcript?.size) continue
+          const record = {
+            source: 'claude',
+            agent: 'claude-history',
+            project: project.id,
+            id,
+            title: titleOf(o.title, 'Claude Desktop 对话'),
+            updated: Number(o.lastActivityAt) || Math.floor(transcript.mtimeMs),
+            archived,
+          }
+          if (want) Object.assign(record, await claudeTranscript(file, o.cliSessionId, root, target))
+          yield record
+        } catch {
+          continue
+        }
+      }
+    }
+  }
+}
+async function* desktopRecords(source, project, archived, want, home, target) {
+  const root = canonical(project.path)
+  if (!root || root === sep) return
+  const base = await realpath(home)
+  if (source === 'claude') yield* claudeRecords(project, base, want, archived, target)
+  if (source === 'antigravity' && !archived) yield* antigravityRecords(project, base, want, target)
+}
+export async function listDesktop(source, project, archived = false, home = homedir()) {
+  return Array.fromAsync(desktopRecords(source, project, archived, undefined, home))
+}
+export async function readDesktop(source, project, id, archived = false, home = homedir()) {
+  for await (const record of desktopRecords(source, project, archived, id, home)) {
+    check(record.messages?.length, '没有可读取的用户消息和回复，请回到原应用确认同步状态', 404)
+    return record
+  }
+  check(false, '未找到属于当前项目的历史记录，请刷新项目', 404)
+}
+
+export async function desktopActivity(project, origin, target, home = homedir()) {
+  for await (const record of desktopRecords(
+    origin.source,
+    project,
+    origin.archived,
+    origin.id,
+    home,
+    target,
+  )) {
+    check(record.messages.filter((m) => matches(m, target)).length === 1, '没有匹配的原消息，请刷新项目', 404)
+    return record.activity || { steps: [] }
+  }
+  check(false, '无法读取原会话，请刷新项目', 404)
+}

@@ -1,13 +1,22 @@
+import { installed } from './runtime.mjs'
 import { homedir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { bin, cleanEnv, answer } from './local.mjs'
+import { bin, cleanEnv, answer, workBuddyModel } from './local.mjs'
 import { codexModels } from './codex-history.mjs'
 import { check, line } from './store.mjs'
 const exec = promisify(execFile)
 export const base = ['codex', 'antigravity', 'dsh']
+// The desktop service runs one local workspace. A launch-time opt-out
+// cannot be overridden by a paired browser or the in-app toggle.
+let standalone = false
+export const disableOrca = (disabled) => {
+  standalone = disabled
+}
+const disabled = () => standalone || process.env.OKH_ORCA === 'off'
 export async function orca(...args) {
+  check(!disabled(), '已关闭 Orca，请使用本地项目或直连对话', 503)
   const { stdout } = await exec(
     bin('orca'),
     [...args, ...(args[0] === 'open' ? [] : ['--environment', 'local']), '--json'],
@@ -57,19 +66,37 @@ export function projectsFrom(w, p) {
     ]
   })
 }
-export async function inventory() {
-  const direct = answer('dsh', '', null, AbortSignal.timeout(10000), undefined, true).catch(() => [])
-  const [a, b, w, p, ...models] = await Promise.all(
-    [
-      orca('agent', 'installed'),
-      orca('bot', 'list'),
-      orca('worktree', 'list'),
-      orca('repo', 'list'),
-      ...base.map((id) => orca('agent', 'models', '--agent', id)),
-    ].map((p) => p.catch(() => null)),
-  )
+export async function inventory({
+  has = installed,
+  callNative = orca,
+  discover = answer,
+  listCodex = codexModels,
+} = {}) {
+  const orcaInstalled = has('orca')
+  const tools = new Set(base.filter((id) => has(id)))
+  const direct = tools.has('dsh')
+    ? discover('dsh', '', null, AbortSignal.timeout(18000), undefined, true).catch(() => [])
+    : []
+  const [a, b, w, p, ...models] =
+    !orcaInstalled || disabled()
+      ? []
+      : await Promise.all(
+          [
+            callNative('agent', 'installed'),
+            callNative('bot', 'list'),
+            callNative('worktree', 'list'),
+            callNative('repo', 'list'),
+            ...base.map((id) => callNative('agent', 'models', '--agent', id)),
+          ].map((p) => p.catch(() => null)),
+        )
   const projects = projectsFrom(w, p)
-  const directModels = await direct
+  const [directModels, codex, antigravity] = await Promise.all([
+    direct,
+    models[0]?.models?.length || !tools.has('codex') ? null : listCodex().catch(() => []),
+    models[1]?.models?.length || !tools.has('antigravity')
+      ? null
+      : discover('antigravity', '', null, AbortSignal.timeout(15000), undefined, true).catch(() => []),
+  ])
   if (directModels.length)
     models[2] = {
       models: directModels.map((m) => {
@@ -77,13 +104,8 @@ export async function inventory() {
         return { ...known, ...m }
       }),
     }
-  if (!models[0]?.models?.length) models[0] = { models: await codexModels().catch(() => []) }
-  if (!models[1]?.models?.length)
-    models[1] = {
-      models: await answer('antigravity', '', null, AbortSignal.timeout(9000), undefined, true).catch(
-        () => [],
-      ),
-    }
+  if (codex) models[0] = { models: codex }
+  if (antigravity) models[1] = { models: antigravity }
   const agents = base.map((id, i) => {
     const choices = (models[i]?.models || [])
       .filter((m) => !/claude|anthropic|workbuddy\/auto/i.test(m.id + m.label))
@@ -105,12 +127,12 @@ export async function inventory() {
       models: choices,
       model: preferred?.id || choices[0]?.id || '',
       native: !!a?.agents.some((x) => x.id === id),
+      disabled: !tools.has(id) && !a?.agents.some((x) => x.id === id),
+      installed: tools.has(id),
     }
   })
   const deep = agents.find((a) => a.id === 'dsh')
-  const wb = deep.models.filter((m) =>
-    /workbuddy\/(hy4|glm-|kimi-|minimax-|deepseek-|step-|mimo-|space-bunny)/i.test(m.id),
-  )
+  const wb = deep.models.filter((m) => workBuddyModel(m.id))
   if (wb.length)
     agents.push({
       id: 'workbuddy',
@@ -119,13 +141,15 @@ export async function inventory() {
       models: wb,
       model: wb.find((m) => m.id.includes('hy4flash-free'))?.id || wb[0].id,
       native: deep.native,
+      disabled: deep.disabled,
+      installed: deep.installed,
     })
   deep.models = deep.models.filter((m) => !m.id.includes('workbuddy/') && !m.id.includes('magpie-responses'))
   if (!deep.models.some((m) => m.id === deep.model)) deep.model = deep.models[0]?.id || ''
   for (const bot of b?.bots || [])
     if (!bot.server && !bot.paused && base.includes(bot.agent) && !/claude|anthropic/i.test(bot.model || ''))
       agents.push({ id: 'bot:' + bot.id, name: bot.name, role: bot.specialty, native: true, bot: true })
-  return { online: !!a, projects, agents }
+  return { online: !!a && !!w && !!p, projects, agents, orcaInstalled, orcaDisabled: disabled() }
 }
 export async function launchChat(id, project, model, effort) {
   check(base.includes(id) && !/claude|anthropic/i.test(model || ''), '不支持该成员或模型')
@@ -149,9 +173,70 @@ export async function sendChat(session, body) {
   check(receipt?.requestId, 'Orca 未返回消息编号，请到原窗口确认')
   return receipt.requestId
 }
-export async function readReply(session, body, requestId, seconds = 8) {
+// 'agent read' returns abbreviated, user-visible entries. Only accept a
+// snapshot after checking both the original session and the echoed question.
+export function orcaProgress(tools) {
+  if (!tools) return
+  const seen = new Set()
+  return (rows, done) => {
+    const lastText = rows.findLastIndex(
+      (m) => m.kind === 'message' && m.role === 'assistant' && m.text?.trim(),
+    )
+    let boundary = -1
+    for (const [i, row] of rows.entries()) {
+      if (row.kind !== 'tool' && !(row.kind === 'message' && row.role === 'assistant')) continue
+      const calls = row.kind === 'tool' ? [row] : Array.isArray(row.tools) ? row.tools : []
+      if (calls.length && i < lastText) boundary = i
+    }
+    for (const [i, row] of rows.entries()) {
+      if (row.kind !== 'tool' && !(row.kind === 'message' && row.role === 'assistant')) continue
+      const calls = row.kind === 'tool' ? [row] : Array.isArray(row.tools) ? row.tools : []
+      if (row.text && i <= boundary && !seen.has(i)) {
+        tools.note(row.text)
+        seen.add(i)
+      }
+      for (const [j, tool] of calls.entries()) {
+        const name = String(tool?.name || '')
+        const kind = /command|bash|shell|exec/i.test(name)
+          ? 'execute'
+          : /read|view|list.dir/i.test(name)
+            ? 'read'
+            : /grep|glob|search/i.test(name)
+              ? 'search'
+              : /edit|patch|write/i.test(name)
+                ? 'edit'
+                : 'tool'
+        const status = /^(?:completed|success|succeeded|done)$/i.test(tool.state)
+          ? 'completed'
+          : /^(?:error|failed|cancelled)$/i.test(tool.state)
+            ? 'failed'
+            : undefined
+        const args = { toolCallId: 'orca-' + i + '-' + j, kind, status, sessionUpdate: 'tool_call_update' }
+        if (/^(denied|declined|rejected)$/i.test(tool.state)) tools.denied(args)
+        else tools.acp(args)
+      }
+    }
+    return done ? rows.slice(boundary + 1) : rows
+  }
+}
+export async function readReply(session, body, requestId, seconds = 8, progress) {
   const wait = await orca('agent', 'wait', requestId, '--timeout', String(seconds))
-  if (wait.status === 'timed_out') return null
+  if (wait.status === 'timed_out') {
+    if (progress) {
+      const current = await orca('agent', 'read', 'orca_session_id:' + session, '--limit', '100').catch(
+        () => null,
+      )
+      const index = current?.entries?.findLastIndex((m) => m.role === 'user' && m.kind === 'message')
+      if (
+        current?.orcaSessionId === session &&
+        current.state === 'working' &&
+        index >= 0 &&
+        current.entries[index].text?.trim() === body.trim()
+      )
+        progress(current.entries.slice(index + 1), false)
+    }
+    return null
+  }
   check(
     wait.status === 'done' && wait.outcome === 'success' && wait.turn !== 'shared',
     'Orca 未确认独立回复，请在原会话检查登录、额度或权限',
@@ -164,8 +249,8 @@ export async function readReply(session, body, requestId, seconds = 8) {
     'Orca 中会话已变化，请核对原窗口',
     409,
   )
-  const result = history.entries
-    .slice(last + 1)
+  const rows = history.entries.slice(last + 1)
+  const result = (progress ? progress(rows, true) : rows)
     .filter((m) => m.role === 'assistant' && m.kind === 'message')
     .map((m) => m.text)
     .join('\n')
@@ -184,7 +269,9 @@ export async function nativeChat(
   previous,
   onSend,
   effort,
+  tools,
 ) {
+  const progress = orcaProgress(tools)
   if (!session) {
     session = await launchChat(id, project, model, effort)
     onStart(session)
@@ -194,7 +281,7 @@ export async function nativeChat(
   if (!previous && onSend) onSend(requestId)
   for (let i = 0; i < 36; i++) {
     signal.throwIfAborted()
-    const result = await readReply(session, body, requestId)
+    const result = await readReply(session, body, requestId, 8, progress)
     if (result !== null) return result
   }
   check(false, 'Orca 尚未结束，请在原窗口检查权限', 409)
