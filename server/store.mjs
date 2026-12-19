@@ -194,7 +194,9 @@ export function database(folder = home) {
 export const external = (id) => id === 'grok' || id === 'claude'
 export const stateOf = (r) =>
   r.state === 'open'
-    ? r.active || r.queue.length
+    ? r.work?.state === 'running'
+      ? 'working'
+      : r.active || r.queue.length
       ? 'discussing'
       : Object.keys(r.waiting).length
         ? 'waiting_external'

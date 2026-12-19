@@ -614,6 +614,8 @@ dialog:has(.team-plan) {
   color: var(--accent);
 }
 .plan-access {
+  /* Leave room for the sticky footer when scrolled into view. */
+  scroll-margin-bottom: 96px;
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 6px 12px 10px;
@@ -668,6 +670,9 @@ dialog:has(.team-plan) {
 }
 .team-plan footer small {
   margin-right: auto;
+}
+.team-plan footer small.needs {
+  color: var(--accent);
 }
 .form-error {
   color: var(--red);

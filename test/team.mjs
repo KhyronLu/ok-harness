@@ -97,7 +97,15 @@ try {
   const start = p.getByRole('button', { name: '开始执行' })
   await p.getByText('允许 Codex 修改项目文件').click()
   assert.ok(await start.isDisabled())
-  await p.getByText(/我确认允许 Codex 修改/).click()
+  // The disabled button says why, and the confirmation is scrolled into view.
+  await p.getByText('勾选上方的「我确认允许 Codex 修改」后才能开始。').waitFor()
+  const confirmBox = p.getByRole('checkbox', { name: /我确认允许 Codex 修改/ })
+  await p.waitForFunction(() => {
+    const box = document.querySelector('.confirm-write')?.getBoundingClientRect()
+    const foot = document.querySelector('.team-plan footer')?.getBoundingClientRect()
+    return box && foot && box.bottom <= foot.top
+  })
+  await confirmBox.click()
   await p.getByText('正在检查项目工作区…').waitFor({ state: 'detached' })
   assert.equal(await p.locator('.tree-warning').count(), 0)
   await snap(p, 'team-plan')
@@ -140,10 +148,19 @@ try {
   for (let i = 0; i < 100 && prompts.length < 2; i++) await wait(30)
   assert.equal(prompts[1][0], 'codex')
   assert.match(prompts[1][1], /<用户补充>\n记得给离线队列补测试/)
+  // A note still being typed when the run ends must not start a new round.
+  await box.fill('这条还没发出去')
   const release = hold
   hold = null
   release.forEach((ok) => ok())
   await p.getByText('团队已完成分工').waitFor()
+  const asked = prompts.length + calls.length
+  await box.press('Enter')
+  await p.getByText(/团队执行已经结束，这段补充没有发出/).waitFor()
+  assert.equal(await box.inputValue(), '这条还没发出去')
+  assert.equal(await p.locator('.message.mine', { hasText: '这条还没发出去' }).count(), 0)
+  await box.fill('')
+  assert.equal(prompts.length + calls.length, asked)
   assert.deepEqual(calls, [
     ['codex', 'read-only'],
     ['codex', 'read-only'],

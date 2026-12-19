@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Check,
   FileDiff,
@@ -314,6 +314,11 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
     }
   }, [writing, changed])
   const risky = writing && tree && (!tree.git || tree.count > 0)
+  // The confirmation sits below the task list; bring it into view when needed.
+  const confirmRow = useRef()
+  useEffect(() => {
+    if (writing) confirmRow.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [writing, risky])
   const ready =
     !changed && !busy && tasks?.length > 0 &&
     tasks.every((t) => t.title.trim() && members.includes(t.target)) &&
@@ -438,13 +443,13 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
                 添加任务
               </Button>
             )}
-            <fieldset className="plan-access">
+            <fieldset className="plan-access" ref={confirmRow}>
               <legend>权限</legend>
               <label className={!write ? 'on' : ''}>
                 <input type="radio" name="access" checked={!write} onChange={() => setWrite(false)} />
                 <span>
                   只读
-                  <small>成员读取项目、运行不改文件的命令，给出分析和改动建议。</small>
+                  <small>成员读取项目，给出分析和改动建议；其中 Codex 还能运行不改文件的命令。</small>
                 </span>
               </label>
               <label className={write ? 'on' : ''} aria-disabled={!writers}>
@@ -506,8 +511,12 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
         )}
         {(changed || error) && <p role="alert" className="form-error">{changed ? '关联项目已变化，请重新打开分工并确认项目。' : error}</p>}
         <footer>
-          <small>
-            {tasks
+          <small className={tasks && writing && (!confirmed || (risky && !dirtyOk)) ? 'needs' : ''}>
+            {tasks && writing && !confirmed
+              ? '勾选上方的「我确认允许 Codex 修改」后才能开始。'
+              : tasks && risky && !dirtyOk
+                ? '请先处理上方的未提交改动提醒。'
+                : tasks
               ? '按顺序执行，共 ' + (tasks.length + (verify ? 1 : 0)) + ' 次成员调用，使用各自的额度。'
               : planner ? '拆分会调用一次所选成员。' : '手动分工不会调用成员。'}
           </small>

@@ -14,6 +14,7 @@ export const date = (ms) => new Date(ms).toLocaleDateString('zh-CN', { month: 'n
 export const labels = {
   open: '待发言',
   discussing: '讨论中',
+  working: '执行中',
   paused: '已暂停',
   waiting_external: '等待回复',
   closed: '已结束',

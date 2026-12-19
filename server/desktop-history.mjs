@@ -12,6 +12,10 @@ import { check, hash } from './store.mjs'
 const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}'
 const identifier = new RegExp('^' + uuid + '$', 'i')
 const agyDB = new RegExp('^' + uuid + '\\.db$', 'i')
+// Group discussion and team task prompts that OK Harness itself sends through
+// the Antigravity CLI begin like this (plan mode adds "/plan "). They are part
+// of an OK Harness group chat, not separate conversations of the project.
+const ownPrompt = /^(?:\/plan\s+)?你是 [^\n]{1,80}? \([\w:.-]{1,80}\)。/
 const claudeIndex = new RegExp('^local_' + uuid + '\\.json$', 'i')
 const canonical = (path) =>
   typeof path === 'string' && isAbsolute(path) && !path.includes('\0') ? resolve(path).normalize('NFC') : ''
@@ -166,6 +170,7 @@ async function* antigravityRecords(project, home, want, target, follow) {
             else if (first) break
           }
           if (!first) continue
+          if (name === 'antigravity-cli' && ownPrompt.test(first.body)) break
           yield {
             source: 'antigravity',
             agent: 'antigravity',

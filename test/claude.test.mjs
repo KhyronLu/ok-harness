@@ -348,7 +348,11 @@ test('Claude Code is separate from Desktop and Orca and cannot be remotely drive
   )
   await wait()
   assert.equal(calls.filter((x) => x.id === codeId).length, 3)
-  assert.ok(calls.slice(1).every((x) => !x.cwd && !x.chat))
+  // In a group linked to a project, Claude Code still gets no project tools;
+  // other members may read the project, read-only, to check facts.
+  assert.ok(calls.slice(1).every((x) => !x.chat && x.mode === 'read-only'))
+  assert.ok(calls.slice(1).filter((x) => x.id === codeId).every((x) => !x.cwd))
+  assert.ok(calls.slice(1).filter((x) => x.id === 'codex').every((x) => x.cwd === root))
   assert.throws(() => e.action('round', { id: group.id }))
   const manual = e.action(
     'create',

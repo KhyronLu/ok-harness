@@ -89,7 +89,8 @@ export async function answer(
         : ['--profile', 'acp']
   const p = spawn(bin(id), args, { cwd, env: cleanEnv(id), stdio: ['pipe', 'pipe', 'ignore'] })
   p.stdin.on('error', () => {})
-  let response = ''
+  let response = '',
+    refused = 0
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(180000)])
   const stopped = new Promise((_, reject) => {
     p.on('error', () => reject(new Error('未找到 ' + id)))
@@ -151,6 +152,7 @@ export async function answer(
     const conn = new ClientSideConnection(
       () => ({
         requestPermission: async ({ toolCall, options }) => {
+          refused++
           meter?.tools?.denied(toolCall)
           const reject = options?.find((x) => x.kind === 'reject_once')
           return {
@@ -234,21 +236,30 @@ export async function answer(
       }
     }
     meter?.start(model)
-    const { usage } = await conn.prompt({
-      sessionId,
-      prompt: [
-        { type: 'text', text: prompt },
-        ...images.map((f) => ({ type: 'image', data: f.data, mimeType: f.type })),
-      ],
-    })
-    if (usage)
-      meter?.report({
-        source: 'ACP',
-        input: usage.inputTokens,
-        output: usage.outputTokens,
-        cached: usage.cachedReadTokens,
-        reasoning: usage.thoughtTokens,
-      })
+    const spent = {}
+    const turn = async (content) => {
+      const { usage } = await conn.prompt({ sessionId, prompt: content })
+      if (!usage) return
+      const add = (key, n) => Number.isSafeInteger(n) && (spent[key] = (spent[key] || 0) + n)
+      add('input', usage.inputTokens)
+      add('output', usage.outputTokens)
+      add('cached', usage.cachedReadTokens)
+      add('reasoning', usage.thoughtTokens)
+      meter?.report({ source: 'ACP', ...spent })
+    }
+    await turn([
+      { type: 'text', text: prompt },
+      ...images.map((f) => ({ type: 'image', data: f.data, mimeType: f.type })),
+    ])
+    // Every permission request is refused. An agent that stops silently after
+    // a refused command gets one more turn to finish with its read tools.
+    if (!response.trim() && refused)
+      await turn([
+        {
+          type: 'text',
+          text: '刚才的操作需要额外权限，已被拒绝：本轮不能运行命令或写入。请改用读取文件的工具继续，或根据已读到的内容直接回答，并说明哪些地方未能核实。',
+        },
+      ])
     if (id === 'antigravity' && meter?.generations) meter.generations(await cliGenerations(sessionId))
     if (!response.trim() && meter?.tools?.read().tools?.some((t) => t.state === 'denied'))
       check(false, '本轮工具需要额外权限，已拒绝。可附上所需文件或给出项目内相对路径。', 403)

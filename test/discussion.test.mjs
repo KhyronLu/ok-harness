@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, symlinkSync, renameSync,
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
-import { database } from '../server/store.mjs'
+import { database, stateOf } from '../server/store.mjs'
 import { engine } from '../server/engine.mjs'
 import { tool } from '../server/relay.mjs'
 import { contextFor, historyFor } from '../server/context.mjs'
@@ -12,7 +12,7 @@ import { estimate } from '../server/usage.mjs'
 import { projectHint, toolLog } from '../server/tools.mjs'
 import { importedPrompt, presentMessage, referenceText } from '../server/imported.mjs'
 import { projectCatalog, registerProject, rememberLocal, verifyProject } from '../server/projects.mjs'
-function setup(t, ask = async () => 'ok') {
+function setup(t, ask = async () => 'ok', inspectChanges) {
   const root = mkdtempSync(join(tmpdir(), 'harness-discussion-'))
   const s = database(root)
   const inv = {
@@ -26,7 +26,7 @@ function setup(t, ask = async () => 'ok') {
     })),
     projects: [],
   }
-  const e = engine(s, () => inv, ask)
+  const e = engine(s, () => inv, ask, undefined, inspectChanges)
   t.after(async () => {
     await done(e)
     s.db.close()
@@ -830,6 +830,7 @@ test('during team work the user can add notes, skip tasks, redo the running one 
   )
   await until(() => calls.length === 1)
   const [a, b, c] = s.room(id).work.tasks
+  assert.equal(stateOf(s.room(id)), 'working')
   // A note is saved as a message and starts nobody.
   assert.throws(() => e.action('post', { id, body: 'x', discuss: true, key: 'n0' }, { local: true }), /补充文字/)
   e.action('post', { id, body: 'Use tabs, not spaces', key: 'n1' }, { local: true })
@@ -850,6 +851,11 @@ test('during team work the user can add notes, skip tasks, redo the running one 
   await until(() => calls.length === 3)
   assert.equal(calls[2].id, 'antigravity')
   assert.match(calls[2].prompt, /<用户补充>\nUse tabs[\s\S]*你的任务：B/)
+  // Only Codex may run read-only commands; ACP members read files and get the paths.
+  assert.match(calls[1].prompt, /运行不修改文件的命令/)
+  assert.doesNotMatch(calls[1].prompt, /本机沙盒/)
+  assert.match(calls[2].prompt, /不能运行命令/)
+  assert.match(calls[2].prompt, /\[本机沙盒\][\s\S]*项目相对路径/)
   gates[2]()
   await until(() => calls.length === 4)
   assert.match(calls[3].prompt, /你负责验收/)
@@ -875,6 +881,80 @@ test('during team work the user can add notes, skip tasks, redo the running one 
     ],
   )
   assert.throws(() => e.action('teamTask', { id, task: b.id, op: 'skip', key: 's2' }, { local: true }), /没有在执行/)
+  // A note typed while the team worked is refused once the run has ended.
+  const before = s.read(id).length
+  assert.throws(
+    () => e.action('post', { id, body: 'late note', note: true, key: 'n2' }, { local: true }),
+    /团队执行已经结束/,
+  )
+  assert.equal(s.read(id).length, before)
+  assert.equal(s.room(id).active, null)
+})
+
+test('a stopped or redone writer leaves its partial edits listed', async (t) => {
+  let inspected = 0
+  const calls = []
+  const { s, e, root, inv } = setup(
+    t,
+    (id, prompt, _m, signal) => {
+      if (!prompt.includes('你的任务：')) return Promise.resolve('ok')
+      calls.push(id)
+      return new Promise((_, no) =>
+        signal.addEventListener('abort', () => no(Object.assign(new Error('aborted'), { name: 'AbortError' }))),
+      )
+    },
+    async () => ({ git: true, count: ++inspected, files: [{ state: 'M', path: 'todo.mjs' }], stat: '' }),
+  )
+  inv.projects = [{ id: 'p', path: root, name: 'demo' }]
+  const { id } = e.action('create', { ...params, project: 'p' })
+  e.action(
+    'teamRun',
+    {
+      id,
+      lead: 'codex',
+      verify: false,
+      access: 'workspace-write',
+      confirmWrite: true,
+      allowDirty: true,
+      tasks: [{ title: 'A', spec: 'a', target: 'codex' }],
+    },
+    localTeam,
+  )
+  const until = async (test) => {
+    for (let i = 0; i < 200 && !test(); i++) await delay(10)
+    assert(test())
+  }
+  await until(() => calls.length === 1)
+  const [a] = s.room(id).work.tasks
+  e.action('teamTask', { id, task: a.id, op: 'redo', key: 'r1' }, localTeam)
+  await until(() => calls.length === 2 && s.room(id).work.changes?.count >= 1)
+  assert.deepEqual(s.room(id).work.changes.files, [{ state: 'M', path: 'todo.mjs' }])
+  e.action('stop', { id, key: 'x1' }, localTeam)
+  await done(e)
+  const work = s.room(id).work
+  assert.notEqual(work.state, 'running')
+  assert.equal(work.changes.count, inspected)
+})
+
+test('a group linked to a project lets members read it while discussing', async (t) => {
+  const calls = []
+  const { s, e, root, inv } = setup(t, async (id, prompt, _m, _s, _d, _l, _e, options) => {
+    calls.push({ id, prompt, cwd: options.cwd, sandbox: options.sandbox })
+    return 'ok'
+  })
+  writeFileSync(join(root, 'todo.mjs'), 'export {}\n')
+  inv.projects = [{ id: 'p', path: root, name: 'demo' }]
+  e.action('create', { ...params, project: 'p', body: '看看 todo.mjs', discuss: true, lead: 'codex' })
+  await done(e)
+  const first = calls.filter((c) => c.prompt.includes('看看 todo.mjs')).slice(0, 2)
+  assert.deepEqual(first.map((c) => c.id).sort(), ['antigravity', 'codex'])
+  for (const c of first) {
+    assert.equal(c.cwd, root)
+    assert.equal(c.sandbox, 'read-only')
+    assert.match(c.prompt, /关联了项目「demo」：你可以只读查看/)
+  }
+  assert.match(first.find((c) => c.id === 'antigravity').prompt, /\[本机沙盒\][\s\S]*todo\.mjs/)
+  assert.doesNotMatch(first.find((c) => c.id === 'codex').prompt, /本机沙盒/)
 })
 
 const localTeam = { local: true }

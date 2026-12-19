@@ -127,6 +127,29 @@ test('Antigravity matches encoded workspace URIs exactly, skips metadata, intern
     assert(!existsSync(file + '-shm'))
   }
 })
+test('Antigravity CLI sessions started by OK Harness group chats stay out of project history', async (t) => {
+  const { p, root, home } = await setup(t)
+  const url = pathToFileURL(root).href
+  const add = (app, request) => {
+    const id = randomUUID()
+    const db = new DatabaseSync(join(make(home, '.gemini', app, 'conversations'), id + '.db'))
+    db.exec('CREATE TABLE trajectory_metadata_blob(data blob)')
+    db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?)').run(field(7, url))
+    db.close()
+    lines(join(make(home, '.gemini', app, 'brain', id, '.system_generated', 'logs'), 'transcript_full.jsonl'), [
+      { type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', content: '<USER_REQUEST>' + request + '</USER_REQUEST>' },
+      { type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', content: 'Answer' },
+    ])
+  }
+  add('antigravity-cli', '/plan 你是 Antigravity (antigravity)。你在用户组建的 AI 团队里按已确认的分工工作。')
+  add('antigravity-cli', '你是 审查员 (local:reviewer)。群聊成员：{}')
+  add('antigravity-cli', '/plan 帮我看看 todo.mjs')
+  add('antigravity', '你是 Antigravity (antigravity)。这是用户在桌面应用里自己写的开头')
+  const titles = (await listDesktop('antigravity', p, false, home)).map((r) => r.title).sort()
+  assert.equal(titles.length, 2)
+  assert.match(titles.join('\n'), /帮我看看 todo\.mjs/)
+  assert.match(titles.join('\n'), /桌面应用里自己写的开头/)
+})
 test('Claude Desktop Code index resolves copied ancestors and compaction without children, sidechains or a live Claude agent', async (t) => {
   const { s, p, root, home } = await setup(t)
   const metadata = make(

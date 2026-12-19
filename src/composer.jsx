@@ -16,6 +16,7 @@ import { Access, ModelTools, Menu } from './choices'
 import { addFiles, Files } from './files'
 import { Branches } from './branches'
 import { DraftQuotes, wireQuotes } from './quotes'
+const ended = '团队执行已经结束，这段补充没有发出。要发给全体成员开始新一轮讨论，请再按一次发送'
 
 const drafts = new Map()
 const preferences = new Map()
@@ -137,6 +138,9 @@ export function Composer({
     replying = r?.active && (!meeting || r.group),
     // While a team works, a message is a note for the members still to come.
     noting = r?.group && r.work?.state === 'running',
+    // Set while the draft was started as a note. If the team stops before it
+    // is sent, the first press says so instead of opening a new round.
+    noteDraft = useRef(false),
     restricted = !!r?.members?.some((m) => agent(m).external) || a?.external
   React.useImperativeHandle(memoryOpen, () => (data.local && !restricted ? () => showMemory(true) : null), [
     data.local,
@@ -208,8 +212,16 @@ export function Composer({
     !(a?.id === 'claude-code' && a.disabled && !meeting) &&
     !a?.historyOnly &&
     (!!text.trim() || !!files.length || quotes.some((q) => q.comment))
+  useEffect(() => {
+    if (!text.trim()) noteDraft.current = false
+    else if (noting) noteDraft.current = true
+  }, [text, noting])
   const submit = async () => {
     if (!ready || busy || (r?.group && replying && !noting)) return
+    if (r?.group && !noting && noteDraft.current) {
+      noteDraft.current = false
+      return toast(ended)
+    }
     if (images && !canImage) return toast('请切回支持图片的模型或移除图片')
     if (noting && files.length) return toast('团队执行中只能补充文字说明，请先移除附件')
     lock(true)
@@ -225,6 +237,7 @@ export function Composer({
         quotes: wireQuotes(quotes),
         ...(r && !meeting ? { expectedMember: a.id } : {}),
         ...(discuss && !noting ? { discuss: true, lead } : {}),
+        ...(noting ? { note: true } : {}),
         files: files.map(({ name, data }) => ({ name, data })),
         access,
         confirmFull: access === 'danger-full-access',
@@ -237,6 +250,7 @@ export function Composer({
       set(false)
       if (access === 'danger-full-access') choose(remembered())
     } catch (e) {
+      if (noting) noteDraft.current = false
       toast(e.message)
     } finally {
       lock(false)
