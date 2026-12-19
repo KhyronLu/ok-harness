@@ -165,12 +165,12 @@ export function ToolActivity({
   )
 }
 
-export const HistoryActivity = React.memo(function HistoryActivity({ room, seq }) {
+export const HistoryActivity = React.memo(function HistoryActivity({ room, seq, onReveal }) {
   const [open, show] = useState(false),
     [detail, set] = useState(null),
     [busy, wait] = useState(false),
     [error, fail] = useState('')
-  const button = React.useRef()
+  const section = React.useRef()
   async function load() {
     wait(true)
     fail('')
@@ -189,16 +189,12 @@ export const HistoryActivity = React.memo(function HistoryActivity({ room, seq }
       (detail.steps.length ? '查看过程' : '没有过程记录')
     : '查看过程'
   React.useLayoutEffect(() => {
-    if (!open || !detail || !button.current) return
-    const root = button.current.closest('.timeline')
-    if (root && button.current.getBoundingClientRect().top < root.getBoundingClientRect().top)
-      button.current.scrollIntoView({ block: 'start' })
-  }, [open, detail])
+    if (open && (detail || error)) onReveal(section.current)
+  }, [open, detail, error, onReveal])
   return (
-    <div className="history-activity">
+    <div className="history-activity" ref={section}>
       <div>
         <button
-          ref={button}
           className="trace-trigger"
           aria-expanded={open}
           onClick={() => {

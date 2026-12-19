@@ -1220,12 +1220,27 @@ function Timeline({ r, agent, act, picking, jump, saveMemory, local }) {
   const expandedTools = useRef(null)
   const ref = useRef(),
     [down, set] = useState(false)
-  const remember = () => {
+  const remember = React.useCallback(() => {
     const el = ref.current
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 55
     positions.set(r.id, bottom ? -1 : el.scrollTop)
     set(!bottom)
-  }
+  }, [r.id])
+  const revealHistory = React.useCallback(
+    (section) => {
+      const el = ref.current
+      if (!el || !section) return
+      const viewport = el.getBoundingClientRect()
+      const box = section.getBoundingClientRect()
+      // Don't take the reader back if they scrolled away during the async lookup.
+      if (box.top < viewport.top - 1 || box.top >= viewport.bottom) return
+      const amount = Math.min(box.top - viewport.top - 8, box.bottom - viewport.bottom + 12)
+      if (amount > 0) el.scrollTop += amount
+      // Update synchronously, before ResizeObserver tries to follow the last message.
+      remember()
+    },
+    [remember],
+  )
   useLayoutEffect(() => {
     const el = ref.current
     const last = positions.get(r.id) ?? -1
@@ -1298,7 +1313,7 @@ function Timeline({ r, agent, act, picking, jump, saveMemory, local }) {
                       </small>
                     </div>
                   )}
-                  {!mine && original && <HistoryActivity room={r.id} seq={m.seq} />}
+                  {!mine && original && <HistoryActivity room={r.id} seq={m.seq} onReveal={revealHistory} />}
                   {!mine && (
                     <ToolActivity
                       data={m}
@@ -1349,7 +1364,7 @@ function Timeline({ r, agent, act, picking, jump, saveMemory, local }) {
                 </div>
               </div>
               {original && mine && (!next || next.author === 'me' || next.seq > r.origin.through) && (
-                <HistoryActivity room={r.id} seq={m.seq} />
+                <HistoryActivity room={r.id} seq={m.seq} onReveal={revealHistory} />
               )}
             </React.Fragment>
           )

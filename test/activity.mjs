@@ -48,6 +48,8 @@ const app = web(s, resolve('dist'), {
     saved.codex({ type: 'agentMessage', phase: 'commentary', text: '先在两个窗口里保存同一份草稿。' }, true)
     saved.codex({ type: 'reasoning', text: 'must-hide' }, true)
     saved.codex({ type: 'contextCompaction', id: 'short' }, true)
+    // A long import revealed from the end of the conversation should start at the first step.
+    for (let i = 1; i <= 36; i++) saved.note('记录两边的草稿版本，第 ' + i + ' 次。')
     return saved.timeline(true)
   },
   ask: async (id, prompt, model, signal, delta, list, effort, opts) => {
@@ -110,9 +112,29 @@ try {
   assert.equal(reads, 0)
   await trace.locator('.trace-trigger').click()
   await trace.getByText('已压缩上下文').waitFor()
+  const checkStart = async () => {
+    await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))))
+    assert(
+      await trace.locator('.trace-trigger').evaluate((button) => {
+        const root = button.closest('.timeline')
+        const viewport = root.getBoundingClientRect()
+        const first = button.closest('.history-activity').querySelector('summary').getBoundingClientRect()
+        return (
+          root.scrollHeight > root.clientHeight &&
+          button.getBoundingClientRect().top >= viewport.top - 1 &&
+          first.bottom <= viewport.bottom
+        )
+      }),
+      'Opening a long history must keep the beginning on screen',
+    )
+  }
+  await checkStart()
   await trace.locator('summary').click()
   await trace.getByText('git status --short').waitFor()
   assert.equal(reads, 1)
+  await trace.locator('.trace-trigger').click()
+  await trace.locator('.trace-trigger').click()
+  await checkStart()
   await trace.locator('.trace-trigger').click()
   await send('修复之后，断网重连也能保留两份草稿吗？')
   await page.getByText('正在执行 3 条命令').waitFor()
