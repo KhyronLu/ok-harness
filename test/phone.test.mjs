@@ -99,7 +99,7 @@ async function scenario(t, relay = false) {
     await admin('approve', { code: answer.code })
     return token
   }
-  return { s, admin, id, app, uuid, record, calls, send, pair, notifications, advance: (ms) => (stamp += ms) }
+  return { s, admin, id, app, uuid, record, engine, calls, send, pair, notifications, advance: (ms) => (stamp += ms) }
 }
 test('QR expiry, one use, confirmation, origin, view-only scope, port isolation and revocation', async (t) => {
   const { admin, id, send, pair, advance } = await scenario(t)
@@ -175,4 +175,48 @@ test('future HTTPS option uses loopback only, mock push after final answer is de
   assert.equal(notifications.length, 1)
   assert.deepEqual(Object.keys(notifications[0]), ['room', 'seq'])
   assert.equal(notifications[0].room, id)
+})
+test('paired phones can follow team task progress and receive state revisions', async (t) => {
+  const { s, id, engine, admin, send, pair } = await scenario(t)
+  const r = s.room(id)
+  r.kind = 'meeting'
+  r.group = true
+  r.members = ['codex', 'antigravity']
+  r.phase = 'work'
+  r.active = 'antigravity'
+  r.queue = ['antigravity']
+  r.turn = uid()
+  r.work = {
+    state: 'running',
+    access: 'read-only',
+    lead: 'codex',
+    tasks: [
+      { id: 'task-1', title: '读取项目', target: 'antigravity', state: 'running' },
+      { id: 'task-2', title: '汇总结果', target: 'codex', state: 'queued' },
+    ],
+  }
+  s.save(r)
+  engine.roster = () => [
+    { id: 'codex', name: 'Codex' },
+    { id: 'antigravity', name: 'Antigravity' },
+  ]
+  await pair(false)
+  const first = await send('read', { id })
+  assert.equal(first.group, true)
+  assert.equal(first.write, false)
+  assert.deepEqual(first.memberNames, { codex: 'Codex', antigravity: 'Antigravity' })
+  assert.equal(first.status, 'running')
+  assert.deepEqual(first.team.tasks.map((task) => task.state), ['running', 'queued'])
+  r.active = null
+  r.queue = []
+  r.phase = ''
+  r.turn = uid()
+  r.work.state = 'done'
+  r.work.tasks[0].state = 'done'
+  r.work.tasks[1].state = 'skipped'
+  s.save(r)
+  const next = await send('read', { id, rev: first.rev })
+  assert.equal(next.unchanged, undefined)
+  assert.equal(next.status, 'done')
+  assert.deepEqual(next.team.tasks.map((task) => task.state), ['done', 'skipped'])
 })

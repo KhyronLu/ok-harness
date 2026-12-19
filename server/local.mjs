@@ -17,6 +17,9 @@ const thoughtOption = (options) =>
   options?.find((o) => o.category === 'thought_level' || ['reasoning_effort', 'thought_level'].includes(o.id))
 export const workBuddyModel = (id) =>
   /workbuddy\/(hy4|glm-|kimi-|minimax-|deepseek-|step-|mimo-|space-bunny)/i.test(id)
+// ACP agents often spend several minutes reading a project before replying.
+// Keep the caller's abort signal authoritative while allowing a longer single turn.
+export const ACP_TIMEOUT_MS = 10 * 60 * 1000
 function effortInfo(config) {
   const option = thoughtOption(config)
   return {
@@ -91,7 +94,7 @@ export async function answer(
   p.stdin.on('error', () => {})
   let response = '',
     refused = 0
-  const timeout = AbortSignal.any([signal, AbortSignal.timeout(180000)])
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(ACP_TIMEOUT_MS)])
   const stopped = new Promise((_, reject) => {
     p.on('error', () => reject(new Error('未找到 ' + id)))
     timeout.addEventListener('abort', () => reject(new Error('已停止或响应超时')), { once: true })

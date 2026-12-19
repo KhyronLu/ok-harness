@@ -12,6 +12,11 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { ACP_TIMEOUT_MS } from "../server/local.mjs";
+
+test("ACP member turns allow ten minutes while the caller can still abort", () => {
+  assert.equal(ACP_TIMEOUT_MS, 10 * 60 * 1000);
+});
 
 // A stand-in Antigravity CLI: it asks to run a command, which OK Harness
 // refuses, then stops without a word. The second prompt gets an answer.

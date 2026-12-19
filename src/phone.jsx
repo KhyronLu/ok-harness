@@ -25,8 +25,9 @@ async function phone(op, params = {}) {
   if (!res.ok) throw Object.assign(new Error(json.error), { status: res.status })
   return json
 }
-const provider = (id) => (id === 'codex' ? 'Codex' : 'Antigravity')
-const labels = { running: '正在执行', done: '已完成', paused: '已暂停', idle: '空闲', stopped: '已停止' }
+const provider = (id) => ({ codex: 'Codex', antigravity: 'Antigravity', dsh: 'DeepSeek', workbuddy: 'WorkBuddy' }[id] || id)
+const labels = { running: '正在执行', done: '已完成', paused: '已暂停', idle: '空闲', stopped: '已停止', failed: '执行中断' }
+const taskLabels = { queued: '等待', running: '执行中', done: '完成', failed: '失败', skipped: '跳过' }
 const outcomes = { stopped: '已停止本轮任务', queued: '已排入原对话', sent: '已发送，正在同步' }
 const newKey = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(20)), (x) => x.toString(16).padStart(2, '0')).join('')
@@ -61,7 +62,7 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
         wait(false)
         if (!v.unchanged) {
           if (old && v.status === 'done' && (old.status === 'running' || v.seq > old.seq))
-            notice(provider(v.member) + ' 已完成回复')
+            notice(v.group ? '团队执行已更新' : provider(v.member) + ' 已完成回复')
           // Older messages may have been loaded while the poll was in flight.
           const previous = current.current,
             rows = v.messages
@@ -163,7 +164,10 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
           <b className="cut">{state?.topic || entry.topic}</b>
           <small>
             <i className={offline ? 'lost' : running ? 'on' : ''} />
-            {provider(entry.member)} · {offline ? '同步暂停' : labels[state?.status] || '正在连接'}
+            {state?.group
+              ? (state.members || []).map((id) => state.memberNames?.[id] || provider(id)).join(' · ')
+              : provider(entry.member)}{' '}
+            · {offline ? '同步暂停' : labels[state?.status] || '正在连接'}
           </small>
         </div>
         <Button icon={alerts ? BellRing : Bell} title="完成提醒" onClick={bell} />
@@ -173,6 +177,27 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
           <WifiOff size={16} />
           {offline}
         </div>
+      )}
+      {state?.group && state.team && (
+        <section className="ph-team-progress" aria-label="团队执行进度">
+          <div className="ph-team-progress-head">
+            <b>团队执行进度</b>
+            <small>
+              {state.team.tasks.filter((t) => t.state === 'done').length} / {state.team.tasks.length} 项完成
+            </small>
+          </div>
+          <ol>
+            {state.team.tasks.map((task) => (
+              <li key={task.id} data-state={task.state}>
+                <i />
+                <span className="cut">{task.title}</span>
+                <small>
+                  {state.memberNames?.[task.target] || provider(task.target)} · {taskLabels[task.state] || task.state}
+                </small>
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
       <div
         className="ph-stream"
@@ -200,7 +225,7 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
             <div key={m.seq} className="ph-answer">
               <div className="ph-who">
                 <Avatar id={m.author} />
-                {provider(m.author)}
+                {state?.memberNames?.[m.author] || provider(m.author)}
                 <small>{time(m.at)}</small>
               </div>
               {act && <ToolActivity activity={act} />}
@@ -211,9 +236,9 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
         {running && (
           <div className="ph-answer">
             <div className="ph-who">
-              <Avatar id={entry.member} />
-              {provider(entry.member)}
-              <small>正在执行…</small>
+              <Avatar id={state.group ? state.members?.[0] : entry.member} />
+              {state.group ? '团队' : provider(entry.member)}
+              <small>{state.group ? '团队执行中…' : '正在执行…'}</small>
             </div>
             <ToolActivity activity={state.activity} preview />
             {state.partial && <Rich body={state.partial} />}
@@ -228,7 +253,7 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
             {error}
           </p>
         )}
-        {state?.write ? (
+      {state?.write ? (
           <>
             <div className="ph-editor">
               <textarea

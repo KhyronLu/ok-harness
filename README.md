@@ -93,7 +93,7 @@ open "build/OK Harness.app"
 | 会议 | 指定主持人和轮次，手动或自动推进，结束后整理纪要和待办 |
 | 本地 Bot | 给某个模型配上名字、职责和记忆，作为群聊成员 |
 | PowerTools | 请求数、缓存命中、错误、额度和重置时间；上下文占用和本机压缩 |
-| 手机 | 同一 Wi-Fi 下扫码配对，默认只读，可按对话授权发言和停止。见[手机连接](docs/phone.md) |
+| 手机 | 同一 Wi-Fi 下扫码配对，默认只读，可按对话授权发言和停止；群聊可实时查看团队任务进度。见[手机连接](docs/phone.md) |
 | Orca（可选） | 装了 [Orca](https://github.com/stablyai/orca) 后还能接续 Orca 原会话、联系原生 Bot、在独立工作树里派发任务 |
 
 <p align="center"><img src="docs/discussion.png" width="760" alt="群聊里成员各自回答，使用模拟数据" /></p>
@@ -108,7 +108,7 @@ open "build/OK Harness.app"
 | Claude Code | 本人登录的官方 CLI，默认关闭 | ✓（只读） | ✓（只读） | — |
 | 本地 Bot | 基于上面任一模型 | ✓ | ✓ | 只读 |
 
-具体可用的模型和推理强度以你的客户端返回为准。[连接方式和限制](docs/connections.md)
+具体可用的模型和推理强度以你的客户端返回为准。[连接方式和限制](docs/connections.md)。ACP 成员的单次回复等待上限为 10 分钟，调用方仍可主动停止。
 
 ## 权限与数据
 

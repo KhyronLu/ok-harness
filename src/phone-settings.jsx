@@ -74,7 +74,9 @@ export function PhoneSettings({ id }) {
         <>
           <b className="cut">{room.topic}</b>
           <small>
-            {room.route === 'native'
+            {room.group
+              ? '团队执行进度会实时同步到手机。当前仅支持查看，补充说明和停止任务请在 Mac 的原群聊中操作。'
+              : room.route === 'native'
               ? '跟随原客户端。发言和停止需保持 Mac 已解锁，原窗口显示此对话，并允许辅助功能。'
               : room.route === 'orca'
                 ? 'Orca 托管任务仅可查看，请在原客户端控制。'
@@ -159,7 +161,7 @@ export function PhoneSettings({ id }) {
           ) : (
             room && (
               <>
-                {room.route !== 'orca' && (
+                {room.route !== 'orca' && !room.group && (
                   <label className="check">
                     <input type="checkbox" checked={write} onChange={(e) => allow(e.target.checked)} />
                     允许手机在此对话发言、补充指令和停止任务

@@ -40,18 +40,22 @@ export function phones(
   }
   function scope(id) {
     const r = s.room(id),
-      member = r.members[0]
-    check(
-      r.kind === 'chat' &&
+      member = r.members[0],
+      direct =
+        r.kind === 'chat' &&
         !r.sideOf &&
         !r.handoff &&
         r.members.length === 1 &&
         ['codex', 'antigravity'].includes(member),
-      '请先选择 Codex 或 Antigravity 单聊',
+      team = r.kind === 'meeting' && r.group && !r.sideOf && r.members.length >= 2
+    check(
+      direct || team,
+      '请先选择 Codex 或 Antigravity 单聊，或已关联项目的群聊',
     )
     const project = e.project(r.project)
     check(!r.project || project?.path, '项目未连接', 409)
     const original =
+      direct &&
       r.origin?.source === member &&
       r.origin.through === last.get(id)?.seq &&
       !Object.keys(r.sessions).length &&
@@ -60,12 +64,14 @@ export function phones(
     check(!original || !r.origin.archived, '归档对话无法实时跟随')
     // Lock each grant to the reviewed route. A desktop handoff or local
     // continuation invalidates a grant rather than redirecting a phone message.
-    const route = original ? 'native' : r.project && !project.localOnly ? 'orca' : 'harness'
+    const route = team ? 'harness' : original ? 'native' : r.project && !project.localOnly ? 'orca' : 'harness'
     return {
       id,
-      member,
+      member: direct ? member : undefined,
+      group: !!team,
+      members: r.members,
       route,
-      signature: hash(JSON.stringify([member, route, r.project, project?.path, r.origin?.id])),
+      signature: hash(JSON.stringify([r.members, team, route, r.project, project?.path, r.origin?.id])),
     }
   }
   function valid(g) {
@@ -74,11 +80,44 @@ export function phones(
   }
   function grant(id, write) {
     const g = scope(id)
-    return { ...g, write: write === true && g.route !== 'orca', seen: last.get(id)?.seq || 0 }
+    return { ...g, write: write === true && !g.group && g.route !== 'orca', seen: last.get(id)?.seq || 0 }
+  }
+  function names(r) {
+    const roster = typeof e.roster === 'function' ? e.roster() : []
+    return Object.fromEntries(r.members.map((id) => [id, roster.find((a) => a.id === id)?.name || id]))
+  }
+  function teamView(r) {
+    if (!r.group) return
+    const work = r.work
+    return work
+      ? {
+          state: work.state,
+          phase: r.phase || '',
+          access: work.access,
+          lead: work.lead,
+          tasks: (Array.isArray(work.tasks) ? work.tasks : []).map(({ id, title, target, state, error }) => ({
+            id,
+            title,
+            target,
+            state,
+            error,
+          })),
+        }
+      : { state: r.state === 'closed' ? 'done' : 'idle', phase: '', tasks: [] }
   }
   function view(g) {
     const r = s.room(g.id)
-    return { id: g.id, topic: r.topic, member: g.member, route: g.route, write: g.write }
+    return {
+      id: g.id,
+      topic: r.topic,
+      member: g.member,
+      group: g.group,
+      members: g.members,
+      memberNames: names(r),
+      route: g.route,
+      write: g.write,
+      team: teamView(r),
+    }
   }
   async function snapshot(g) {
     valid(g)
@@ -95,19 +134,31 @@ export function phones(
     const interrupted = snap && (snap.native?.ended || (stopped.has(g.id) && stopped.get(g.id) === end?.seq))
     const active = snap ? !!snap.pending && !interrupted : !!(r.active || r.queue.length)
     const token = hash(JSON.stringify([g.signature, active, r.turn, r.state, end?.seq, snap?.native?.turn]))
+    const activeMember = r.active || r.queue?.[0] || r.work?.lead || g.member
     const activity =
-      snap?.trailing || (snap ? snap.activity : active ? e.activities.get(g.id)?.members?.[g.member] : null)
+      snap?.trailing || (snap ? snap.activity : active ? e.activities.get(g.id)?.members?.[activeMember] : null)
     const partial = active ? e.partials.get(g.id) : null
-    const status = active
-      ? 'running'
-      : r.state === 'paused'
-        ? 'paused'
-        : interrupted
+    const team = teamView(r)
+    const status = g.group
+      ? active
+        ? 'running'
+        : team?.state === 'stopped'
           ? 'stopped'
-          : end?.author === g.member
-            ? 'done'
-            : 'idle'
-    return { r, snap, end, token, status, active, activity, partial }
+          : team?.state === 'failed'
+            ? 'failed'
+            : team?.state === 'done'
+              ? 'done'
+              : 'idle'
+      : active
+        ? 'running'
+        : r.state === 'paused'
+          ? 'paused'
+          : interrupted
+            ? 'stopped'
+            : end?.author === g.member
+              ? 'done'
+              : 'idle'
+    return { r, snap, end, token, status, active, activity, partial, team }
   }
   function rows(r, before) {
     const ids = s.db
@@ -160,7 +211,7 @@ export function phones(
       return rows(s.room(g.id), a.before)
     }
     if (op === 'read') {
-      const { r, snap, token, status, activity, partial, end } = await snapshot(g)
+      const { r, snap, token, status, activity, partial, end, team } = await snapshot(g)
       auth()
       const rev = hash(
         JSON.stringify([
@@ -171,6 +222,7 @@ export function phones(
           r.topic,
           g.write,
           status,
+          team,
         ]),
       )
       if (a.rev === rev) return { unchanged: true }
@@ -332,7 +384,7 @@ export function phones(
     try {
       room = view(scope(id))
     } catch {
-      reason = '请先打开 Codex 或 Antigravity 单聊'
+      reason = '请先打开 Codex 或 Antigravity 单聊，或已关联项目的群聊'
     }
     return {
       ...listener.options(),

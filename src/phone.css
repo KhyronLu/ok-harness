@@ -83,6 +83,50 @@
   height: 100%;
   min-height: 0;
 }
+.ph-team-progress {
+  flex: none;
+  margin: 10px 12px 0;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.ph-team-progress-head,
+.ph-team-progress li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ph-team-progress-head small {
+  margin-left: auto;
+}
+.ph-team-progress ol {
+  display: grid;
+  gap: 7px;
+  margin: 9px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ph-team-progress li i {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.ph-team-progress li[data-state='running'] i {
+  background: var(--accent);
+}
+.ph-team-progress li[data-state='done'] i {
+  background: var(--ok);
+}
+.ph-team-progress li[data-state='failed'] i {
+  background: var(--risk);
+}
+.ph-team-progress li small {
+  margin-left: auto;
+  color: var(--muted);
+}
 .ph-bar,
 .ph-who,
 .ph-actions {
