@@ -4,6 +4,8 @@
 
 | 候选 | 星数 | 处理 |
 |---|---:|---|
+| [agy-powertools](https://github.com/WhiteBr1ck/agy-powertools/tree/7a8e1981038e1a15d61df84f68b3bd1fff7d4231) | 6897 | MIT。按固定提交复用测速和上下文窗口解析。未安装补丁或改动 Antigravity。 |
+| [grok-bot-mcp](https://github.com/rthomas24/grok-bot-mcp/tree/f84a1deb0eb4b28017b5630085c24e5d2d95ee48) | — | MIT。参考辅助功能窗口和消息分组，按本地客户端实现 Swift 桥接。 |
 | [Orca](https://github.com/stablyai/orca) | 194207 | MIT。直接调用安装版的工作树、任务、决策门、worker 和 Agent 会话，复用权限机制。 |
 | [Open WebUI](https://github.com/open-webui/open-webui) | 161436 | 对照单人会话和模型选择。未引入整套服务或复制 UI 代码。 |
 | [LobeHub](https://github.com/lobehub/lobehub) | 86756 | 参考多成员产品形态。避免引入完整账户和服务栈。 |
@@ -16,7 +18,13 @@
 
 前端直接使用 React、Lucide、react-markdown 和 remark-gfm。禁用远程图片和原始 HTML。依赖版本及许可元数据见 package-lock.json。项目不分发 Orca、其他 Agent 或其品牌素材。
 
-## Orca 能力
+## 0.3.0 新增复用
+
+2026-12-19 UTC 核对。Power Tools 的 [dashboard.mjs](https://github.com/WhiteBr1ck/agy-powertools/blob/7a8e1981038e1a15d61df84f68b3bd1fff7d4231/lib/dashboard.mjs) 仅截取两个纯函数，另保留同一提交的 model-context.mjs。窗口大小只采信本次服务实际报告的值。保留 [Power Tools 许可](../vendor/agy-powertools/LICENSE) 和 [Grok 连接参考许可](../vendor/grok-bot-mcp/LICENSE)。两份许可随本地 App 构建打包。使用 [gpt-tokenizer](https://github.com/niieani/gpt-tokenizer) 离线估算文字，使用 [image-size](https://github.com/image-size/image-size) 核验图片类型和像素上限。
+
+Codex 使用[本机 App Server](https://developers.openai.com/codex/app-server/) 的模型列表、历史列表、逐轮读取与流式事件。会话只读导入，续写不会接管用户正在运行的桌面线程。已实测的能力和限制见[本版记录](verification.md)。
+
+## 初版 Orca 能力核对
 
 1. [Bot 群组](https://github.com/stablyai/orca/blob/v1.4.311/docs/site/content/docs/bots/index.mdx) 按 Bot 身份组织。没有发现可把普通 Codex 或 agy 会话直接加为群成员的公开操作。运行 Agent 和 Bot 身份分开。原生群支持本机和已配对电脑上的 Bot，成员名字必须不同且至少一位在主持机。
 2. `orca bot list` 列举可达 Bot，`bot chats --bot` 提供最近问答摘要，`orchestration send --to bot:… --type question` 可以邮件提问。没有核实外部读取原生群完整时间线的公开 CLI / 插件 API。会议只展示自身记录，不能导入原生群历史。原生 Bot 创建命令 `bot create --offer` 需要所有者接受。未替用户接受。测试机初始原生 Bot 列表为空，原生群、Bot 实际回信和定时运行未验收。

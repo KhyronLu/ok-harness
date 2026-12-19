@@ -1,6 +1,6 @@
 {
   "name": "ok-harness",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -17,12 +17,15 @@
     "relay": "node server/main.mjs --relay",
     "revoke": "node server/main.mjs --revoke",
     "access": "node server/main.mjs --access",
-    "test:ui": "node test/ui.mjs",
-    "stop": "node server/main.mjs --stop"
+    "test:ui": "node test/ui.mjs && node test/composer.mjs",
+    "stop": "node server/main.mjs --stop",
+    "test:quality": "node scripts/quality.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^0.29.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "gpt-tokenizer": "^4.1.2",
+    "image-size": "^2.4.0",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

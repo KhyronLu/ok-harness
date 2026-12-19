@@ -71,6 +71,7 @@ export function database(folder = home) {
     limit = 6,
     project = '',
     models = {},
+    efforts = {},
     auto = false,
   }) => {
     check(
@@ -90,6 +91,7 @@ export function database(folder = home) {
       host,
       project,
       models,
+      efforts,
       auto,
       limit,
       round: 0,
@@ -103,11 +105,23 @@ export function database(folder = home) {
   }
   const read = (id, since = 0, limit = 1000) =>
     db
-      .prepare('SELECT seq,author,body,at,mentions FROM msgs WHERE room=? AND seq>? ORDER BY seq LIMIT ?')
+      .prepare(
+        "SELECT seq,author,body,at,mentions,f.v AS files FROM msgs LEFT JOIN records f ON f.k='files:'||seq WHERE room=? AND seq>? ORDER BY seq LIMIT ?",
+      )
       .all(id, since, limit)
-      .map((m) => ({ ...m, mentions: JSON.parse(m.mentions) }))
+      .map((m) => ({
+        ...m,
+        files: m.files ? JSON.parse(m.files) : undefined,
+        mentions: JSON.parse(m.mentions),
+      }))
   const recent = (id, n = 40) =>
-    db.prepare('SELECT seq,author,body FROM msgs WHERE room=? ORDER BY seq DESC LIMIT ?').all(id, n).reverse()
+    db
+      .prepare(
+        "SELECT seq,author,body,f.v AS files FROM msgs LEFT JOIN records f ON f.k='files:'||seq WHERE room=? ORDER BY seq DESC LIMIT ?",
+      )
+      .all(id, n)
+      .reverse()
+      .map((m) => ({ ...m, files: m.files ? JSON.parse(m.files) : undefined }))
   const post = (r, author, body, mentions = []) => {
     check(r.state !== 'closed', '会议已结束', 409)
     check(author === 'me' || r.members.includes(author), '未受邀', 403)
@@ -121,8 +135,7 @@ export function database(folder = home) {
     save(r)
     return m
   }
-  const append = (roomId, author, body, mentions) => {
-    const at = Date.now()
+  const append = (roomId, author, body, mentions, at = Date.now()) => {
     const seq = db
       .prepare('INSERT INTO msgs(room,author,body,at,mentions) VALUES (?,?,?,?,?)')
       .run(roomId, author, body, at, JSON.stringify(mentions)).lastInsertRowid

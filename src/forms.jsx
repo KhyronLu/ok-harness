@@ -1,24 +1,33 @@
 import React, { useState } from 'react'
-import { Plus, RefreshCw, Monitor, Sun, Moon, ChevronRight, Pencil, Check, Copy } from 'lucide-react'
+import { Plus, RefreshCw, Monitor, Sun, Moon, ChevronRight, Pencil, Copy } from 'lucide-react'
+import { Execution, methodFor } from './collaboration'
 import { Button, Sheet, Avatar, Model, Project, Clipboard, kind, shown, labels, Rich } from './common'
 export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, project, select, toast }) {
   const { type, item } = modal
   const [members, set] = useState(
     type === 'meeting'
       ? data.agents
-          .filter((a) => shown(a) && !a.external)
+          .filter((a) => shown(a) && !a.external && !a.desktop)
           .slice(0, 2)
           .map((a) => a.id)
       : [],
   )
   const [models, setModels] = useState({}),
+    [efforts, setEfforts] = useState({}),
     [host, setHost] = useState('me'),
     [proj, setProj] = useState(project)
   const [provider, setProvider] = useState(item?.provider || 'codex'),
-    [target, setTarget] = useState(item?.target || 'me')
+    [target, setTarget] = useState(item?.target || 'me'),
+    [method, setMethod] = useState(methodFor(item?.target))
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    [token, setToken] = useState('')
+    [token, setToken] = useState(''),
+    [botNames, setBotNames] = useState([]),
+    [botChoice, chooseBot] = useState('')
+  const tune = (id) => (model, effort) => {
+    setModels({ ...models, [id]: model })
+    setEfforts({ ...efforts, [id]: effort })
+  }
   const close = () => show(null)
   const invoke = async (op, args = {}) => {
     setError('')
@@ -42,24 +51,32 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
         topic: f.topic,
         members,
         models,
+        efforts,
         host,
         project: proj,
         auto: !!f.auto,
         limit: Number(f.limit),
       })
     } else if (type === 'invite')
-      result = await invoke('invite', { member: members[0], model: models[members[0]] })
+      result = await invoke('invite', {
+        member: members[0],
+        model: models[members[0]],
+        effort: efforts[members[0]],
+      })
     else if (type === 'persona')
       result = await invoke('persona', {
         ...f,
         id: item?.id,
         provider,
+        effort: efforts[provider] ?? (provider === item?.provider ? item.effort : ''),
         model: models[provider] || (provider === item?.provider ? item.model : agent(provider).model),
       })
     else if (type === 'task') {
       result = await invoke('task', {
         ...f,
         target,
+        model: models[target] || r.models[target],
+        effort: efforts[target] ?? r.efforts?.[target],
         kind: target === 'me' ? 'note' : agent(target).external ? 'relay' : 'orca',
         confirm: true,
         spec: f.spec || f.title,
@@ -70,7 +87,7 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
     else if (type === 'settings') result = await invoke('limit', { limit: Number(f.limit) })
     else if (type === 'thread') result = await invoke('thread', { taskId: item.id, body: f.body })
     else if (type === 'dispatch' || type === 'stopWorker')
-      result = await invoke(type, { taskId: item.id, confirm: true })
+      result = await invoke(type, { taskId: item.id, method, confirm: true })
     else result = await invoke(type, f)
     if (result !== null) close()
   }
@@ -88,7 +105,6 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
     stopWorker: '停止执行',
     thread: '任务讨论',
     inbox: '外部任务',
-    project: '项目与工作树',
   }
   const buttons = {
     meeting: '开始会议',
@@ -147,11 +163,7 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
                     {a.name}
                   </label>
                   {members.includes(a.id) ? (
-                    <Model
-                      agent={a}
-                      value={models[a.id]}
-                      change={(m) => setModels({ ...models, [a.id]: m })}
-                    />
+                    <Model agent={a} value={models[a.id]} effort={efforts[a.id]} change={tune(a.id)} />
                   ) : (
                     <small>{kind(a)}</small>
                   )}
@@ -160,6 +172,9 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
               {!options.length && <small>所有可用成员已在会中</small>}
             </div>
             <small>受邀成员可以看到会议历史。只讨论，派发任务需要单独确认。</small>
+            {members.some((m) => agent(m).desktop) && (
+              <small>参会时会将最近会议内容发到已选的 Grok Bot，发送期间会显示它的窗口。</small>
+            )}
           </>
         )}
         {type === 'meeting' && (
@@ -227,7 +242,8 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
                 <Model
                   agent={agent(provider)}
                   value={models[provider] || (provider === item?.provider ? item.model : '')}
-                  change={(m) => setModels({ ...models, [provider]: m })}
+                  effort={efforts[provider] ?? (provider === item?.provider ? item.effort : '')}
+                  change={tune(provider)}
                 />
               </div>
             </label>
@@ -265,6 +281,16 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
                   ))}
               </select>
             </label>
+            {agent(target)?.models && (
+              <div className="row">
+                <Model
+                  agent={agent(target)}
+                  value={models[target] || r.models[target]}
+                  effort={efforts[target] ?? r.efforts?.[target]}
+                  change={tune(target)}
+                />
+              </div>
+            )}
             {target !== 'me' && !agent(target).external && (
               <label>
                 派发前的决策问题（可选）
@@ -305,6 +331,15 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
           <>
             <b>{item.title}</b>
             <p>{item.spec}</p>
+            <label>
+              执行方式
+              <Execution value={method} change={setMethod} />
+            </label>
+            <small>
+              {method === 'worker'
+                ? '由 Orca 原生派发并收取 Worker 回执，可能需要你确认权限。'
+                : '通过 Orca 项目对话执行，核对本次消息回执和回答后写回任务。'}
+            </small>
             <p>
               {agent(item.target).name} 将从 {data.projects.find((p) => p.id === r.project)?.branch}{' '}
               创建独立工作树并执行任务。更改保留在分支中，权限由 Orca 控制。
@@ -335,20 +370,6 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
             <textarea name="body" required placeholder="向任务参与者发送消息" />
           </>
         )}
-        {type === 'project' &&
-          data.projects
-            .filter((p) => p.repo === item.repo)
-            .map((p) => (
-              <Button
-                key={p.id}
-                onClick={async () => {
-                  if (await invoke('open', { id: p.id })) close()
-                }}
-              >
-                {p.name} / {p.branch}
-                <ChevronRight />
-              </Button>
-            ))}
         {type === 'settings' && (
           <>
             <label>
@@ -381,29 +402,108 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
                 刷新
               </Button>
             </div>
-            {data.agents.map((a) => (
-              <div className="row" key={a.id}>
-                <span>{a.name}</span>
-                <small>
-                  {a.disabled
-                    ? '未接入'
-                    : a.native
-                      ? 'Orca 已识别'
-                      : a.persona
-                        ? '本地 Bot'
-                        : a.external
-                          ? 'MCP 已启用'
-                          : '本机 CLI'}
-                </small>
-                {a.persona && (
-                  <Button title="编辑" icon={Pencil} onClick={() => show({ type: 'persona', item: a })} />
+            {data.desktop && (
+              <div className="desktop-connection">
+                <div className="row">
+                  <b>Grok Bot · 本机直连</b>
+                  <Button disabled={busy} icon={RefreshCw} onClick={() => invoke('desktop')}>
+                    重新检测
+                  </Button>
+                </div>
+                {data.desktop.bot &&
+                  (botNames.length ? (
+                    <div className="row">
+                      <select
+                        aria-label="选择 Grok Bot"
+                        value={botChoice || data.desktop.bot}
+                        onChange={(e) => chooseBot(e.target.value)}
+                      >
+                        {botNames.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        className="outline"
+                        disabled={busy || !botChoice || botChoice === data.desktop.bot}
+                        onClick={async () => {
+                          if (await invoke('desktop', { target: botChoice })) {
+                            setBotNames([])
+                            chooseBot('')
+                          }
+                        }}
+                      >
+                        切换 Bot
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="row">
+                      <span className="cut">当前 Bot · {data.desktop.bot}</span>
+                      <Button
+                        disabled={busy}
+                        onClick={async () => {
+                          const list = await invoke('desktop', { list: true })
+                          setBotNames([...new Set(list?.names || [])])
+                          chooseBot('')
+                        }}
+                      >
+                        选择 Bot
+                      </Button>
+                    </div>
+                  ))}
+                <small>{data.desktop.message}</small>
+                {data.desktop.code === 'access' && (
+                  <Button
+                    className="outline"
+                    disabled={busy}
+                    onClick={() => invoke('desktop', { open: 'access' })}
+                  >
+                    打开辅助功能设置
+                  </Button>
                 )}
+                {['closed', 'window'].includes(data.desktop.code) && (
+                  <Button
+                    className="outline"
+                    disabled={busy}
+                    onClick={() => invoke('desktop', { open: 'bot' })}
+                  >
+                    打开 Grok Bot
+                  </Button>
+                )}
+                <small>
+                  切换会打开对应的 Grok Bot 对话。只在你将它选为成员时发送。当前输入框有草稿时会暂停。
+                </small>
               </div>
-            ))}
+            )}
+            {data.agents
+              .filter((a) => !a.desktop)
+              .map((a) => (
+                <div className="row" key={a.id}>
+                  <span>
+                    {a.name}
+                    {a.id === 'grok' ? ' · MCP' : ''}
+                  </span>
+                  <small>
+                    {a.disabled
+                      ? '未接入'
+                      : a.native
+                        ? 'Orca 已识别'
+                        : a.persona
+                          ? '本地 Bot'
+                          : a.external
+                            ? 'MCP 已启用'
+                            : '本机 CLI'}
+                  </small>
+                  {a.persona && (
+                    <Button title="编辑" icon={Pencil} onClick={() => show({ type: 'persona', item: a })} />
+                  )}
+                </div>
+              ))}
             <small>
               列表反映模型发现情况，实际可用性取决于登录和额度。WorkBuddy 通过 DeepSeek Harness
-              的已配置网关调用。Claude Desktop 仅预留 MCP 接口，启用后仍需在 Claude Desktop 中手动查看。Grok
-              Bot 需要 routine 和 HTTPS MCP。
+              的已配置网关调用。Claude Desktop 仅预留手动 MCP 接口。Grok Bot 的可选云端通道需要 routine 和
+              HTTPS MCP。
             </small>
             <Button icon={Plus} onClick={() => show({ type: 'persona' })}>
               新建本地 Bot

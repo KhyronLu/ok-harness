@@ -119,6 +119,7 @@ async function main() {
       process.exit()
     })
   await app.refresh()
+  app.jobs.resume()
   if (!args.includes('--background')) {
     console.log('OK Harness', url, '· 配对请用 npm run pair')
     if (process.platform === 'darwin' && !process.env.OKH_NO_OPEN) await pair(true)

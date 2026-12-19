@@ -1,10 +1,16 @@
+import { estimate } from './usage.mjs'
+import { historyFor } from './context.mjs'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHmac } from 'node:crypto'
 import { check, line, hash, uid, secret, stateOf } from './store.mjs'
+import { collaboration } from './collaboration.mjs'
 import { engine } from './engine.mjs'
 import * as orca from './orca.mjs'
+import { probeDesktop, desktopAgent, openDesktop, isDesktop } from './grok.mjs'
+import { pickFolder, registerProject, threads, importHistory, syncHistory } from './projects.mjs'
+import { prepareFiles, readFile } from './files.mjs'
 import { tool } from './relay.mjs'
 export function ticket(s) {
   const key = secret()
@@ -15,20 +21,59 @@ export function proof(s, challenge) {
   const seed = s.tx(() => s.get('nonce') || s.set('nonce', secret()))
   return createHmac('sha256', seed).update(challenge).digest('hex')
 }
-export function web(s, dist, { load = orca.inventory, ask, shutdown } = {}) {
+export function web(
+  s,
+  dist,
+  {
+    load = orca.inventory,
+    ask,
+    shutdown,
+    probe = load === orca.inventory ? probeDesktop : async () => null,
+    sendDesktop,
+    historyList = threads,
+    readHistory,
+  } = {},
+) {
   let relayOnline = false,
     loading = true,
     epoch = uid()
   const changes = s.db.prepare('SELECT total_changes() AS n')
   const externalChanges = s.db.prepare('PRAGMA data_version')
   let inv = { online: false, projects: [], agents: [] }
+  function updateDesktop(status) {
+    inv.desktop = status
+    if (status?.bot) {
+      const k = 'desktop:' + desktopAgent(status.bot).id
+      if (!s.get(k)) s.set(k, { bot: status.bot })
+    }
+    epoch = uid()
+  }
   const refresh = async () => {
-    inv = await load()
+    const [data, status] = await Promise.all([load(), probe()])
+    inv = { ...data }
+    updateDesktop(status)
     loading = false
     epoch = uid()
   }
-  const e = engine(s, () => inv, ask)
-  const busy = new Set()
+  const e = engine(s, () => inv, ask, sendDesktop)
+  const jobs = collaboration(s, e)
+  const busy = new Set(),
+    previews = new Map()
+  function preview(r) {
+    if (!r?.origin || r.usage || r.kind !== 'chat') return
+    if (previews.get(r.id)?.seq === r.origin.through) return previews.get(r.id)
+    const h = historyFor(s, r, r.origin.through + 1, 180000)
+    const stats = {
+      seq: r.origin.through,
+      preview: true,
+      via: r.origin.source === 'codex' ? 'Codex 历史' : 'Orca 历史',
+      used: estimate(h.text),
+      estimatedUsed: true,
+      history: { total: h.total, partial: h.partial, included: h.included },
+    }
+    previews.set(r.id, stats)
+    return stats
+  }
   async function exclusive(key, fn) {
     check(!busy.has(key), '请等待上次操作完成', 409)
     busy.add(key)
@@ -55,21 +100,19 @@ export function web(s, dist, { load = orca.inventory, ask, shutdown } = {}) {
       check(
         a.kind === 'orca' && (orca.base.includes(a.target) || a.target === 'workbuddy') && a.confirm === true,
       )
-      const p = e.project(r.project)
-      check(p, '需要先关联 Orca 项目')
-      const model = e.select([a.target], r.models)[a.target]
+      check(
+        e.project(r.project)?.branch && e.roster().some((m) => m.id === a.target && m.native),
+        '需要 Git 项目和可用的 Orca 成员',
+      )
       return exclusive('create:' + r.id, async () => {
-        const t = s.once('me', 'orca', line(a.key), () => s.makeTask({ ...data, kind: 'orca' }))
-        check(s.task(t.id).state === 'pending', '请查看已有任务')
-        s.saveTask({ ...t, state: 'creating' })
-        try {
-          const run = s.get('run:' + r.id) || s.set('run:' + r.id, await orca.prepareRun(p, r.topic))
-          const ref = await orca.prepareTask(run, t, a.question)
-          return s.saveTask({ ...t, ...ref, runId: run.runId, model, state: ref.gate ? 'gate' : 'ready' })
-        } catch (err) {
-          s.saveTask({ ...t, state: 'unknown' })
-          throw err
-        }
+        let created = false
+        const model = e.select([a.target], a.model ? { [a.target]: a.model } : r.models)[a.target]
+        const effort = e.reasoning(a.target, model, a.effort ?? r.efforts?.[a.target])
+        const t = s.once('me', 'orca', line(a.key), () => {
+          created = true
+          return s.saveTask({ ...s.makeTask({ ...data, kind: 'orca' }), model, effort })
+        })
+        return created ? jobs.prepare(r, t, a.question) : s.task(t.id)
       })
     }
     return exclusive('task:' + a.taskId, async () => {
@@ -86,29 +129,86 @@ export function web(s, dist, { load = orca.inventory, ask, shutdown } = {}) {
         return s.saveTask({ ...t, state: 'ready' })
       }
       if (op === 'dispatch') {
-        check(t.state === 'ready' && a.confirm === true, '请确认派发')
-        const p = e.project(s.room(t.meetingId).project)
-        check(p, '项目已离线')
-        s.saveTask({ ...t, state: 'starting' })
-        try {
-          return s.saveTask({ ...t, ...(await orca.dispatch(run, t, p, t.model)), state: 'dispatched' })
-        } catch (err) {
-          s.saveTask({ ...t, state: 'unknown' })
-          throw err
-        }
+        check(a.confirm === true, '请确认派发')
+        return jobs.start(t, a.method || 'worker')
       }
-      check(t.dispatchId)
       if (op === 'stopWorker') {
         check(a.confirm === true)
-        await orca.stopWorker(t)
-        return s.saveTask({ ...t, state: 'stopped' })
+        return jobs.stop(t)
       }
       check(op === 'report')
-      const data = await orca.report(t)
-      return s.saveTask({ ...t, ...data, state: data.state === 'ready' ? 'dispatched' : data.state })
+      return jobs.observe(t.id)
     })
   }
-  async function api(op, a, session) {
+  async function api(op, a, session, local) {
+    if (op === 'desktop') {
+      check(local, '仅限本机', 403)
+      return exclusive('desktop', async () => {
+        check(!s.rooms().some((r) => isDesktop(r.active)), '请等待 Grok Bot 完成当前发言')
+        if (a.open === 'access') {
+          const result = await probe('access')
+          if (result?.code === 'access') await openDesktop('access')
+          updateDesktop(result)
+          return {}
+        }
+        if (a.open === 'bot') await openDesktop('bot')
+        const mode = a.list ? 'list' : a.target ? 'select' : 'connect'
+        const params = mode === 'select' ? { bot: inv.desktop?.bot, target: line(a.target, 120) } : {}
+        const result = await probe(mode, params)
+        check(result, '未检测到桌面连接')
+        const { names, ...status } = result
+        if (mode === 'select' && status.code !== 'ready') check(false, status.message, 409)
+        updateDesktop(status)
+        return { names }
+      })
+    }
+    if (!local && ['create', 'post', 'resume', 'round', 'invite'].includes(op))
+      check(
+        ![...(a.members || []), a.member, ...((a.id && s.get('room:' + a.id)?.members) || [])].some(
+          isDesktop,
+        ),
+        '桌面 Bot 只能从本机操作',
+        403,
+      )
+    if (op === 'file') return readFile(s, a.id, a.fileId)
+    if (op === 'folder') {
+      check(local, '仅限本机', 403)
+      return exclusive('pick', pickFolder)
+    }
+    if (op === 'projectAdd') {
+      check(local, '仅限本机', 403)
+      return exclusive('register', async () => {
+        const path = await registerProject(a)
+        inv.projects = await orca.projectList()
+        epoch = uid()
+        const p = inv.projects.find((p) => p.path === path)
+        check(p, '已添加到 Orca，请稍后刷新项目列表')
+        return p
+      })
+    }
+    if (op === 'syncHistory') {
+      check(local, '仅限本机', 403)
+      const r = s.room(a.id)
+      return exclusive('sync:' + r.id, () => syncHistory(s, e.project(r.project), r.id, readHistory))
+    }
+    if (op === 'projectThreads' || op === 'importHistory') {
+      check(local, '导入本机历史仅限本机使用', 403)
+      const p = e.project(a.project)
+      check(p?.path, '请刷新项目列表')
+      return op === 'projectThreads'
+        ? historyList(p, a.cursor, a.archived === true)
+        : exclusive('import:' + a.source + ':' + a.thread, () =>
+            importHistory(
+              s,
+              p,
+              a.source,
+              a.thread,
+              readHistory,
+              a.archived === true,
+              inv.agents.find((x) => x.id === a.source),
+            ),
+          )
+    }
     if (op === 'logout') {
       s.set('auth:' + session, null)
       return {}
@@ -157,8 +257,10 @@ export function web(s, dist, { load = orca.inventory, ask, shutdown } = {}) {
         memory: String(a.memory || '').slice(0, 3000),
         provider,
         model,
+        effort: e.reasoning(provider, model, a.effort),
       })
     }
+    if (op === 'collaborate') return jobs.batch(a)
     if (op === 'coordinate')
       return exclusive('coordinate:' + a.id, () => e.coordinate(a.id, a.mode, a.leader))
     if (op === 'thread')
@@ -174,6 +276,7 @@ export function web(s, dist, { load = orca.inventory, ask, shutdown } = {}) {
         relayOnline,
         a.id,
         e.partials.get(a.id)?.length,
+        e.meters.get(a.id)?.durationMs,
       ].join(':')
       if (a.revision === revision) return { unchanged: true }
       const rooms = s.rooms()
@@ -182,7 +285,12 @@ export function web(s, dist, { load = orca.inventory, ask, shutdown } = {}) {
         ? {
             ...r,
             status: stateOf(r),
+            usage: r.usage || preview(r),
+            collaboration: r.batch ? jobs.group(r.batch) : undefined,
+            checkingOrca: Boolean(s.get('orca-pending:' + r.id)),
+            checkingDesktop: Boolean(s.get('grok-pending:' + r.id)),
             partial: e.partials.get(r.id),
+            liveUsage: e.meters.get(r.id),
             messages: s.read(r.id, a.since || 0, 2000),
             tasks: s
               .list('task:')
@@ -195,11 +303,16 @@ export function web(s, dist, { load = orca.inventory, ask, shutdown } = {}) {
         loading,
         relayOnline,
         revision: selected?.messages.length === 2000 ? null : revision,
+        local,
         projects: inv.projects,
-        agents: e.roster(),
+        desktop: local ? inv.desktop : null,
+        agents: e.roster().map((a) => (!local && a.desktop ? { ...a, disabled: true } : a)),
         limit: s.get('limit') || 6,
-        rooms: rooms.map(({ id, topic, kind, pin, updated, state, members }) => ({
+        rooms: rooms.map(({ id, topic, kind, pin, updated, state, members, project, origin, sessions }) => ({
           id,
+          project,
+          origin,
+          session: kind === 'chat' ? sessions[members[0]] : undefined,
           topic,
           kind,
           pin,
@@ -214,7 +327,8 @@ export function web(s, dist, { load = orca.inventory, ask, shutdown } = {}) {
           .map((t) => ({ ...t, thread: s.read(t.id) })),
       }
     }
-    return e.action(op, a)
+    const files = ['create', 'post'].includes(op) && a.files ? await prepareFiles(a.files) : []
+    return e.action(op, a, { local, files })
   }
   const server = createServer(async (req, res) => {
     res.setHeader(
@@ -261,20 +375,36 @@ export function web(s, dist, { load = orca.inventory, ask, shutdown } = {}) {
         '不支持此请求',
         403,
       )
+      const op = url.slice(5),
+        cookie = remote ? '__Host-okh' : 'okh'
+      const session = hash(
+        req.headers.cookie
+          ?.split(/; */)
+          .find((x) => x.startsWith(cookie + '='))
+          ?.slice(cookie.length + 1) || '',
+      )
+      const uploads = ['post', 'create'].includes(op)
+      if (uploads) check(s.get('auth:' + session)?.expires > Date.now(), '请配对本机', 401)
       let size = 0,
         buf = []
       for await (const chunk of req) {
         size += chunk.length
-        check(size <= 200000, '数据太长', 413)
+        check(
+          size <= (uploads ? 17 * 1024 * 1024 : 200000),
+          uploads ? '附件合计不能超过 12 MB' : '数据太长',
+          413,
+        )
         buf.push(chunk)
       }
-      const a = JSON.parse(Buffer.concat(buf)),
-        op = url.slice(5)
-      const cookie = remote ? '__Host-okh' : 'okh'
+      const a = JSON.parse(Buffer.concat(buf))
       if (op === 'shutdown') {
         check(local && shutdown && s.get('stop:' + hash(line(a.token))) > Date.now(), '未授权', 403)
         s.db.prepare('DELETE FROM records WHERE k=?').run('stop:' + hash(a.token))
-        check(!busy.size && !e.running.size && !s.rooms().some((r) => r.summarizing), '仍有请求在运行', 409)
+        check(
+          !busy.size && !jobs.busy.size && !e.running.size && !s.rooms().some((r) => r.summarizing),
+          '仍有请求在运行',
+          409,
+        )
         res.once('finish', shutdown)
         return json(200, { ok: true })
       }
@@ -296,24 +426,20 @@ export function web(s, dist, { load = orca.inventory, ask, shutdown } = {}) {
         )
         return json(200, { ok: true })
       }
-      const session = hash(
-        req.headers.cookie
-          ?.split(/; */)
-          .find((x) => x.startsWith(cookie + '='))
-          ?.slice(cookie.length + 1) || '',
-      )
       check(s.get('auth:' + session)?.expires > Date.now(), '请配对本机', 401)
       if (op === 'ticket') {
         check(local, '仅限本机', 403)
         return json(200, { token: ticket(s) })
       }
-      json(200, await api(op, a, session))
+      json(200, await api(op, a, session, local))
     } catch (err) {
       json(err.status || 500, { error: err.status ? err.message : '操作失败，请检查连接或输入' })
     }
   })
+  server.once('close', jobs.close)
   return {
     server,
+    jobs,
     refresh,
     engine: e,
     setRelay: (v) => {

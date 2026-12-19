@@ -17,22 +17,17 @@ import {
   Pause,
   Play,
   Square,
-  ArrowUp,
-  AtSign,
+  Bookmark,
   FileText,
   RefreshCw,
   Pencil,
   Clock,
-  Copy,
-  Check,
   Bot,
   UserRound,
-  Inbox,
-  CheckSquare,
   ArrowDown,
   Search,
-  MessagesSquare,
-  BookOpen,
+  GitFork,
+  CircleCheck,
 } from 'lucide-react'
 import {
   time,
@@ -49,7 +44,13 @@ import {
   shown,
 } from './common'
 import { Forms } from './forms'
+import { Collaboration } from './collaboration'
+import { ProjectTree, ProjectDialog } from './projects'
+import { Composer, rememberAccess } from './composer'
+import { Files } from './files'
+import { ConfirmAccess } from './choices'
 import './style.css'
+import './chat.css'
 
 function Pair({ login, error }) {
   return (
@@ -75,19 +76,20 @@ function Pair({ login, error }) {
 const key = () => crypto.randomUUID()
 const short = () => matchMedia('(max-width: 760px)').matches
 const narrow = () => matchMedia('(max-width: 1100px)').matches
-const positions = new Map(),
-  drafts = new Map()
+const positions = new Map()
 function App() {
   const [data, setData] = useState(),
     [auth, setAuth] = useState('loading'),
     [error, setError] = useState(''),
-    [theme, setTheme] = useState(localStorage.theme || 'light')
+    [theme, setTheme] = useState(localStorage.theme || 'dark')
+  const [retryAccess, retry] = useState('')
   const [id, setId] = useState(localStorage.room || ''),
     [left, setLeft] = useState(!short()),
     [right, setRight] = useState(!narrow()),
     [modal, show] = useState(null)
   const [who, setWho] = useState('codex'),
     [models, setModels] = useState({}),
+    [efforts, setEfforts] = useState({}),
     [project, setProject] = useState(''),
     [query, search] = useState('')
   const ref = useRef(id),
@@ -185,36 +187,12 @@ function App() {
   }, [theme])
   const run = async (op, params = {}) => {
     const v = await api(op, { id: ref.current, key: key(), ...params })
-    if (op === 'create') select(v.id)
+    if ((op === 'create' || op === 'post') && 'access' in params) rememberAccess(v.id, params.access)
+    if (op === 'create' || op === 'importHistory') select(v.id)
     await load()
     return v
   }
   const act = (...args) => run(...args).catch((err) => toast(err.message))
-  const pending =
-    data?.selected?.tasks
-      ?.filter((t) => t.state === 'dispatched' || t.state === 'blocked')
-      .map((t) => t.id)
-      .join(',') || ''
-  useEffect(() => {
-    if (!pending || auth !== 'yes') return
-    let stopped = false,
-      timer
-    const poll = async () => {
-      if (!document.hidden)
-        for (const taskId of pending.split(',')) {
-          if (stopped) return
-          try {
-            await api('report', { taskId })
-          } catch {}
-        }
-      if (!stopped) timer = setTimeout(poll, 18000)
-    }
-    timer = setTimeout(poll, 5000)
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-    }
-  }, [pending, auth])
   if (auth === 'no') return <Pair login={login} error={error} />
   if (!data || data.loading)
     return (
@@ -228,11 +206,15 @@ function App() {
     show({ type, item })
     if (short()) setLeft(false)
   }
-  const fresh = (m = 'codex') => {
+  const fresh = (m = 'codex', p = '') => {
     setWho(m)
-    setProject('')
+    setProject(p)
     select('')
     search('')
+  }
+  const compose = (p) => {
+    fresh(agent(who).native && !agent(who).bot ? who : 'codex', p.id)
+    requestAnimationFrame(() => document.querySelector('.welcome textarea')?.focus())
   }
   const rooms = data.rooms.filter((t) => t.topic.toLowerCase().includes(query.trim().toLowerCase()))
   const row = (t) => (
@@ -253,15 +235,30 @@ function App() {
         {items}
       </section>
     ) : null
-  const send = async (body) => {
-    if (r) return run('post', { body })
-    return run('create', { topic: body.slice(0, 54), kind: 'chat', members: [who], project, models, body })
+  const send = async (body, options) => {
+    if (r) return run('post', { body, ...options })
+    return run('create', {
+      topic: body.slice(0, 54),
+      kind: 'chat',
+      members: [who],
+      project,
+      models,
+      efforts,
+      body,
+      ...options,
+    })
   }
   const selected = agent(who)
   const newChat = !id
   const projectName = data.projects.find((p) => p.id === r?.project)
   const status = r?.reason === 'limit' ? '已达上限' : labels[r?.status]
   const showRight = right && !!r
+  const canTeam =
+    !!projectName?.branch &&
+    !projectName.folder &&
+    r?.members.some((m) => agent(m).models) &&
+    data.agents.some((a) => a.native && a.models)
+  const runningTeam = ['running', 'summarizing'].includes(r?.collaboration?.state)
   return (
     <div className="app">
       {((short() && left) || (narrow() && showRight)) && (
@@ -293,13 +290,17 @@ function App() {
             </Button>
           </div>
           <div className="navbody">
-            {data.rooms.length > 4 && (
+            {(data.rooms.length > 4 || data.projects.length > 0) && (
               <div className="search">
                 <Search size={16} />
                 <input placeholder="搜索会话" value={query} onChange={(ev) => search(ev.target.value)} />
               </div>
             )}
             {section('置顶', rooms.filter((t) => t.pin).map(row))}
+            <ProjectTree
+              {...{ data, select, id, open, compose, run, toast, query }}
+              activeProject={r?.project || (newChat ? project : '')}
+            />
             <section>
               <h4>
                 Agent 与 Bot
@@ -319,19 +320,23 @@ function App() {
                   <span className="cut">{a.name}</span>
                 </Button>
               ))}
+              {data.desktop && !['ready', 'missing'].includes(data.desktop.code) && (
+                <Button onClick={() => open('settings')}>
+                  <Avatar id="grok-local" />
+                  <span className="cut">Grok Bot</span>
+                  <small>连接</small>
+                </Button>
+              )}
             </section>
             {section('会议', rooms.filter((t) => !t.pin && t.kind === 'meeting').map(row))}
-            {section('最近', rooms.filter((t) => !t.pin && t.kind === 'chat').map(row))}
             {section(
-              '项目',
-              data.projects
-                .filter((t) => t.main)
-                .map((p) => (
-                  <Button key={p.id} icon={Layers3} onClick={() => open('project', p)}>
-                    <span className="cut">{p.name}</span>
-                    <ChevronRight size={15} />
-                  </Button>
-                )),
+              '最近',
+              rooms
+                .filter(
+                  (t) =>
+                    !t.pin && t.kind === 'chat' && (query || !data.projects.some((p) => p.id === t.project)),
+                )
+                .map(row),
             )}
           </div>
           <footer>
@@ -349,7 +354,7 @@ function App() {
         <header>
           {!left && <Button icon={PanelLeft} title="打开侧栏" onClick={() => setLeft(true)} />}
           <h2 className="cut" title={r?.topic}>
-            {newChat ? '新对话' : r?.topic}
+            {newChat ? data.projects.find((p) => p.id === project)?.name || '新对话' : r?.topic}
           </h2>
           {meeting && (
             <span className={'badge ' + r.state}>
@@ -360,6 +365,23 @@ function App() {
           <div className="spacer" />
           {r && (
             <>
+              {canTeam && (
+                <Button
+                  icon={GitFork}
+                  className="outline"
+                  title="Orca 协同执行"
+                  onClick={() =>
+                    runningTeam
+                      ? setRight(true)
+                      : open(
+                          'collaborate',
+                          r.members.find((m) => agent(m).models),
+                        )
+                  }
+                >
+                  <span>{runningTeam ? '协作进度' : '协同执行'}</span>
+                </Button>
+              )}
               <Button icon={Pencil} className="minor" title="重命名" onClick={() => open('rename')} />
               <Button
                 icon={r.pin ? PinOff : Pin}
@@ -399,31 +421,41 @@ function App() {
               <h3>和 {selected.name} 聊聊</h3>
               <p>{selected.role || '直接提问，或邀请多个成员一起讨论。'}</p>
             </div>
+            <div className="start-pickers">
+              <select
+                aria-label="对话成员"
+                value={who}
+                onChange={(ev) => {
+                  const next = ev.target.value
+                  setWho(next)
+                  if (!agent(next).native) setProject('')
+                }}
+              >
+                {data.agents.filter(shown).map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+              {!selected.external && !selected.persona && !selected.desktop && (
+                <Project data={data} value={project} change={setProject} />
+              )}
+            </div>
             <Composer
-              key={'new' + who}
-              {...{ send, toast, agent }}
-              draftKey={'new' + who}
-              controls={
-                <>
-                  <select aria-label="对话成员" value={who} onChange={(ev) => setWho(ev.target.value)}>
-                    {data.agents.filter(shown).map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                  <Model
-                    agent={selected}
-                    value={models[who]}
-                    change={(m) => setModels({ ...models, [who]: m })}
-                  />
-                  {!selected.external && !selected.persona && (
-                    <Project data={data} value={project} change={setProject} />
-                  )}
-                </>
-              }
+              key={'new:' + who + ':' + project}
+              draftKey={'new:' + who + ':' + project}
+              {...{ send, toast, agent, data, act }}
+              a={selected}
+              project={data.projects.find((p) => p.id === project)}
+              tune={{
+                value: models[who],
+                effort: efforts[who],
+                change: (m, level) => {
+                  setModels({ ...models, [who]: m })
+                  setEfforts({ ...efforts, [who]: level })
+                },
+              }}
             />
-            {project && <small>将开启 Orca 项目对话，可以操作工作区，权限由 Orca 管理。</small>}
             <Button className="meetlink" icon={UsersRound} onClick={() => open('meeting')}>
               新会议
               <ChevronRight size={15} />
@@ -432,12 +464,56 @@ function App() {
         ) : (
           r && (
             <>
-              <Timeline key={id} {...{ r, agent }} />
+              {r.switchFrom ? (
+                <div className="origin row">
+                  <small>已切换模型设置。下次使用 Orca 时将带上最近对话，开启新会话。</small>
+                  <Button onClick={() => act('keepSession')}>撤销切换</Button>
+                </div>
+              ) : (
+                r.origin && (
+                  <div className="origin row">
+                    <small>
+                      {r.origin.source === 'codex'
+                        ? 'Codex 历史 · 续写保存在这里，原会话保持不变'
+                        : 'Orca 项目会话 · 由 Orca 管理时在原会话续写'}
+                      {r.origin.limited ? ' · 仅显示最近记录' : ''}
+                    </small>
+                    {r.origin.source === 'codex' &&
+                      data.local &&
+                      !r.active &&
+                      !r.sessions.codex &&
+                      (r.messages.at(-1)?.seq || 0) === r.origin.through && (
+                        <Button
+                          title="同步 Codex 原会话"
+                          icon={RefreshCw}
+                          onClick={async () => {
+                            const v = await act('syncHistory')
+                            if (v) toast(v.added ? '已同步 ' + v.added + ' 条消息' : '已是最新记录')
+                          }}
+                        >
+                          同步
+                        </Button>
+                      )}
+                  </div>
+                )
+              )}
+              <Timeline key={id} {...{ r, agent, act }} />
+              {r.usage?.history?.partial && !r.usage.preview && !r.active && (
+                <div className="origin">
+                  <small>
+                    上轮已节选 {r.usage.history.included} / {r.usage.history.total}{' '}
+                    条历史。可将重要消息标为重点。
+                  </small>
+                </div>
+              )}
               {r.error && (
                 <div className="notice">
                   {r.error}
-                  <Button icon={RefreshCw} onClick={() => act('resume')}>
-                    重试
+                  <Button
+                    icon={RefreshCw}
+                    onClick={() => (r.requestAccess === 'danger-full-access' ? retry(r.id) : act('resume'))}
+                  >
+                    {r.checkingDesktop || r.checkingOrca ? '读取回复' : '重试'}
                   </Button>
                   <Button onClick={() => act('stop')}>取消</Button>
                 </div>
@@ -453,7 +529,18 @@ function App() {
                 <>
                   {r.reason && !r.error && (
                     <div className="notice">
-                      {!meeting && <Button onClick={() => act('resume')}>继续回复</Button>}
+                      {!meeting && (
+                        <>
+                          <Button
+                            onClick={() =>
+                              r.requestAccess === 'danger-full-access' ? retry(r.id) : act('resume')
+                            }
+                          >
+                            继续回复
+                          </Button>
+                          <Button onClick={() => act('stop')}>取消</Button>
+                        </>
+                      )}
                       {r.reason === 'limit'
                         ? '已达轮次上限，继续可增加 ' + data.limit + ' 轮。'
                         : r.reason === 'restart'
@@ -463,10 +550,18 @@ function App() {
                   )}
                   <Composer
                     key={id}
-                    {...{ send, toast, r, agent }}
                     draftKey={id}
+                    {...{ send, toast, r, agent, act, data }}
+                    project={projectName}
+                    a={agent(r.members[0])}
+                    tune={{
+                      value: r.models[r.members[0]],
+                      effort: r.efforts?.[r.members[0]],
+                      original: !!r.sessions[r.members[0]],
+                      change: (model, effort) => act('model', { member: r.members[0], model, effort }),
+                    }}
                     controls={
-                      meeting ? (
+                      meeting && (
                         <>
                           {!r.active &&
                             !r.queue.length &&
@@ -479,17 +574,6 @@ function App() {
                           <small>
                             第 {r.round} / {r.limit} 轮
                           </small>
-                        </>
-                      ) : (
-                        <>
-                          <small className="cut">
-                            {agent(r.members[0]).name} ·{' '}
-                            {agent(r.members[0]).models?.find((m) => m.id === r.models[r.members[0]])
-                              ?.label || kind(agent(r.members[0]))}
-                          </small>
-                          {r.active && !r.project && (
-                            <Button icon={Square} title="停止回复" onClick={() => act('stop')} />
-                          )}
                         </>
                       )
                     }
@@ -549,11 +633,13 @@ function App() {
                     <div>
                       <b>{a.name}</b>
                       <small>{m === r.host ? '主持人' : kind(a)}</small>
-                      {a.models?.length > 0 && r.state !== 'closed' && !r.active && !r.sessions[m] && (
+                      {meeting && a.models?.length > 0 && r.state !== 'closed' && (
                         <Model
                           agent={a}
                           value={r.models[m]}
-                          change={(model) => act('model', { member: m, model })}
+                          disabled={!!r.active}
+                          effort={r.efforts?.[m]}
+                          change={(model, effort) => act('model', { member: m, model, effort })}
                         />
                       )}
                     </div>
@@ -586,7 +672,7 @@ function App() {
                 </Button>
               </h3>
               {r.members.some((m) => agent(m).models) && (
-                <Coordination key={r.id} {...{ r, agent, run, open, toast }} />
+                <Coordination key={r.id} {...{ r, agent, run, open, toast, canTeam, runningTeam }} />
               )}
               {!r.tasks.length && !r.plan?.length && <small>暂无关联任务</small>}
               {r.tasks.map((t) => (
@@ -610,17 +696,24 @@ function App() {
                   {t.state === 'gate' && <Button onClick={() => open('decide', t)}>处理决策</Button>}
                   {t.state === 'ready' && <Button onClick={() => open('dispatch', t)}>派发到 Orca</Button>}
                   {t.kind === 'relay' && <Button onClick={() => open('thread', t)}>任务讨论</Button>}
-                  {t.dispatchId && (
+                  {(t.dispatchId || t.requestId) && ['blocked', 'dispatched'].includes(t.state) && (
                     <div className="row">
                       <Button icon={RefreshCw} onClick={() => act('report', { taskId: t.id })}>
                         查看进度
                       </Button>
-                      {['dispatched', 'blocked'].includes(t.state) && (
+                      {t.dispatchId && ['dispatched', 'blocked'].includes(t.state) && (
                         <Button onClick={() => open('stopWorker', t)}>停止</Button>
                       )}
                     </div>
                   )}
                   {t.state === 'blocked' && <small>请到 Orca 查看权限请求</small>}
+                  {t.receipt && (
+                    <div className="receipt">
+                      <CircleCheck size={14} />
+                      {t.receipt === 'worker_done' ? '已收到 Worker 回执' : '项目对话结果已核对'}
+                    </div>
+                  )}
+                  {t.error && <div className="task-error">{t.error}</div>}
                   {t.workspace && (
                     <Button icon={Layers3} onClick={() => act('workerOpen', { taskId: t.id })}>
                       打开工作树
@@ -667,12 +760,44 @@ function App() {
           </div>
         </aside>
       )}
-      {modal && (
-        <Forms
-          key={modal.type}
-          {...{ modal, show, data, r, run, agent, theme, changeTheme: setTheme, project, select, toast }}
+      {retryAccess && retryAccess === r?.id && (
+        <ConfirmAccess
+          project={projectName?.name}
+          close={() => retry('')}
+          confirm={() => {
+            retry('')
+            act('resume', { confirmFull: true })
+          }}
         />
       )}
+      {modal &&
+        (modal.type === 'collaborate' && r ? (
+          <Collaboration
+            {...{ r, data, agent, run }}
+            leader={modal.item}
+            close={() => show(null)}
+            showDetails={() => setRight(true)}
+          />
+        ) : ['project', 'projectAdd'].includes(modal.type) ? (
+          <ProjectDialog item={modal.item} {...{ data, show, run, compose, toast }} />
+        ) : (
+          <Forms
+            key={modal.type}
+            {...{
+              modal,
+              show,
+              data,
+              r,
+              run,
+              agent,
+              theme,
+              changeTheme: setTheme,
+              project: modal.type === 'meeting' ? modal.item?.id || r?.project || project : project,
+              select,
+              toast,
+            }}
+          />
+        ))}
       {error && (
         <div className="toast" role="alert">
           {error}
@@ -681,7 +806,7 @@ function App() {
     </div>
   )
 }
-function Coordination({ r, agent, run, open, toast }) {
+function Coordination({ r, agent, run, open, toast, canTeam, runningTeam }) {
   const leaders = r.members.filter((m) => agent(m).models)
   const [leader, choose] = useState(leaders.includes(r.host) ? r.host : leaders[0])
   const [working, set] = useState('')
@@ -705,7 +830,7 @@ function Coordination({ r, agent, run, open, toast }) {
             </option>
           ))}
         </select>
-        <Button disabled={!!working} onClick={() => go('plan')}>
+        <Button disabled={!!working || runningTeam} onClick={() => go('plan')}>
           {working === 'plan' ? '拆分中…' : '拆分任务'}
         </Button>
         {r.tasks.some((t) => t.result) && (
@@ -714,6 +839,39 @@ function Coordination({ r, agent, run, open, toast }) {
           </Button>
         )}
       </div>
+      {canTeam && !runningTeam && (
+        <Button
+          icon={GitFork}
+          className="team-start"
+          disabled={!!working}
+          onClick={() => open('collaborate', leader)}
+        >
+          {r.plan?.filter((d) => !r.tasks.some((t) => t.draft === d.id)).length > 1
+            ? '确认分工并执行'
+            : '协同执行'}
+        </Button>
+      )}
+      {r.collaboration && (
+        <div className="batch-progress">
+          <div className="row">
+            <b>Orca 协作</b>
+            <small>{labels[r.collaboration.state]}</small>
+          </div>
+          <div className="task-lines">
+            {r.collaboration.tasks.map((id) => {
+              const t = r.tasks.find((t) => t.id === id)
+              return <span key={id} className={t?.state} title={t?.title + ' · ' + labels[t?.state]} />
+            })}
+          </div>
+          <small>
+            {r.collaboration.error ||
+              r.tasks.filter((t) => t.batch === r.batch && t.state === 'completed').length +
+                ' / ' +
+                r.collaboration.tasks.length +
+                ' 项已完成'}
+          </small>
+        </div>
+      )}
       {r.plan
         ?.filter((d) => !r.tasks.some((t) => t.draft === d.id))
         .map((d) => (
@@ -736,7 +894,7 @@ function Coordination({ r, agent, run, open, toast }) {
     </div>
   )
 }
-function Timeline({ r, agent }) {
+function Timeline({ r, agent, act }) {
   const ref = useRef(),
     [down, set] = useState(false)
   const remember = () => {
@@ -751,30 +909,58 @@ function Timeline({ r, agent }) {
     el.scrollTop = last < 0 ? el.scrollHeight : last
     remember()
   }, [r.messages.length, r.partial, r.summary, r.active])
+  useLayoutEffect(() => {
+    const el = ref.current
+    const observer = new ResizeObserver(() => {
+      if (positions.get(r.id) === -1) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(el)
+    observer.observe(el.firstElementChild)
+    return () => observer.disconnect()
+  }, [r.id])
   return (
     <div className="timeline" ref={ref} onScroll={remember}>
       <div className="stream">
-        {r.messages.map((m) => (
-          <div className="message" key={m.seq}>
-            <Avatar id={m.author} />
-            <div>
-              <div className="byline">
-                <b>{agent(m.author).name}</b>
-                <small>
-                  {m.author === r.host ? '主持人' : kind(agent(m.author))} · {time(m.at)}
-                </small>
-                <Clipboard body={m.body} />
+        {r.messages.map((m) => {
+          const mine = m.author === 'me',
+            group = r.kind === 'meeting'
+          const marked = r.contextPins?.includes(m.seq)
+          return (
+            <div className={'message ' + (mine ? 'mine' : 'answer') + (group ? ' group' : '')} key={m.seq}>
+              {group && !mine && <Avatar id={m.author} />}
+              <div className="message-content">
+                {group && !mine && (
+                  <div className="speaker">
+                    <b>{agent(m.author).name}</b>
+                    <small>{m.author === r.host ? '主持人' : kind(agent(m.author))}</small>
+                  </div>
+                )}
+                <div className="message-body">
+                  <Files room={r.id} files={m.files} />
+                  {mine ? <div className="user-text">{m.body}</div> : <Rich body={m.body} />}
+                </div>
+                <div className={'byline' + (marked ? ' marked' : '')}>
+                  <small>{time(m.at)}</small>
+                  <Clipboard body={m.body} />
+                  {!group && (
+                    <Button
+                      icon={Bookmark}
+                      aria-pressed={!!marked}
+                      title={marked ? '取消重点' : '标记为上下文重点'}
+                      onClick={() => act('contextPin', { seq: m.seq })}
+                    />
+                  )}
+                </div>
               </div>
-              <Rich body={m.body} />
             </div>
-          </div>
-        ))}
+          )
+        })}
         {r.active && (
-          <div className="message">
-            <Avatar id={r.active} />
+          <div className="message answer">
+            {r.kind === 'meeting' && <Avatar id={r.active} />}
             <div>
-              <b>{agent(r.active).name}</b>
-              <small className="typing"> 正在回复…</small>
+              {r.kind === 'meeting' && <b>{agent(r.active).name}</b>}
+              {!r.partial && <small className="typing"> 正在回复…</small>}
               <Rich body={r.partial || ''} />
             </div>
           </div>
@@ -796,91 +982,6 @@ function Timeline({ r, agent }) {
               ref.current.scrollTop = ref.current.scrollHeight
             }}
           />
-        )}
-      </div>
-    </div>
-  )
-}
-function Composer({ send, toast, controls, r, agent, draftKey }) {
-  const [text, update] = useState(drafts.get(draftKey) || ''),
-    [open, set] = useState(false),
-    [busy, lock] = useState(false)
-  const ref = useRef()
-  const meeting = r?.kind === 'meeting'
-  const change = (v) => {
-    update(v)
-    drafts.set(draftKey, v)
-  }
-  useLayoutEffect(() => {
-    const el = ref.current
-    el.style.height = 'auto'
-    el.style.height = Math.min(180, el.scrollHeight) + 'px'
-  }, [text])
-  const submit = async () => {
-    if (!text.trim() || busy) return
-    lock(true)
-    try {
-      await send(text.trim())
-      change('')
-      set(false)
-    } catch (e) {
-      toast(e.message)
-    } finally {
-      lock(false)
-      ref.current?.focus()
-    }
-  }
-  return (
-    <div className="compose">
-      <div className="box">
-        <textarea
-          aria-label="消息"
-          ref={ref}
-          placeholder={meeting ? '参与讨论，输入 @ 点名成员' : '输入消息…'}
-          rows={r ? 1 : 3}
-          value={text}
-          readOnly={busy}
-          onChange={(ev) => {
-            change(ev.target.value)
-            set(meeting && ev.target.value.endsWith('@'))
-          }}
-          onKeyDown={(ev) => {
-            if (ev.key === 'Escape') set(false)
-            if (!ev.nativeEvent.isComposing && ev.key === 'Enter' && !ev.shiftKey) {
-              ev.preventDefault()
-              submit()
-            }
-          }}
-        />
-        <div className="tools">
-          {meeting && (
-            <Button icon={AtSign} className="outline" title="点名成员" onClick={() => set(!open)} />
-          )}
-          {controls}
-          <Button
-            className="send"
-            icon={ArrowUp}
-            title="发送"
-            disabled={!text.trim() || busy}
-            onClick={submit}
-          />
-        </div>
-        {open && (
-          <div className="mentions">
-            {r.members.map((id) => (
-              <Button
-                key={id}
-                onClick={() => {
-                  change(text.replace(/@$/, '') + '@' + agent(id).name + ' ')
-                  set(false)
-                  ref.current.focus()
-                }}
-              >
-                <Avatar id={id} />
-                {agent(id).name}
-              </Button>
-            ))}
-          </div>
         )}
       </div>
     </div>
