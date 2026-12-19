@@ -715,3 +715,91 @@ nav .actions > button.new:hover {
   border: 0;
   box-shadow: none;
 }
+
+.team-changes {
+  display: block;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--raise);
+  font-size: 13px;
+}
+small.team-changes {
+  color: var(--muted);
+}
+.team-changes summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--secondary);
+}
+.team-changes ul {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  max-height: 180px;
+  overflow: auto;
+}
+.team-changes li {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.team-changes code {
+  width: 22px;
+  flex: none;
+  color: var(--accent);
+}
+.team-changes pre {
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  max-height: 160px;
+  overflow: auto;
+  background: var(--soft);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.tree-note {
+  margin-left: 26px;
+}
+.tree-warning {
+  display: flex;
+  gap: 10px;
+  margin: 4px 0 0 26px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--amber), transparent 88%);
+  border: 1px solid color-mix(in srgb, var(--amber), transparent 60%);
+}
+.tree-warning > svg {
+  color: var(--amber);
+  margin-top: 2px;
+}
+.tree-warning > div {
+  display: grid;
+  gap: 4px;
+}
+
+.team-tasks {
+  display: grid;
+  gap: 8px;
+}
+.team-tasks .team-steps {
+  flex-direction: column;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: none;
+  overflow: visible;
+}
+.team-tasks .team-steps li {
+  max-width: none;
+  border-radius: 10px;
+}
+.team-tasks .team-steps li span {
+  flex: 1;
+}

@@ -54,7 +54,7 @@ import {
 } from './common'
 import { Phone } from './phone'
 import { BrandMark } from './brand'
-import { MemberPicker, TeamBar, TeamPlan } from './team'
+import { MemberPicker, TeamBar, TeamPlan, TeamTasks } from './team'
 import { Forms } from './forms'
 import { Collaboration, Planning } from './collaboration'
 import { ProjectTree, ProjectDialog } from './projects'
@@ -1025,6 +1025,12 @@ function App() {
                   <small>等待 Claude Desktop。请在 Claude Desktop 中让它查看这场会议。</small>
                 )}
               </section>
+              {r.group && (
+                <section>
+                  <h3>团队任务</h3>
+                  <TeamTasks {...{ r, agent }} />
+                </section>
+              )}
               <section>
                 <h3>
                   关联任务

@@ -1,7 +1,8 @@
 import { chromium } from 'playwright'
 import { web, ticket } from '../server/web.mjs'
 import { database } from '../server/store.mjs'
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { strict as assert } from 'node:assert'
@@ -9,6 +10,11 @@ import { setTimeout as wait } from 'node:timers/promises'
 const folder = mkdtempSync(join(tmpdir(), 'okh-team-'))
 const path = join(folder, 'notes')
 mkdirSync(path)
+const git = (...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: path })
+git('init', '-q')
+writeFileSync(join(path, 'README.md'), '# Notes\n')
+git('add', '.')
+git('commit', '-qm', 'init')
 const s = database(folder)
 const calls = []
 const inv = {
@@ -32,6 +38,7 @@ const app = web(s, resolve('dist'), {
       ])
     if (prompt.includes('你的任务：') || prompt.includes('你负责验收')) {
       calls.push([id, options.sandbox])
+      if (options.sandbox === 'workspace-write') writeFileSync(join(options.cwd, 'store.js'), 'export {}\n')
       if (!prompt.includes('你的任务：'))
         return '### 验收\n- 离线保存：已完成，`npm test` 12 项通过。\n- 冲突审查：给出 3 个边界情况，建议补测试。'
       return id === 'codex'
@@ -72,6 +79,8 @@ try {
   await p.getByText('允许 Codex 修改项目文件').click()
   assert.ok(await start.isDisabled())
   await p.getByText(/我确认允许 Codex 修改/).click()
+  await p.getByText('正在检查项目工作区…').waitFor({ state: 'detached' })
+  assert.equal(await p.locator('.tree-warning').count(), 0)
   await snap(p, 'team-plan')
   await start.click()
   await p.getByText('团队已完成分工').waitFor()
@@ -82,9 +91,12 @@ try {
   ])
   await p.locator('.speaker', { hasText: '执行 · 实现离线保存' }).waitFor()
   await p.locator('.speaker', { hasText: '验收' }).first().waitFor()
+  await p.locator('.team-bar .team-changes', { hasText: '1 处未提交的改动' }).click()
+  await p.locator('.team-bar .team-changes li', { hasText: 'store.js' }).waitFor()
+  await p.locator('aside .team-tasks').getByText('实现离线保存').waitFor()
   await snap(p, 'team-done')
   assert.deepEqual(errors, [])
-  console.log('Home group, discussion, plan split, write confirmation, ordered work and verification passed')
+  console.log('Home group, discussion, plan split, worktree check, write confirmation, ordered work, change summary and verification passed')
 } finally {
   await browser.close()
   app.server.close()

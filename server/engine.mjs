@@ -11,8 +11,15 @@ import { answer } from './local.mjs'
 import { base, botChat, nativeChat } from './orca.mjs'
 import { check, external, line, closeRoom, uid } from './store.mjs'
 import { notify } from './relay.mjs'
+import { worktreeChanges } from './branches.mjs'
 
-export function engine(s, getInventory, ask = answer, sendDesktop = desktopChat(s)) {
+export function engine(
+  s,
+  getInventory,
+  ask = answer,
+  sendDesktop = desktopChat(s),
+  inspectChanges = worktreeChanges,
+) {
   const running = new Map(),
     partials = new Map(),
     meters = new Map(),
@@ -250,7 +257,15 @@ export function engine(s, getInventory, ask = answer, sendDesktop = desktopChat(
       return { id: uid(), title: line(t.title), spec: line(t.spec, 5000), target: t.target, state: 'queued' }
     })
     const lead = r.members.includes(a.lead) ? a.lead : r.members[0]
-    r.work = { access, lead, verify: a.verify !== false, tasks, state: 'running', started: Date.now() }
+    r.work = {
+      access,
+      lead,
+      verify: a.verify !== false,
+      tasks,
+      state: 'running',
+      started: Date.now(),
+      baseline: Number.isInteger(a.baseline) && a.baseline > 0 ? a.baseline : 0,
+    }
     r.phase = 'work'
     r.review = false
     r.groupIssues = {}
@@ -288,9 +303,16 @@ export function engine(s, getInventory, ask = answer, sendDesktop = desktopChat(
       plan.slice(0, 12000) +
       '\n</方案>\n' +
       (reports ? '<已完成的分工>\n' + reports + '\n</已完成的分工>\n' : '')
+    const changed = r.work.changes?.count
+      ? '<当前未提交的改动>\n' +
+        r.work.changes.files.map((f) => f.state + ' ' + f.path).join('\n') +
+        (r.work.changes.count > r.work.changes.files.length ? '\n……共 ' + r.work.changes.count + ' 项' : '') +
+        '\n</当前未提交的改动>\n'
+      : ''
     if (!task)
       return (
         head +
+        changed +
         '你负责验收。对照方案和各成员的汇报，查看项目当前状态（可以用 git status、git diff 等只读命令，或运行不修改文件的检查），逐项说明是否完成、发现的问题和建议的下一步。本轮只读，不要修改文件。用中文 Markdown，简洁。'
       )
     return (
@@ -323,7 +345,7 @@ export function engine(s, getInventory, ask = answer, sendDesktop = desktopChat(
     const provider = agent(a?.provider)?.provider || a?.provider || id
     const meter = turnMeter({ via: a?.name, model: r.models[id], onUpdate: () => activity(r, id, meter) })
     const write = !!task && r.work.access === 'workspace-write' && writer(id)
-    let response, issue
+    let response, issue, cwd, changes
     try {
       check(task || verifying, '没有待执行的任务')
       check(groupMember(id), '成员未连接')
@@ -334,7 +356,7 @@ export function engine(s, getInventory, ask = answer, sendDesktop = desktopChat(
         )
       const workspace = project(r.project)
       check(workspace?.path, '项目已离线，请刷新')
-      const cwd = await verifyProject(s, workspace)
+      cwd = await verifyProject(s, workspace)
       const input = workPrompt(r, id, task, write)
       meter.prompt(input)
       response = (
@@ -355,6 +377,8 @@ export function engine(s, getInventory, ask = answer, sendDesktop = desktopChat(
     } catch (e) {
       issue = e.status ? e.message : '执行失败，请检查模型、登录、额度或项目权限'
     }
+    if (cwd && r.work.access === 'workspace-write' && !signal.aborted)
+      changes = await inspectChanges(cwd).catch(() => null)
     const observed = recordTurn(s, r, meter, response, id, {
       signal,
       failed: issue,
@@ -366,6 +390,7 @@ export function engine(s, getInventory, ask = answer, sendDesktop = desktopChat(
       if (now.turn !== r.turn || !now.responding?.includes(id) || now.state !== 'open' || !now.work) return
       now.responding = []
       now.active = null
+      if (changes) now.work.changes = { ...changes, at: Date.now() }
       const t = task && now.work.tasks.find((t) => t.id === task.id)
       if (issue) {
         now.groupIssues = { ...now.groupIssues, [id]: issue }

@@ -726,3 +726,73 @@ test('team work runs confirmed tasks in order, lets only Codex write after confi
   assert.equal(failed.phase, undefined)
   assert.ok(failed.groupIssues.antigravity)
 })
+test('writing team work checks the Git worktree first and records what changed', async (t) => {
+  const { execFileSync } = await import('node:child_process')
+  const { web, ticket } = await import('../server/web.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'harness-team-git-'))
+  const repo = join(root, 'repo')
+  mkdirSync(repo)
+  const git = (...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: repo })
+  git('init', '-q')
+  writeFileSync(join(repo, 'a.txt'), 'one\n')
+  git('add', '.')
+  git('commit', '-qm', 'init')
+  const s = database(root)
+  const inv = {
+    online: true,
+    agents: ['codex', 'antigravity'].map((id) => ({ id, name: id, model: 'a', models: [{ id: 'a' }] })),
+    projects: [{ id: 'p', path: repo, name: 'repo' }],
+  }
+  const app = web(s, '.', {
+    load: async () => inv,
+    ask: async (id, prompt, _m, _s, _d, _l, _e, options) => {
+      if (prompt.includes('你的任务：') && options.sandbox === 'workspace-write')
+        writeFileSync(join(options.cwd, 'b.txt'), 'new\n')
+      return 'done'
+    },
+  })
+  await app.refresh()
+  await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok))
+  t.after(async () => {
+    app.server.close()
+    for (let i = 0; i < 150 && app.engine.running.size; i++) await delay(10)
+    s.db.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const url = 'http://127.0.0.1:' + app.server.address().port
+  let cookie = ''
+  const call = async (op, body) => {
+    const r = await fetch(url + '/api/' + op, {
+      method: 'POST',
+      headers: { cookie, 'Content-Type': 'application/json', 'X-OKH': '1' },
+      body: JSON.stringify(body),
+    })
+    return { status: r.status, body: await r.json(), headers: r.headers }
+  }
+  cookie = (await call('pair', { token: ticket(s) })).headers.get('set-cookie').split(';')[0]
+  const created = await call('create', { kind: 'meeting', group: true, members: ['codex', 'antigravity'], project: 'p' })
+  assert.equal(created.status, 200, JSON.stringify(created.body))
+  const { id } = created.body
+  assert.deepEqual((await call('teamCheck', { id })).body, { git: true, count: 0, files: [], stat: '' })
+  writeFileSync(join(repo, 'a.txt'), 'two\n')
+  const before = (await call('teamCheck', { id })).body
+  assert.equal(before.count, 1)
+  assert.match(before.stat, /a\.txt/)
+  const run = { id, tasks: [{ title: 'Edit', spec: 'x', target: 'codex' }], access: 'workspace-write', confirmWrite: true, verify: false }
+  const refused = await call('teamRun', { ...run, key: 'k1' })
+  assert.equal(refused.status, 409)
+  assert.match(refused.body.error, /1 处未提交/)
+  // A read-only run never needs a clean tree.
+  assert.equal((await call('teamRun', { ...run, access: 'read-only', key: 'k2' })).status, 200)
+  for (let i = 0; i < 150 && app.engine.running.size; i++) await delay(10)
+  assert.equal(s.room(id).work.changes, undefined)
+  assert.equal((await call('teamRun', { ...run, allowDirty: true, key: 'k3' })).status, 200)
+  for (let i = 0; i < 150 && app.engine.running.size; i++) await delay(10)
+  const work = s.room(id).work
+  assert.equal(work.state, 'done')
+  assert.equal(work.baseline, 1)
+  assert.deepEqual(
+    work.changes.files.map((f) => f.path).sort(),
+    ['a.txt', 'b.txt'],
+  )
+})

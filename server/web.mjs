@@ -32,7 +32,7 @@ import {
   syncHistory,
 } from './projects.mjs'
 import { projectPreview } from './preview.mjs'
-import { branches, switchBranch } from './branches.mjs'
+import { branches, switchBranch, worktreeChanges } from './branches.mjs'
 import { prepareFiles, readFile } from './files.mjs'
 import { tool } from './relay.mjs'
 export function ticket(s) {
@@ -62,6 +62,7 @@ export function web(
     configureOrca,
     checkCode = probeCode,
     memory = localMemory(),
+    inspectChanges = worktreeChanges,
   } = {},
 ) {
   let relayOnline = false,
@@ -91,7 +92,7 @@ export function web(
     loading = false
     epoch = uid()
   }
-  const e = engine(s, () => inv, ask, sendDesktop)
+  const e = engine(s, () => inv, ask, sendDesktop, inspectChanges)
   const phone = phones(s, dist, e, follow, mobile)
   const jobs = collaboration(s, e)
   const usageApi = dashboard(s, measurements)
@@ -529,6 +530,21 @@ export function web(
         model,
         effort: e.reasoning(provider, model, a.effort),
       })
+    }
+    if (op === 'teamCheck' || (op === 'teamRun' && a.access === 'workspace-write')) {
+      check(local, '请在本机让团队开工', 403)
+      const r = s.room(a.id)
+      const p = e.project(r.project)
+      check(r.group && p?.path, '请先给群聊关联一个本机项目')
+      const state = await inspectChanges(await verifyProject(s, p))
+      if (op === 'teamCheck') return state
+      check(state.git || a.allowDirty === true, '这个项目不是 Git 仓库，改动无法用 git 检查或撤销。请确认后再开工', 409)
+      check(
+        !state.count || a.allowDirty === true,
+        '项目里已有 ' + state.count + ' 处未提交的改动，团队的修改会和它们混在一起。请先提交或暂存，或确认后再开工',
+        409,
+      )
+      a.baseline = state.count
     }
     if (op === 'collaborate') return jobs.batch(a)
     if (op === 'coordinate')

@@ -117,3 +117,21 @@ export async function switchBranch(s, p, args, idle = () => true) {
   check(updated.current === args.name, '分支状态已变化，请重新检查', 409)
   return updated
 }
+// What a team run may have touched: uncommitted paths under the project folder
+// and a short diff stat against HEAD. Never reads file contents.
+export async function worktreeChanges(cwd) {
+  const root = await git(cwd, 'rev-parse', '--show-toplevel').catch(() => null)
+  if (!root) return { git: false, count: 0, files: [] }
+  const rows = (await git(cwd, 'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--', '.')).split(
+    '\0',
+  )
+  const files = []
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    if (!row) continue
+    files.push({ state: row.slice(0, 2).trim() || '?', path: row.slice(3) })
+    if (/^[RC]/.test(row)) i++ // -z puts the original path of a rename in the next field
+  }
+  const stat = files.length ? await git(cwd, 'diff', '--stat=96', 'HEAD', '--', '.').catch(() => '') : ''
+  return { git: true, count: files.length, files: files.slice(0, 40), stat: stat.slice(-4000) }
+}

@@ -1,6 +1,7 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   Check,
+  FileDiff,
   CircleDashed,
   LoaderCircle,
   Minus,
@@ -123,6 +124,32 @@ function Steps({ work, agent, verifying }) {
   )
 }
 
+function Changes({ work }) {
+  const c = work.changes
+  if (work.access !== 'workspace-write' || !c) return null
+  if (!c.git) return <small className="team-changes">不是 Git 仓库，无法列出改动</small>
+  if (!c.count) return <small className="team-changes">项目里没有未提交的改动</small>
+  return (
+    <details className="team-changes">
+      <summary>
+        <FileDiff size={14} />
+        {c.count} 处未提交的改动
+        {work.baseline ? '（其中约 ' + work.baseline + ' 处开工前就有）' : ''}
+      </summary>
+      <ul>
+        {c.files.map((f) => (
+          <li key={f.path}>
+            <code>{f.state}</code>
+            <span className="cut">{f.path}</span>
+          </li>
+        ))}
+        {c.count > c.files.length && <li>……共 {c.count} 项</li>}
+      </ul>
+      {c.stat && <pre>{c.stat}</pre>}
+      <small>用 git diff 查看细节；要全部撤销可用 git stash -u（含新文件）。</small>
+    </details>
+  )
+}
 export function TeamBar({ r, data, agent, act, plan }) {
   const work = r.work
   const linked = data.projects.find((p) => p.id === r.project)
@@ -140,6 +167,7 @@ export function TeamBar({ r, data, agent, act, plan }) {
           </small>
         </div>
         <Steps work={work} agent={agent} verifying={r.phase === 'verify'} />
+        <Changes work={work} />
       </div>
     )
   if (r.active || r.queue?.length) return null
@@ -165,6 +193,7 @@ export function TeamBar({ r, data, agent, act, plan }) {
           </Button>
         </div>
         {work.state !== 'done' && <Steps work={work} agent={agent} />}
+        <Changes work={work} />
       </div>
     )
   }
@@ -202,8 +231,18 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
   const [write, setWrite] = useState(false)
   const [confirmed, confirm] = useState(false)
   const [verify, setVerify] = useState(true)
+  const [tree, setTree] = useState(null)
+  const [dirtyOk, allowDirty] = useState(false)
   const project = data.projects.find((p) => p.id === r.project)
   const writers = (tasks || []).some((t) => canWrite(agent, t.target))
+  const writing = write && writers
+  useEffect(() => {
+    if (!writing || tree) return
+    run('teamCheck')
+      .then(setTree)
+      .catch((err) => setError(err.message))
+  }, [writing])
+  const risky = writing && tree && (!tree.git || tree.count > 0)
   async function split() {
     setBusy('plan')
     setError('')
@@ -223,8 +262,9 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
     try {
       await run('teamRun', {
         tasks: tasks.map((t) => ({ ...t, title: t.title.trim(), spec: t.spec.trim() || t.title.trim() })),
-        access: write && writers ? 'workspace-write' : 'read-only',
-        confirmWrite: write && writers && confirmed,
+        access: writing ? 'workspace-write' : 'read-only',
+        confirmWrite: writing && confirmed,
+        allowDirty: writing && dirtyOk,
         lead,
         verify,
       })
@@ -332,11 +372,33 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
                   </small>
                 </span>
               </label>
-              {write && writers && (
+              {writing && (
                 <label className="check confirm-write">
                   <input type="checkbox" checked={confirmed} onChange={(ev) => confirm(ev.target.checked)} />
                   我确认允许 Codex 修改「{project?.name}」里的文件
                 </label>
+              )}
+              {writing && !tree && <small className="tree-note">正在检查项目工作区…</small>}
+              {risky && (
+                <div className="tree-warning">
+                  <TriangleAlert size={16} />
+                  <div>
+                    <b>
+                      {tree.git
+                        ? '项目里已有 ' + tree.count + ' 处未提交的改动'
+                        : '这个项目不是 Git 仓库'}
+                    </b>
+                    <small>
+                      {tree.git
+                        ? '团队的修改会和它们混在一起，事后不好区分。建议先提交或 git stash。'
+                        : '改动无法用 git 检查或撤销，建议先初始化 Git 并提交一次。'}
+                    </small>
+                    <label className="check">
+                      <input type="checkbox" checked={dirtyOk} onChange={(ev) => allowDirty(ev.target.checked)} />
+                      我知道，仍然开工
+                    </label>
+                  </div>
+                </div>
               )}
             </fieldset>
             <div className="row plan-verify">
@@ -367,7 +429,7 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
           {tasks && (
             <button
               className="primary"
-              disabled={!valid || !!busy || (write && writers && !confirmed)}
+              disabled={!valid || !!busy || (writing && (!confirmed || !tree || (risky && !dirtyOk)))}
               type="submit"
             >
               {busy === 'run' ? '正在开始…' : '开始执行'}
@@ -379,6 +441,22 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
   )
 }
 
+// Details pane: the latest run, kept after the bar above the composer is gone.
+export function TeamTasks({ r, agent }) {
+  const work = r.work
+  if (!work) return <small>讨论出方案后，用「让团队开工」把任务分给成员。</small>
+  return (
+    <div className="team-tasks">
+      <small>
+        {{ running: '执行中', done: '已完成', failed: '执行中断', stopped: '已停止' }[work.state]} ·{' '}
+        {work.access === 'workspace-write' ? 'Codex 可改文件' : '只读'} ·{' '}
+        {new Date(work.started).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+      </small>
+      <Steps work={work} agent={agent} verifying={r.phase === 'verify'} />
+      <Changes work={work} />
+    </div>
+  )
+}
 export function TeamAvatars({ ids }) {
   return (
     <span className="team-avatars">
