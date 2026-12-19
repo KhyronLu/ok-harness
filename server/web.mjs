@@ -356,6 +356,7 @@ export function web(
         'collaborate',
         'coordinate',
         'teamRun',
+        'teamTask',
         'task',
         'decide',
       ].includes(op)

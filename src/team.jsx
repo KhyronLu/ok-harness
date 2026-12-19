@@ -7,7 +7,10 @@ import {
   Minus,
   Plus,
   Rocket,
+  RotateCcw,
   ShieldCheck,
+  SkipForward,
+  Square,
   Trash2,
   TriangleAlert,
   UserRound,
@@ -100,24 +103,61 @@ const icons = {
 }
 const stateText = { queued: '等待', running: '执行中', done: '完成', failed: '失败', skipped: '未执行' }
 
-function Steps({ work, agent, verifying }) {
+// `steer` is given only while the run is live: skip a task that has not
+// finished, or run the current one again so it sees the latest notes.
+function Steps({ work, agent, verifying, steer }) {
+  const verified = work.state === 'done' && work.tasks.some((t) => t.state === 'done') && !work.verifySkipped
   return (
     <ol className="team-steps">
       {work.tasks.map((t) => {
         const Icon = icons[t.state]
         return (
-          <li key={t.id} className={t.state} title={t.title + ' · ' + agent(t.target).name + ' · ' + stateText[t.state]}>
+          <li
+            key={t.id}
+            className={t.state}
+            title={t.title + ' · ' + agent(t.target).name + ' · ' + (t.skipped ? '已跳过' : stateText[t.state])}
+          >
             <Icon size={14} />
             <span className="cut">{t.title}</span>
             <small>{agent(t.target).name}</small>
+            {steer && t.state === 'running' && (
+              <button
+                className="step-action"
+                aria-label={'带上补充重做「' + t.title + '」'}
+                title="停下当前这次，带上最新的补充说明重做（已改的文件不会回滚）"
+                onClick={() => steer(t.id, 'redo')}
+              >
+                <RotateCcw size={13} />
+              </button>
+            )}
+            {steer && ['running', 'queued'].includes(t.state) && (
+              <button
+                className="step-action"
+                aria-label={'跳过「' + t.title + '」'}
+                title={t.state === 'running' ? '停下并跳过这项（已改的文件不会回滚）' : '跳过这项'}
+                onClick={() => steer(t.id, 'skip')}
+              >
+                <SkipForward size={13} />
+              </button>
+            )}
           </li>
         )
       })}
       {work.verify && (
-        <li className={verifying ? 'running' : work.state === 'done' ? 'done' : 'queued'}>
-          {verifying ? <LoaderCircle size={14} /> : work.state === 'done' ? <Check size={14} /> : <ShieldCheck size={14} />}
+        <li className={verifying ? 'running' : verified ? 'done' : 'queued'}>
+          {verifying ? <LoaderCircle size={14} /> : verified ? <Check size={14} /> : <ShieldCheck size={14} />}
           <span>验收</span>
           <small>{agent(work.lead).name}</small>
+          {steer && verifying && (
+            <button
+              className="step-action"
+              aria-label="跳过验收"
+              title="跳过验收，直接结束"
+              onClick={() => steer('verify', 'skip')}
+            >
+              <SkipForward size={13} />
+            </button>
+          )}
         </li>
       )}
     </ol>
@@ -164,9 +204,19 @@ export function TeamBar({ r, data, agent, act, plan }) {
           <small>
             {work.tasks.filter((t) => t.state === 'done').length} / {work.tasks.length}
             {work.access === 'workspace-write' ? ' · Codex 可改文件' : ' · 只读'}
+            {work.notes?.length ? ' · ' + work.notes.length + ' 条补充说明' : ''}
           </small>
+          <span className="spacer" />
+          <Button className="outline" icon={Square} onClick={() => act('stop')}>
+            停止
+          </Button>
         </div>
-        <Steps work={work} agent={agent} verifying={r.phase === 'verify'} />
+        <Steps
+          work={work}
+          agent={agent}
+          verifying={r.phase === 'verify'}
+          steer={(task, op) => act('teamTask', { task, op })}
+        />
         <Changes work={work} />
       </div>
     )

@@ -17,6 +17,8 @@ git('add', '.')
 git('commit', '-qm', 'init')
 const s = database(folder)
 const calls = []
+const prompts = []
+let hold = null // while set, task calls wait until released or aborted
 const inv = {
   online: true,
   projects: [{ id: 'p', main: true, name: 'Notes', branch: 'main', repo: 'notes', path }],
@@ -29,8 +31,15 @@ const inv = {
 }
 const app = web(s, resolve('dist'), {
   load: async () => inv,
-  ask: async (id, prompt, _m, _s, _d, _l, _e, options = {}) => {
+  ask: async (id, prompt, _m, signal, _d, _l, _e, options = {}) => {
     await wait(120)
+    if (hold && prompt.includes('你的任务：')) {
+      prompts.push([id, prompt])
+      await new Promise((ok, no) => {
+        hold.push(ok)
+        signal?.addEventListener('abort', () => no(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+      })
+    }
     if (prompt.includes('仅返回 JSON 数组'))
       return JSON.stringify([
         { title: '实现离线保存', spec: '断网也能保存', target: 'codex' },
@@ -95,8 +104,42 @@ try {
   await p.locator('.team-bar .team-changes li', { hasText: 'store.js' }).waitFor()
   await p.locator('aside .team-tasks').getByText('实现离线保存').waitFor()
   await snap(p, 'team-done')
+
+  // A second, read-only run steered while it works: a note, a skip, a redo.
+  hold = []
+  calls.length = 0
+  await p.getByRole('button', { name: '新一轮分工' }).click()
+  await p.getByRole('button', { name: '拆分任务' }).click()
+  await p.getByLabel('任务 2 负责人').waitFor()
+  await p.getByRole('button', { name: '开始执行' }).click()
+  await p.getByText('团队执行中').waitFor()
+  await p.getByRole('button', { name: '带上补充重做「实现离线保存」' }).waitFor()
+  const box = p.locator('.box textarea')
+  assert.match(await box.getAttribute('placeholder'), /补充说明/)
+  await box.fill('记得给离线队列补测试')
+  await box.press('Enter')
+  await p.locator('.note-tag').waitFor()
+  await p.getByText('1 条补充说明').waitFor()
+  await p.getByRole('button', { name: '跳过「审查边界」' }).click()
+  await p.locator('.team-bar .team-steps li.skipped', { hasText: '审查边界' }).waitFor()
+  await p.locator('.team-bar .team-steps li.running').hover()
+  await snap(p, 'team-steer')
+  assert.equal(prompts.length, 1)
+  assert.doesNotMatch(prompts[0][1], /用户补充/)
+  await p.getByRole('button', { name: '带上补充重做「实现离线保存」' }).click()
+  for (let i = 0; i < 100 && prompts.length < 2; i++) await wait(30)
+  assert.equal(prompts[1][0], 'codex')
+  assert.match(prompts[1][1], /<用户补充>\n记得给离线队列补测试/)
+  const release = hold
+  hold = null
+  release.forEach((ok) => ok())
+  await p.getByText('团队已完成分工').waitFor()
+  assert.deepEqual(calls, [
+    ['codex', 'read-only'],
+    ['codex', 'read-only'],
+  ])
   assert.deepEqual(errors, [])
-  console.log('Home group, discussion, plan split, worktree check, write confirmation, ordered work, change summary and verification passed')
+  console.log('Home group, discussion, plan split, worktree check, write confirmation, ordered work, change summary, verification, notes, skip and redo passed')
 } finally {
   await browser.close()
   app.server.close()

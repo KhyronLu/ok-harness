@@ -2,7 +2,7 @@
 // from this list. Tool input/output, environment, process IDs and thoughts
 // are not progress messages. Only known command tokens may cross the boundary.
 const executables = new Set(
-  'git npm npx yarn pnpm bun node deno python python3 pip pip3 uv cargo rustc go swift swiftc xcodebuild xcrun clang gcc make cmake ninja adb ffmpeg magick convert ruby java gradle docker curl wget ssh scp rsync open cat head tail rg grep find fd sed awk ls pwd du wc cut tr sort uniq diff cmp file stat jq plutil xxd ps printf echo test mkdir touch mv cp rm cd bash sh zsh fish env which whoami uname date pytest vitest eslint prettier tsc vite codesign orca basic-memory gh findmnt pwd realpath otool strings scp rsync identify convert tree sips plutil exiftool ffprobe ssh-add brew softwareupdate caffeinate uname clang++ xargs'.split(
+  'git npm npx yarn pnpm bun node deno python python3 pip pip3 uv cargo rustc go swift swiftc xcodebuild xcrun clang gcc make cmake ninja adb ffmpeg magick convert ruby java gradle docker curl wget ssh scp rsync open cat head tail rg grep find fd sed awk ls pwd du wc cut tr sort uniq diff cmp file stat jq plutil xxd ps printf echo test mkdir touch mv cp rm cd bash sh zsh fish env which whoami uname date pytest vitest eslint prettier tsc vite codesign orca basic-memory gh findmnt pwd realpath otool strings scp rsync identify convert tree sips plutil exiftool ffprobe ssh-add brew softwareupdate caffeinate uname clang++ xargs codex agy claude mktemp pgrep pkill lsof kill killall nl perl mdfind mdls osascript sqlite3 defaults launchctl tar unzip zip gzip gunzip shasum md5 sleep tee basename dirname seq apply_patch column less ditto hdiutil sw_vers lipo nm install_name_tool pod xcodegen swiftlint swiftformat ruff black mypy flake8 jest playwright tsx esbuild rollup webpack turbo nx lerna rake bundle gem mvn kotlinc javac dotnet php composer lua luajit R Rscript julia zig nim elixir mix erl iex dart flutter kubectl helm terraform ansible aws gcloud az firebase vercel netlify wrangler supabase sqlite psql mysql redis-cli mongosh time timeout'.split(
     ' ',
   ),
 )
@@ -20,33 +20,77 @@ function fileLabel(name) {
   const f = name.startsWith('/') || name.includes('..') ? name.split('/').at(-1) : name.replace(/^\.\//, '')
   if (safeFile.test(f)) return f
 }
-export function commandLabel(raw) {
-  if (typeof raw !== 'string') return
-  const first = raw
-    .slice(0, 2048)
-    .trim()
-    .replace(/^(?:\/\S+\/)?(?:ba|z|fi)?sh\s+-[il]*c\s+['"]?/, '')
-  // Skip common shell setup prefixes, never evaluate them or expose values.
-  const setup = first.split(/[;\n]|&&/).slice(0, 8)
-  const real = setup.findIndex((p) => !/^(?:[A-Za-z_]\w*=|export\b|umask\b|set\s+-|cd\s+|$)/.test(p.trim()))
-  const surface = real > 0 ? setup.slice(real).join(';').trim() : first
-  const parts = surface
-    .split(/[\n\r;&|<>]/, 1)[0]
-    .trim()
-    .replace(/['"]$/, '')
+// Quote-aware split into simple commands. A heredoc body, redirect targets and
+// quoted strings are data: they are never shown and never start a command.
+function simpleCommands(src) {
+  const out = []
+  let cur = '',
+    quote = null,
+    redirect = false,
+    more = false
+  for (let i = 0; i < src.length && out.length < 12; i++) {
+    const ch = src[i]
+    if (quote) {
+      if (!redirect) cur += ch
+      if (ch === quote) quote = null
+      else if (ch === '\\' && quote === '"' && i + 1 < src.length) cur += redirect ? '' : src[++i]
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      if (!redirect) cur += ch
+      continue
+    }
+    if (ch === '\\') {
+      if (!redirect) cur += ch + (src[i + 1] ?? '')
+      i++
+      continue
+    }
+    if (ch === '<' && src[i + 1] === '<') {
+      more = true
+      break
+    }
+    if (ch === '&' && src[i + 1] === '>') {
+      redirect = true
+      i++
+      continue
+    }
+    if (';\n\r|&'.includes(ch)) {
+      out.push(cur)
+      cur = ''
+      redirect = false
+      while (i + 1 < src.length && ';\n\r|&'.includes(src[i + 1])) i++
+      continue
+    }
+    if (ch === '>' || ch === '<') {
+      redirect = true
+      cur = cur.replace(/(^|\s)\d$/, '$1') // 2>file, 2>&1
+      if (src[i + 1] === '&') i++
+    } else if (!redirect || /\s/.test(ch)) {
+      if (redirect && /\s/.test(ch) && cur.trim() && !/[<>]\s*$/.test(src.slice(0, i))) redirect = false
+      if (!redirect) cur += ch
+    }
+  }
+  if (cur.trim()) out.push(cur)
+  return { parts: out.map((p) => p.trim()).filter(Boolean), more: more || out.length >= 12 }
+}
+const shellWords = new Set(['for', 'while', 'until', 'if', 'case', 'select', 'function'])
+const interpreters = ['node', 'bun', 'deno', 'python', 'python3', 'bash', 'sh', 'zsh', 'ruby', 'perl', 'osascript']
+function simpleLabel(part) {
+  const words = part
     .split(/\s+/)
-  const program = parts
-    .shift()
-    .replace(/^['"]|['"]$/g, '')
-    .split('/')
-    .at(-1)
-  if (!executables.has(program)) return /(?:^|\/)\w*sh\s+-[il]*c\s+/.test(raw) ? 'Shell …' : undefined
+    .map((w) => w.replace(/^['"]|['"]$/g, ''))
+    .filter(Boolean)
+  while (/^(?:do|then|else|elif|time|command|exec|nohup|sudo|!|\{|\()$/.test(words[0])) words.shift()
+  while (/^[A-Za-z_]\w*=/.test(words[0] || '')) words.shift()
+  if (!words.length || /^(?:done|fi|esac|\}|\)|cd|export|umask|set|true|:|wait)$/.test(words[0])) return null
+  const program = words.shift().split('/').at(-1)
+  if (shellWords.has(program)) return program + ' …'
+  // Program names come from a fixed list: an unknown word may be anything.
+  if (!executables.has(program)) return '…'
   const out = [program]
-  for (const a of parts.slice(0, 14)) {
-    if (
-      /^-(?:[ec]|Command)$/.test(a) &&
-      ['node', 'bun', 'deno', 'python', 'python3', 'bash', 'sh', 'zsh', 'ruby'].includes(program)
-    ) {
+  for (const a of words.slice(0, 14)) {
+    if (/^-(?:[ec]|Command)$/.test(a) && interpreters.includes(program)) {
       out.push(a, '…')
       break
     }
@@ -61,8 +105,57 @@ export function commandLabel(raw) {
     if (token) out.push(token)
     else if (out.at(-1) !== '…') out.push('…')
   }
-  if ((parts.length > 14 || /[\n\r;&|<>]/.test(first)) && out.at(-1) !== '…') out.push('…')
-  return ((real > 0 ? '… · ' : '') + out.join(' ')).slice(0, 180)
+  if (words.length > 14 && out.at(-1) !== '…') out.push('…')
+  return out.join(' ')
+}
+// The script of `zsh -lc <word>`: one shell word, possibly built from several
+// quoted pieces such as 'a'"b". Only unquotes, never expands anything.
+// Long commands arrive cut off, so an unclosed quote ends the word.
+function shellWord(src) {
+  let out = '',
+    i = 0
+  while (i < src.length && !/\s/.test(src[i])) {
+    const ch = src[i]
+    if (ch === "'") {
+      const end = src.indexOf("'", i + 1)
+      out += src.slice(i + 1, end < 0 ? undefined : end)
+      i = end < 0 ? src.length : end + 1
+    } else if (ch === '"') {
+      i++
+      while (i < src.length && src[i] !== '"') {
+        if (src[i] === '\\' && '"\\$`\n'.includes(src[i + 1])) i++
+        out += src[i++]
+      }
+      i++
+    } else if (ch === '\\') {
+      out += src[i + 1] ?? ''
+      i += 2
+    } else out += src[i++]
+  }
+  return out // a long command may be cut inside a quote: keep what was read
+}
+export function commandLabel(raw) {
+  if (typeof raw !== 'string') return
+  let src = raw.slice(0, 4096).trim()
+  const shell = src.match(/^(?:\/\S+\/)?(?:ba|z|fi)?sh\s+-[il]*c\s+/)
+  const wrapped = shell && shellWord(src.slice(shell[0].length))
+  if (wrapped != null) src = wrapped
+  const { parts, more } = simpleCommands(src)
+  const labels = []
+  let hidden = more
+  for (const part of parts) {
+    const label = simpleLabel(part)
+    if (!label) continue
+    if (labels.length === 3) {
+      hidden = true
+      break
+    }
+    if (labels.at(-1) !== label) labels.push(label)
+  }
+  if (!labels.some((l) => l !== '…')) return shell ? 'Shell …' : undefined
+  let text = labels.join(' · ')
+  if (hidden && !text.endsWith('…')) text += ' …'
+  return text.slice(0, 180)
 }
 function labelFor(kind, item) {
   if (kind === 'execute') return commandLabel(item.command)

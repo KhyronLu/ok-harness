@@ -135,6 +135,8 @@ export function Composer({
     reading = useRef(false)
   const meeting = r?.kind === 'meeting',
     replying = r?.active && (!meeting || r.group),
+    // While a team works, a message is a note for the members still to come.
+    noting = r?.group && r.work?.state === 'running',
     restricted = !!r?.members?.some((m) => agent(m).external) || a?.external
   React.useImperativeHandle(memoryOpen, () => (data.local && !restricted ? () => showMemory(true) : null), [
     data.local,
@@ -207,8 +209,9 @@ export function Composer({
     !a?.historyOnly &&
     (!!text.trim() || !!files.length || quotes.some((q) => q.comment))
   const submit = async () => {
-    if (!ready || busy || (r?.group && replying)) return
+    if (!ready || busy || (r?.group && replying && !noting)) return
     if (images && !canImage) return toast('请切回支持图片的模型或移除图片')
+    if (noting && files.length) return toast('团队执行中只能补充文字说明，请先移除附件')
     lock(true)
     try {
       const body =
@@ -221,7 +224,7 @@ export function Composer({
       await send(body, {
         quotes: wireQuotes(quotes),
         ...(r && !meeting ? { expectedMember: a.id } : {}),
-        ...(discuss ? { discuss: true, lead } : {}),
+        ...(discuss && !noting ? { discuss: true, lead } : {}),
         files: files.map(({ name, data }) => ({ name, data })),
         access,
         confirmFull: access === 'danger-full-access',
@@ -269,6 +272,8 @@ export function Composer({
                 : team.discuss
                   ? '描述问题：大家先各答，再互评，最后由 ' + agent(team.lead || team.members[0]).name + ' 汇总分工'
                   : '发给 ' + team.members.length + ' 位成员，大家各自回答'
+              : noting
+                ? '补充说明：交给接下来的成员和验收，不打断正在执行的成员'
               : a?.historyOnly
                 ? '请先在下方选择接续成员'
               : discuss
@@ -424,7 +429,7 @@ export function Composer({
           )}
           <div className="tools-end">
             {!replying && <Dictation {...{ text, change, toast, disabled: busy }} />}
-            {replying && (r.group || !ready) ? (
+            {replying && ((r.group && !(noting && ready)) || !ready) ? (
               <Button
                 className="send stop"
                 icon={Square}
@@ -442,7 +447,7 @@ export function Composer({
               <Button
                 className="send"
                 icon={ArrowUp}
-                title="发送"
+                title={noting ? '发送补充说明' : '发送'}
                 disabled={!ready || busy}
                 onClick={submit}
               />

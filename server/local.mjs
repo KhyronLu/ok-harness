@@ -176,7 +176,7 @@ export async function answer(
     const info = await conn.initialize({
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {},
-      clientInfo: { name: 'ok-harness', version: '0.7.0' },
+      clientInfo: { name: 'ok-harness', version: '0.7.2' },
     })
     check(
       !images.length || info.agentCapabilities?.promptCapabilities?.image,

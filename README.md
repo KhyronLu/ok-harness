@@ -61,7 +61,15 @@ open "build/OK Harness.app"
 
 <p align="center"><img src="docs/team-plan.png" width="760" alt="确认任务、负责人和权限，使用模拟数据" /></p>
 
-**3. 依次执行，最后验收。** 成员按顺序在项目目录里工作，后面的人能看到前面的汇报。执行时能看到每一步的状态和命令摘要；中途可以随时停止，失败或停止后可以「继续未完成的」任务。
+**3. 依次执行，最后验收。** 成员按顺序在项目目录里工作，后面的人能看到前面的汇报。执行时能看到每一步的状态和命令摘要；失败或停止后可以「继续未完成的」任务。
+
+**执行中随时插话。** 不必等做完才能说话：
+
+- 直接在输入框里发消息，它会作为「补充说明」交给接下来的成员和验收的人，不打断正在执行的成员。
+- 想让正在执行的成员也照着改，点这一项上的「重做」：停下当前这次，带上最新的补充重新做。
+- 某一项不想做了就点「跳过」，验收也可以跳过；或者点「停止」整轮结束。中途停下时已经改的文件不会回滚。
+
+<p align="center"><img src="docs/team-steer.png" width="760" alt="执行中发出补充说明、跳过一项任务，使用模拟数据" /></p>
 
 开工前会检查项目的 Git 工作区：已有未提交的改动或不是 Git 仓库时会提醒你，确认后才能开工；做完在进度条和详情里列出改动的文件。
 
@@ -112,7 +120,7 @@ open "build/OK Harness.app"
 ## 开发
 
 ```sh
-npm test          # 88 项单元测试：权限边界、群聊与团队执行、用量去重、历史导入……
+npm test          # 89 项单元测试：权限边界、群聊与团队执行、用量去重、历史导入……
 npm run test:ui   # 9 组 Playwright 界面脚本（需要 Chrome）
 npm run build     # 构建界面到 dist/
 ```
@@ -145,4 +153,4 @@ npm run build     # 构建界面到 dist/
 
 ### English summary
 
-OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step. Only Codex may write files, only inside the project, never commits, and only after you confirm. Everything runs on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.
+OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step. While they work you can add notes, skip a task or redo the current one. Only Codex may write files, only inside the project, never commits, and only after you confirm. Everything runs on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.

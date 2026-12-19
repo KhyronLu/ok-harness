@@ -1372,6 +1372,7 @@ function Timeline({ r, live, agent, act, picking, jump, saveMemory, local }) {
               <div className={'message ' + (mine ? 'mine' : 'answer') + (group ? ' group' : '')} key={m.seq}>
                 {group && !mine && <Avatar id={m.author} />}
                 <div className="message-content">
+                  {mine && m.note && <small className="note-tag">补充说明 · 交给接下来的成员</small>}
                   {group && !mine && (
                     <div className="speaker">
                       <b>{agent(m.author).name}</b>

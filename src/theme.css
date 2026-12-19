@@ -803,3 +803,29 @@ small.team-changes {
 .team-tasks .team-steps li span {
   flex: 1;
 }
+
+.team-steps .step-action {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin: -3px -4px -3px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  flex: none;
+}
+.team-steps .step-action:hover {
+  background: var(--soft);
+  color: var(--text);
+}
+.message.mine .note-tag {
+  display: block;
+  text-align: right;
+  margin-bottom: 3px;
+  color: var(--accent);
+  font-size: 12px;
+}

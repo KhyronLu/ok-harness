@@ -7,7 +7,15 @@ import { toolLog } from '../server/tools.mjs'
 
 test('only allowlisted command summaries and public progress cross the local display boundary', () => {
   assert.equal(commandLabel('/bin/zsh -lc "git status --short"'), 'git status --short')
-  assert.equal(commandLabel('/bin/zsh -lc "D=a; npm run build"'), '… · npm run build …')
+  assert.equal(commandLabel('/bin/zsh -lc "D=a; npm run build"'), 'npm run build')
+  // Several commands, unknown programs, concatenated quoting, redirects and loops.
+  assert.equal(commandLabel("/bin/zsh -lc 'pwd; uname -sm; git status -sb; ls'"), 'pwd · uname -sm · git status -sb …')
+  assert.equal(commandLabel("/bin/zsh -lc 'mktemp -d'"), 'mktemp -d')
+  assert.equal(commandLabel(`/bin/zsh -lc 'cat "src/common.jsx"'`), 'cat src/common.jsx')
+  assert.equal(commandLabel(`/bin/zsh -lc "sed -n '1,9p;20,30p' src/main.jsx"`), 'sed -n … src/main.jsx')
+  assert.equal(commandLabel(`/bin/zsh -lc 'D="/tmp/x"; '"cat >\"$D/a.js\" <<EOF\nprivate\nEOF"`), 'cat …')
+  assert.equal(commandLabel("/bin/zsh -lc 'agy --help 2>&1|head -100'"), 'agy --help · head …')
+  assert.equal(commandLabel("/bin/zsh -lc 'for f in a b; do ls; done'"), 'for … · ls')
   assert.equal(commandLabel('rg -n hello src/main.jsx'), 'rg -n … src/main.jsx')
   assert.equal(commandLabel('node -e "anything"'), 'node -e …')
   const remote = new URL('https://test.invalid')
@@ -19,6 +27,8 @@ test('only allowlisted command summaries and public progress cross the local dis
     'node -e "private()"',
     'npm test; echo private',
     'python3 - <<PY\nprint("private")\nPY',
+    "/bin/zsh -lc 'echo ok > /demo/private/out.txt; cat <<EOF\nprivate\nEOF'",
+    '/bin/zsh -lc "printf %s \'private\' | private-tool --token=private"',
   ])
     assert.doesNotMatch(commandLabel(input) || '', /private|https?|Authorization|\.env/)
   assert.doesNotMatch(

@@ -53,7 +53,7 @@ export async function appServer(read, { signal, timeout = 22000, cwd } = {}) {
   try {
     signal?.throwIfAborted()
     await call('initialize', {
-      clientInfo: { name: 'ok_harness', title: 'OK Harness', version: '0.7.0' },
+      clientInfo: { name: 'ok_harness', title: 'OK Harness', version: '0.7.2' },
       capabilities: { experimentalApi: true },
     })
     write({ method: 'initialized', params: {} })

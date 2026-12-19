@@ -796,3 +796,81 @@ test('writing team work checks the Git worktree first and records what changed',
     ['a.txt', 'b.txt'],
   )
 })
+test('during team work the user can add notes, skip tasks, redo the running one and skip verification', async (t) => {
+  const calls = []
+  const gates = []
+  const { s, e, root, inv } = setup(t, (id, prompt, _model, signal) => {
+    if (!prompt.includes('你的任务：') && !prompt.includes('你负责验收')) return Promise.resolve('ok')
+    calls.push({ id, prompt })
+    return new Promise((ok, no) => {
+      gates.push(() => ok('Report ' + calls.length))
+      signal.addEventListener('abort', () => no(Object.assign(new Error('aborted'), { name: 'AbortError' })))
+    })
+  })
+  const until = async (test) => {
+    for (let i = 0; i < 200 && !test(); i++) await delay(10)
+    assert(test())
+  }
+  inv.projects = [{ id: 'p', path: root, name: 'demo' }]
+  const { id } = e.action('create', { ...params, project: 'p' })
+  e.action(
+    'teamRun',
+    {
+      id,
+      lead: 'codex',
+      tasks: [
+        { title: 'A', spec: 'a', target: 'codex' },
+        { title: 'B', spec: 'b', target: 'antigravity' },
+        { title: 'C', spec: 'c', target: 'antigravity' },
+      ],
+    },
+    { local: true },
+  )
+  await until(() => calls.length === 1)
+  const [a, b, c] = s.room(id).work.tasks
+  // A note is saved as a message and starts nobody.
+  assert.throws(() => e.action('post', { id, body: 'x', discuss: true, key: 'n0' }, { local: true }), /补充文字/)
+  e.action('post', { id, body: 'Use tabs, not spaces', key: 'n1' }, { local: true })
+  assert.equal(s.room(id).work.notes.length, 1)
+  assert.equal(calls.length, 1)
+  assert.throws(() => e.action('teamTask', { id, task: c.id, op: 'skip' }), /本机/)
+  assert.throws(() => e.action('teamTask', { id, task: c.id, op: 'redo' }, { local: true }), /正在执行/)
+  e.action('teamTask', { id, task: c.id, op: 'skip', key: 's1' }, { local: true })
+  assert.equal(s.room(id).work.tasks[2].state, 'skipped')
+  // Redo aborts the running call and runs A again with the note.
+  e.action('teamTask', { id, task: a.id, op: 'redo', key: 'r1' }, { local: true })
+  await until(() => calls.length === 2)
+  assert.equal(calls[1].id, 'codex')
+  assert.match(calls[1].prompt, /你的任务：A/)
+  assert.match(calls[1].prompt, /<用户补充>\nUse tabs, not spaces/)
+  assert.doesNotMatch(calls[0].prompt, /用户补充/)
+  gates[1]()
+  await until(() => calls.length === 3)
+  assert.equal(calls[2].id, 'antigravity')
+  assert.match(calls[2].prompt, /<用户补充>\nUse tabs[\s\S]*你的任务：B/)
+  gates[2]()
+  await until(() => calls.length === 4)
+  assert.match(calls[3].prompt, /你负责验收/)
+  e.action('teamTask', { id, task: 'verify', op: 'skip', key: 'v1' }, { local: true })
+  await done(e)
+  const r = s.room(id)
+  assert.equal(r.work.state, 'done')
+  assert.equal(r.phase, undefined)
+  assert.deepEqual(
+    r.work.tasks.map((t) => [t.title, t.state]),
+    [
+      ['A', 'done'],
+      ['B', 'done'],
+      ['C', 'skipped'],
+    ],
+  )
+  assert.deepEqual(
+    s.read(id).map((m) => [m.author, m.phase || '', m.task || '']),
+    [
+      ['me', '', ''],
+      ['codex', 'work', 'A'],
+      ['antigravity', 'work', 'B'],
+    ],
+  )
+  assert.throws(() => e.action('teamTask', { id, task: b.id, op: 'skip', key: 's2' }, { local: true }), /没有在执行/)
+})
