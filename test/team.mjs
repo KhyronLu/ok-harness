@@ -1,0 +1,92 @@
+import { chromium } from 'playwright'
+import { web, ticket } from '../server/web.mjs'
+import { database } from '../server/store.mjs'
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { strict as assert } from 'node:assert'
+import { setTimeout as wait } from 'node:timers/promises'
+const folder = mkdtempSync(join(tmpdir(), 'okh-team-'))
+const path = join(folder, 'notes')
+mkdirSync(path)
+const s = database(folder)
+const calls = []
+const inv = {
+  online: true,
+  projects: [{ id: 'p', main: true, name: 'Notes', branch: 'main', repo: 'notes', path }],
+  agents: ['codex', 'antigravity', 'dsh'].map((id, i) => ({
+    id,
+    name: ['Codex', 'Antigravity', 'DeepSeek'][i],
+    models: [{ id: 'm', label: 'Model' }],
+    model: 'm',
+  })),
+}
+const app = web(s, resolve('dist'), {
+  load: async () => inv,
+  ask: async (id, prompt, _m, _s, _d, _l, _e, options = {}) => {
+    await wait(120)
+    if (prompt.includes('仅返回 JSON 数组'))
+      return JSON.stringify([
+        { title: '实现离线保存', spec: '断网也能保存', target: 'codex' },
+        { title: '审查边界', spec: '列出冲突', target: 'antigravity' },
+      ])
+    if (prompt.includes('你的任务：') || prompt.includes('你负责验收')) {
+      calls.push([id, options.sandbox])
+      if (!prompt.includes('你的任务：'))
+        return '### 验收\n- 离线保存：已完成，`npm test` 12 项通过。\n- 冲突审查：给出 3 个边界情况，建议补测试。'
+      return id === 'codex'
+        ? '**做了什么**：在 `src/store.js` 加入离线队列，重开后按顺序回放。\n\n**改动文件**：`src/store.js`、`test/store.test.js`\n\n**验证**：`npm test` 12 项通过。'
+        : '**审查结果**\n1. 两端同时删除同一条笔记\n2. 一端重命名、另一端编辑\n3. 设备时钟不一致导致顺序错误'
+    }
+    if (prompt.includes('你负责汇总'))
+      return '方案：先离线保存。\n\n**分工建议**\n- Codex：实现离线队列\n- Antigravity：审查冲突边界'
+    if (prompt.includes('交叉')) return id === 'codex' ? '同意 Antigravity 的提醒，队列要能去重。' : '补充：重连时先比较版本号。'
+    return id === 'codex' ? '先保证断网时保存可靠，再做同步。' : '要重点验证两台设备同时修改的情况。'
+  },
+})
+await app.refresh()
+await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok))
+const url = 'http://127.0.0.1:' + app.server.address().port + '/'
+const browser = await chromium.launch({ channel: process.env.OKH_BROWSER || 'chrome' })
+const errors = []
+const snap = async (p, n) => {
+  if (process.env.OKH_SHOTS) await p.screenshot({ path: join(process.env.OKH_SHOTS, n + '.png') })
+}
+try {
+  const p = await browser.newPage({ viewport: { width: 1280, height: 860 } })
+  p.setDefaultTimeout(6500)
+  p.on('pageerror', (err) => errors.push(err.message))
+  await p.goto(url + '#' + ticket(s))
+  await p.getByRole('radio', { name: '群聊' }).click()
+  assert.equal(await p.locator('.member-chip[aria-pressed=true]').count(), 2)
+  await p.getByLabel('关联项目').selectOption('p')
+  await snap(p, 'team-home')
+  await p.locator('.box textarea').fill('离线编辑怎么做？')
+  await p.locator('.box textarea').press('Enter')
+  await p.getByText('方案：先离线保存。').waitFor()
+  await p.getByRole('button', { name: '让团队开工' }).click()
+  await p.getByRole('button', { name: '拆分任务' }).click()
+  await p.getByLabel('任务 2 负责人').waitFor()
+  assert.equal(await p.getByLabel('任务 1 负责人').inputValue(), 'codex')
+  const start = p.getByRole('button', { name: '开始执行' })
+  await p.getByText('允许 Codex 修改项目文件').click()
+  assert.ok(await start.isDisabled())
+  await p.getByText(/我确认允许 Codex 修改/).click()
+  await snap(p, 'team-plan')
+  await start.click()
+  await p.getByText('团队已完成分工').waitFor()
+  assert.deepEqual(calls, [
+    ['codex', 'workspace-write'],
+    ['antigravity', 'read-only'],
+    ['codex', 'read-only'],
+  ])
+  await p.locator('.speaker', { hasText: '执行 · 实现离线保存' }).waitFor()
+  await p.locator('.speaker', { hasText: '验收' }).first().waitFor()
+  await snap(p, 'team-done')
+  assert.deepEqual(errors, [])
+  console.log('Home group, discussion, plan split, write confirmation, ordered work and verification passed')
+} finally {
+  await browser.close()
+  app.server.close()
+  rmSync(folder, { recursive: true, force: true })
+}

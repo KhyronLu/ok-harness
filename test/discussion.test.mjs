@@ -642,3 +642,87 @@ test('standalone groups support opt-in local bots without copying their profile 
   assert.equal(calls.length, 6)
   assert.match(s.room(id).groupIssues[bot.id], /变化/)
 })
+test('team work runs confirmed tasks in order, lets only Codex write after confirmation, then verifies', async (t) => {
+  const calls = []
+  let fail = false
+  const { s, e, root, inv } = setup(t, async (id, prompt, model, _signal, _delta, _list, _level, options) => {
+    if (prompt.startsWith('只进行讨论'))
+      return JSON.stringify([
+        { title: 'Edit', spec: 'Change file', target: 'nobody' },
+        { title: 'Review', spec: 'Read it', target: 'antigravity' },
+      ])
+    calls.push({ id, prompt, options })
+    if (fail && id === 'antigravity') throw new Error('boom')
+    return 'Report ' + calls.length
+  })
+  inv.projects = [{ id: 'p', path: root, name: 'demo' }]
+  const { id } = e.action('create', { ...params, project: 'p' })
+  const tasks = [
+    { title: 'Edit', spec: 'Change file', target: 'codex' },
+    { title: 'Review', spec: 'Read it', target: 'antigravity' },
+  ]
+  // Planning falls back to the writer for an unknown member.
+  const plan = await e.coordinate(id, 'plan', 'codex')
+  assert.deepEqual(
+    plan.drafts.map((d) => d.target),
+    ['codex', 'antigravity'],
+  )
+  assert.equal(s.room(id).plan.length, 2)
+  assert.throws(() => e.action('teamRun', { id, tasks }), /本机/)
+  assert.throws(
+    () => e.action('teamRun', { id, tasks, access: 'workspace-write' }, { local: true }),
+    /单独确认/,
+  )
+  assert.throws(
+    () => e.action('teamRun', { id, tasks: [{ ...tasks[0], target: 'dsh' }] }, { local: true }),
+    /可用的成员/,
+  )
+  e.action('teamRun', { id, tasks, access: 'workspace-write', confirmWrite: true, lead: 'codex' }, { local: true })
+  assert.equal(s.room(id).plan, undefined)
+  await done(e)
+  assert.deepEqual(
+    calls.map((c) => [c.id, c.options.sandbox, c.options.cwd === root, c.options.chat]),
+    [
+      ['codex', 'workspace-write', true, true],
+      ['antigravity', 'read-only', true, true],
+      ['codex', 'read-only', true, true],
+    ],
+  )
+  assert.match(calls[1].prompt, /Report 1/)
+  assert.match(calls[2].prompt, /验收/)
+  const r = s.room(id)
+  assert.equal(r.work.state, 'done')
+  assert.deepEqual(
+    r.work.tasks.map((t) => t.state),
+    ['done', 'done'],
+  )
+  assert.deepEqual(
+    s.read(id).map((m) => [m.author, m.phase, m.task]),
+    [
+      ['codex', 'work', 'Edit'],
+      ['antigravity', 'work', 'Review'],
+      ['codex', 'verify', undefined],
+    ],
+  )
+  // A failure stops the run and never starts the next member.
+  fail = true
+  calls.length = 0
+  e.action(
+    'teamRun',
+    { id, tasks: [tasks[1], tasks[0]], key: 'again' },
+    { local: true },
+  )
+  await done(e)
+  assert.deepEqual(
+    calls.map((c) => c.id),
+    ['antigravity'],
+  )
+  const failed = s.room(id)
+  assert.equal(failed.work.state, 'failed')
+  assert.deepEqual(
+    failed.work.tasks.map((t) => t.state),
+    ['failed', 'skipped'],
+  )
+  assert.equal(failed.phase, undefined)
+  assert.ok(failed.groupIssues.antigravity)
+})

@@ -123,6 +123,7 @@ try {
   await click(p, '保存')
   await p.getByRole('button', { name: '架构评审', exact: true }).waitFor()
   await p.locator('nav').getByRole('button', { name: '新群聊', exact: true }).click()
+  await p.getByRole('button', { name: '更多群聊选项', exact: true }).click()
   const group = p.locator('.group-form')
   assert.equal(await group.locator('.choices input:checked').count(), 2)
   assert.doesNotMatch(await group.innerText(), /Claude/)

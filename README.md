@@ -1,12 +1,37 @@
-# OK Harness
+<p align="center">
+  <img src="docs/icon.png" width="112" alt="OK Harness 图标" />
+</p>
 
-在同一个中文窗口里接着聊项目、让多个 Agent 互评，或选中一段话在旁边追问。macOS App 和浏览器共用本机服务。支持 Codex、Antigravity、DeepSeek Harness、已配置的 WorkBuddy 和可选的 Claude Code。MIT 开源。
+<h1 align="center">OK Harness</h1>
 
-![在项目对话右侧浏览文档](docs/browser.png)
+<p align="center">
+  <b>把你已经登录的几个 AI Agent 拉进同一个对话：一起讨论，分好工，把事情做完。</b><br />
+  Codex · Antigravity · DeepSeek · WorkBuddy · Claude Code，本机运行，中文界面，MIT 开源。
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-ff7a59" /></a>
+  <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-1c1b18" />
+  <img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-1d9a55" />
+  <img alt="本机优先" src="https://img.shields.io/badge/%E6%95%B0%E6%8D%AE-%E5%8F%AA%E5%9C%A8%E6%9C%AC%E6%9C%BA-ffc24b" />
+</p>
+
+<p align="center">
+  <img src="docs/team-done.png" width="880" alt="两位成员按分工执行，汇总人验收，使用模拟数据" />
+</p>
+
+## 为什么做这个
+
+每个 Agent 都有自己的窗口、自己的历史和自己的长处。真正干活时，常常是：让一个出方案，复制给另一个挑毛病，再回到第一个去改代码。OK Harness 把这件事放进一个窗口：
+
+- **一个问题，几个脑子**：选 2–4 位成员组成群聊，大家先各自回答，再互相点评，最后由一人汇总方案和分工。
+- **讨论完直接开工**：汇总人把方案拆成任务，你确认负责人和权限后，成员在关联的项目里**按顺序执行**，每人做完在群里汇报，最后有人验收。不需要 Orca。
+- **单聊也更顺手**：同一条时间线里随时换成员和模型接着聊，选中文字就能引用或在侧边追问，链接和项目文件在右侧预览。
+- **数据只在本机**：模型、登录和额度都来自你自己的客户端，OK Harness 只是本机上的协调层。
 
 ## 快速开始
 
-需要 macOS 14 或更新版本、Node.js 24 和 npm。先安装并登录你想用的一个客户端。**Orca 可选。** 模型、登录和额度由使用者自己的客户端提供。没有可用客户端时，首页会提示重新检测或管理连接。
+需要 macOS 14+、Node.js 24、npm，以及至少一个已经安装并登录的 CLI（Codex、Antigravity 或 DeepSeek Harness；Claude Code 可在设置里启用）。
 
 ```sh
 git clone https://github.com/KhyronLu/ok-harness.git
@@ -15,83 +40,107 @@ npm ci
 npm run dev
 ```
 
-服务默认监听 [127.0.0.1:43127](http://127.0.0.1:43127)。首次运行会构建界面并打开浏览器。此后可用 `npm start`，修改界面后先用 `npm run build`。需要配对时运行 `npm run pair`，或从已登录窗口的设置生成一次性配对码。只给自己的受信设备使用。
+首次运行会构建界面并在浏览器打开 [127.0.0.1:43127](http://127.0.0.1:43127)。之后用 `npm start` 启动，改了界面先 `npm run build`。找不到可用成员时，首页会引导你重新检测或管理连接。
 
-**手机共用对话**　手机和 Mac 连到同一个可信 Wi-Fi，打开 Codex 或 Antigravity 单聊，点右上角「手机连接」扫码配对。默认仅查看，可按对话授权发言、补充指令和停止。详见[手机连接与使用限制](docs/phone.md)。
-
-安装了 Xcode 命令行工具后，也可以构建带 Node 和 WebKit 的本机窗口。
+想要独立窗口？装好 Xcode 命令行工具后：
 
 ```sh
 npm run app
 open "build/OK Harness.app"
 ```
 
-应用采用本机临时签名，未做 Apple 公证。按 **⌘B** 在浏览器打开，**⌘R** 重连。关闭窗口保留后台服务。升级时请先保存草稿，等正在进行的任务完成，再运行 `npm run stop` 并重开新版。数据目录独立于代码和应用。
+应用使用本机临时签名，未经 Apple 公证。**⌘B** 在浏览器打开，**⌘R** 重连，关闭窗口不会停止后台服务（用 `npm run stop` 停止）。
 
-## 不装 Orca 能做什么
+## 让 AI 小队把事做完
 
-| 使用方式 | 可用功能 |
+**1. 组队提问。** 首页切到「群聊」，点选 2–4 位成员，关联一个项目，选「讨论出方案」并指定汇总人，然后像平常一样发消息。
+
+<p align="center"><img src="docs/team-home.png" width="760" alt="首页选择群聊成员和讨论方式，使用模拟数据" /></p>
+
+**2. 确认分工。** 汇总完成后，输入框上方会出现「让团队开工」。汇总人会把结论拆成 1–5 项任务，你可以改标题、改负责人、补验收标准，或者干脆自己写。
+
+<p align="center"><img src="docs/team-plan.png" width="760" alt="确认任务、负责人和权限，使用模拟数据" /></p>
+
+**3. 依次执行，最后验收。** 成员按顺序在项目目录里工作，后面的人能看到前面的汇报。执行时能看到每一步的状态和命令摘要；中途可以随时停止，失败或停止后可以「继续未完成的」任务。
+
+权限规则很简单：
+
+| 选项 | 谁能做什么 |
 | --- | --- |
-| 只装一个已登录的 CLI | 单聊、本地项目、历史接续、选区引用、侧边聊天、本地 Bot、用量记录 |
-| 有多位可用成员 | 互相独立地回答同一问题、交叉点评、汇总分工、手动会议 |
-| 安装并连接 [Orca](https://github.com/stablyai/orca) | 另可接续 Orca 原会话、联系原生 Bot、用 Worker 和独立工作树派发任务 |
-| 启用独立集成 | 本地 Basic Memory 笔记、Antigravity PowerTools 历史、Claude Code、Grok Bot 等分别按需配置 |
+| 只读（默认） | 所有成员读取项目、运行不改文件的命令，给出分析和改动建议 |
+| 允许 Codex 修改项目文件 | 只对分给 Codex 的任务生效，限项目目录内，不提交、不推送、不切分支；需要你勾选确认，每次开工单独确认。其他成员仍然只读 |
 
-没有安装 Orca 时会跳过它的探测。已安装时，可在设置开启「仅本机直连」，或用 `OKH_ORCA=off npm run dev` 固定本次启动方式。设置保留项目路径和本地问答。切换前请处理尚未收回的回执。Orca 托管的邮箱、Bot、工作树和未导入的原生会话不会迁移。直连仍需要各供应商的网络连接。
+> 只有 Codex 有可靠的项目内写入沙盒，所以改文件的任务交给它，其他成员负责调研、审查和复核。建议在干净的 Git 工作区里开工，做完用 `git diff` 检查。
 
-## 从一个项目开始
+## 其他能力
 
-1. 点「新建项目」添加已有目录，或创建一个初始化了 Git 的文件夹。项目下可查看同一目录的 Codex、Antigravity 和 Claude Desktop Code 本机历史，已连接时还有 Orca 会话。归档单列。点开才复制可见问答。只存在云端、无法匹配工作目录或只有工具记录的会话可能不显示。
-2. 从右下角选成员、模型和可用推理强度。切换接续成员会保留一条时间线，发送前可以撤销。原始导入和旧的原生会话保留，之后由所选成员接收可用的历史。此操作不切换 Git 分支。Claude Desktop 历史可先阅读，再选择接续成员。
-3. 选中文字，点「添加到对话」写可选评论，或点「在侧边聊天中提问」。侧聊只接收选中的材料、问题和自己的后续记录。主对话草稿会保留。文字、代码和可提取文字的 PDF 可以作为附件，Codex 和 Antigravity 单聊还支持 PNG、JPEG、WebP。旧附件卡片只表示曾附过文件，需要内容时请重新附上。
-4. 点击链接在右侧预览，点「打开方式」选择系统浏览器或复制网址。浏览器版受网站嵌入策略限制。项目内的受支持文件可在本机预览。左右分隔线可拖动，双击复位。聚焦后左右方向键微调，Shift 加速，Enter 复位。项目栏、详情、侧聊和预览分别记宽度。窄窗口改为抽屉。
-5. 输入框下方显示项目、当前分支与分支列表。可搜索、复制名称，确认后切换已有本地分支。远程跟踪分支仅供查看。项目忙、工作区有改动、目标被占用或分支已变动时停止。切换会影响使用同一工作目录的所有窗口。
+| 场景 | 能做什么 |
+| --- | --- |
+| 单聊 | 选成员、模型和推理强度；Codex 可选只读 / 项目读写 / 单次完全访问；文字、代码、PDF 附件，Codex 与 Antigravity 支持图片 |
+| 接着聊历史 | 项目下列出同一目录的 Codex、Antigravity、Claude Desktop Code 本机历史，点开导入后可以换任何成员接着聊；未归档的 Codex / Antigravity 会话会**自动跟随**原窗口的新进展 |
+| 引用和侧聊 | 选中文字「添加到对话」或「在侧边聊天中提问」，侧聊只带选中的材料，不打扰主线 |
+| 查看过程 | 回复里展示 Agent 公开的阶段说明和命令摘要（不展示内部推理） |
+| 会议 | 指定主持人和轮次，手动或自动推进，结束后整理纪要和待办 |
+| 本地 Bot | 给某个模型配上名字、职责和记忆，作为群聊成员 |
+| PowerTools | 请求数、缓存命中、错误、额度和重置时间；上下文占用和本机压缩 |
+| 手机 | 同一 Wi-Fi 下扫码配对，默认只读，可按对话授权发言和停止。见[手机连接](docs/phone.md) |
+| Orca（可选） | 装了 [Orca](https://github.com/stablyai/orca) 后还能接续 Orca 原会话、联系原生 Bot、在独立工作树里派发任务 |
 
-![离线打包的成员标识与模型选择，使用模拟数据](docs/agent-icons.png)
+<p align="center"><img src="docs/discussion.png" width="760" alt="群聊里成员各自回答，使用模拟数据" /></p>
 
-## 查看运行过程
+## 支持的成员
 
-直连对话会把 Agent 公开的阶段说明放在回复中间。点「执行了几条命令」可查看程序名、经过筛选的参数、结果和耗时。长脚本、未知参数和输出会省略。界面还会显示可用的压缩回执。具体内容取决于客户端实际返回的事件。Orca 可能只提供工具类别，部分 Bot 只有最终回复。
+| 成员 | 接入方式 | 单聊 | 群聊 / 团队 | 团队执行时改文件 |
+| --- | --- | --- | --- | --- |
+| Codex | 本机 CLI（App Server） | ✓ | ✓ | ✓（需确认） |
+| Antigravity | 本机 ACP | ✓ | ✓ | 只读 |
+| DeepSeek Harness / WorkBuddy | 本机 ACP | ✓ | ✓ | 只读 |
+| Claude Code | 本人登录的官方 CLI，默认关闭 | ✓（只读） | ✓（只读） | — |
+| 本地 Bot | 基于上面任一模型 | ✓ | ✓ | 只读 |
 
-**跟随原会话**。在本机打开项目下未归档的 Codex 或 Antigravity 对话，顶部会显示「自动同步」。新命令、公开进度说明和回复会随原客户端写入而出现。点命令组查看摘要，点「自动同步」可暂停，再点「已暂停」恢复。切到别的对话或隐藏窗口时暂停读取，回来后补齐。当前展开的活动项目也会定期检查新对话。
-
-同步只读本机记录，无需 Orca，不会调用模型。运行期间约每 1.4 秒检查一次，实际延迟还取决于原客户端何时写入记录。Antigravity 缺少执行结果时仅显示命令记录。在 Harness 发送新消息后会单独续写，停止合入原会话。原记录出现分歧时保留本地内容。
-
-较早的记录和 Claude Desktop Code 历史可点「查看过程」按需读取。未保留的历史无法补齐。过程详情单独展示，不自动加入下一次提问。选中公开说明可主动引用。模型的内部推理不会展示。
-
-![跟随原会话、阶段说明与可展开的命令摘要，使用模拟数据](docs/live-follow.png)
-
-## 让成员一起工作
-
-**新群聊** 选择 2 至 4 位成员，可以直接选 Agent，也可以手动勾选本地 Bot。普通消息让大家并行看同一份记录。用 @ 指定成员可减少调用。在已有单聊中发起讨论会建立独立的群聊，按所选时间点带入历史。
-
-**讨论出方案** 先独立回答，再对照其他人的回答互评，最后由一人汇总共识、分歧、建议分工和验收方法。两位成员最多发起 5 次成员调用，四位最多 9 次。出现失败或停止后不自动进入下一阶段。群聊仅讨论，项目用于归类，不授权执行任务。
-
-![两名成员互评和汇总](docs/discussion.png)
-
-**本地 Bot** 在「Agent 与 Bot」旁点加号，选择名称、职责、记忆、模型和推理强度。职责和记忆只加入该 Bot 自己的请求。它在群里说出的话会成为其他成员的上下文。请勿把密钥放入记忆。
-
-**会议** 可设置主持人和轮次，默认手动推进，默认上限六轮。可整理纪要、拆分与编辑任务。Orca 协同执行需另行确认，每项从已提交版本创建独立工作树，完成后不自动合并。外部成员能看到所受邀的会议记录，请先核对分享范围。
-
-## 用量和上下文
-
-- 左侧「PowerTools」可看概览、请求、错误、缓存读写、额度和重置时间。可切换 Harness 记录、已有的 Antigravity PowerTools 缓存及 Claude 本机历史。三个来源可能重叠，分开统计。未知值保留为空，估计值有标记。
-- 点输入框下的上下文指示，查看上一轮窗口、下轮带入的历史预估、消息构成和占用较大的记录。可降低自动压缩阈值，也可在原对话「压缩会话」或撤销。压缩在本机筛选历史，不额外调用模型。已发消息保留。供应商未单列的工具定义或系统提示词成本无法拆算。
-- 「插件」列出内置连接，可固定 PowerTools 和 Basic Memory。「自动化」支持本机提醒、用量日报和需确认的只读项目检查。初始没有任务，只有服务运行时才会检查时间。启用 Codex 项目检查会按计划消耗本人额度。
-
-![PowerTools 概览，使用模拟数据](docs/usage.png)
+具体可用的模型和推理强度以你的客户端返回为准。[连接方式和限制](docs/connections.md)
 
 ## 权限与数据
 
-- 本机 Codex 可选只读、项目读写和一次性完全访问。标准项目读写允许在工作区及临时目录内写入。完全访问允许以系统账号的权限运行命令、联网和修改项目外文件，需要单独确认，重试需再次确认。Antigravity 项目直连使用沙盒。Orca 托管权限由 Orca 确认。请只打开可信项目。
-- Claude Code 默认关闭。启用后由本人登录的官方 CLI 执行，本机项目单聊限只读，群聊、手动会议、侧聊不提供工具。请先核对适用条款和账户资格。[连接方式和限制](docs/connections.md)
-- 新对话的阶段说明和命令摘要另外保存在本机数据库，限本机查看。导入历史的过程按需从原客户端读取。摘要可能包含项目文件名，公开分享前请核对。
-- 本地数据库默认在 `~/Library/Application Support/OK Harness/data.sqlite`，可用 `OKH_HOME` 指定私有目录。记录包含对话、发送过的附件、任务、手动记忆和连接设置，未另行加密。请勿放在仓库、公共目录或网络盘中。克隆源码不会复制原用户的登录、配对、数据库和额度。
-- 已配对设备可以读取本机导入后的对话并发起部分操作。浏览器和 App 分别管理草稿、外观与登录。请勿把应用暴露到公网。`npm run revoke` 会使已配对界面失效，无法撤回已经交给供应商的消息。外部 MCP 使用单独的回环服务和令牌。
-- 提交前人工核对截图和文件，再用 `npm run check:public` 检查暂存区和当前分支历史。已安装 Gitleaks 时用 `npm run check:public -- --strict`。扫描不能替代人工审阅或吊销已经外泄的凭据。
+- 服务只监听 `127.0.0.1`。浏览器和 App 需要一次性配对码（`npm run pair` 或设置里生成）。不要把它暴露到公网；`npm run revoke` 可让所有已配对界面失效。
+- 数据库在 `~/Library/Application Support/OK Harness/data.sqlite`（可用 `OKH_HOME` 指定），保存对话、附件、任务和连接设置，未额外加密。不要放进仓库、公共目录或网络盘。
+- 群聊讨论阶段不调用工具；团队执行阶段才会在你关联的项目里读文件、跑命令，权限见上表。完全访问只在 Codex 单聊里提供，并且每次需要单独确认。
+- 克隆源码不会带走任何人的登录、配对、数据库或额度。提交前可以用 `npm run check:public`（装了 Gitleaks 时加 `-- --strict`）检查暂存区和分支历史。
+
+## 开发
+
+```sh
+npm test          # 87 项单元测试：权限边界、群聊与团队执行、用量去重、历史导入……
+npm run test:ui   # 9 组 Playwright 界面脚本（需要 Chrome）
+npm run build     # 构建界面到 dist/
+```
+
+| 目录 | 内容 |
+| --- | --- |
+| `server/` | 本机 HTTP 服务。`engine.mjs` 调度单聊、群聊、会议和团队执行；`local.mjs`、`codex.mjs`、`claude-code.mjs` 连接各客户端；`store.mjs` 是 SQLite 存储 |
+| `src/` | React 界面。`main.jsx` 主框架，`team.jsx` 组队与开工，`composer.jsx` 输入框，`theme.css` 视觉层 |
+| `mac/` | Swift 写的 macOS 外壳（WebKit 窗口、预览、手机桥接） |
+| `design/` | 图标源文件（`icon.svg`），`npm run app` 用 `mac/Icon.png` 生成 `.icns` |
+| `test/` | `*.test.mjs` 为单元测试，其余为界面脚本 |
+
+想贡献代码？先跑通 `npm test` 和 `npm run test:ui`，界面截图请用隔离数据（脚本支持 `OKH_SHOTS=<仓库外目录>`）。
+
+## 常见问题
+
+**必须装 Orca 吗？** 不需要。单聊、历史接续、群聊、团队执行、会议都能直接用本机 CLI。Orca 只是额外的接续和派发通道，可在设置开启「仅本机直连」或用 `OKH_ORCA=off npm run dev` 关闭探测。
+
+**会多花额度吗？** 每位成员用自己的额度。「讨论出方案」最多 2n+1 次调用（n 为成员数），团队执行是任务数 +1（验收）次，确认前界面都会写明。
+
+**团队执行改坏了怎么办？** 只有你勾选确认后 Codex 才会写文件，且不会提交。用 `git diff` / `git checkout -- .` 检查或撤销即可。
 
 ## 继续阅读
 
 [验证记录](docs/verification.md) · [界面验收](design-qa.md) · [用量与压缩](docs/usage.md) · [私有回放方法](docs/replay.md) · [开源复用与许可](docs/research.md)
 
-示例图片来自独立测试环境，项目名、对话、模型和统计使用模拟数据。
+示例图片来自独立测试环境，项目名、对话、模型和统计均为模拟数据。
+
+---
+
+### English summary
+
+OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step. Only Codex may write files, only inside the project, never commits, and only after you confirm. Everything runs on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.

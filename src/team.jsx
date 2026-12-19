@@ -1,0 +1,390 @@
+import React, { useState } from 'react'
+import {
+  Check,
+  CircleDashed,
+  LoaderCircle,
+  Minus,
+  Plus,
+  Rocket,
+  ShieldCheck,
+  Trash2,
+  TriangleAlert,
+  UserRound,
+  UsersRound,
+  X,
+} from 'lucide-react'
+import { Avatar, Button, Project, Sheet } from './common'
+
+// A member may change files only through Codex. Mirrors engine.mjs `writer`.
+export const canWrite = (agent, id) => {
+  const a = agent(id)
+  return (agent(a?.provider)?.provider || a?.provider || id) === 'codex'
+}
+
+/* ---------- Home: pick one member to chat, or 2–4 to form a team ---------- */
+
+export function MemberPicker({ options, picked, team, setTeam, pick, lead, setLead, discuss, setDiscuss, agent }) {
+  return (
+    <div className="member-picker">
+      <div className="mode-switch" role="radiogroup" aria-label="对话方式">
+        <button type="button" role="radio" aria-checked={!team} onClick={() => setTeam(false)}>
+          <UserRound size={15} />
+          单聊
+        </button>
+        <button type="button" role="radio" aria-checked={team} onClick={() => setTeam(true)}>
+          <UsersRound size={15} />
+          群聊
+        </button>
+      </div>
+      <div className="member-chips" role="group" aria-label={team ? '选择 2 到 4 位群成员' : '选择对话成员'}>
+        {options.map(({ a, disabled }) => {
+          const on = picked.includes(a.id)
+          return (
+            <button
+              type="button"
+              key={a.id}
+              className={'member-chip' + (on ? ' on' : '')}
+              aria-pressed={on}
+              disabled={disabled}
+              title={disabled ? a.name + ' 不能加入群聊' : a.name}
+              onClick={() => pick(a.id)}
+            >
+              <Avatar id={a.id} />
+              <span className="cut">{a.name}</span>
+              {team && on && <Check size={14} className="tick" />}
+            </button>
+          )
+        })}
+      </div>
+      {team && (
+        <div className="team-options">
+          <div className="mode-switch small" role="radiogroup" aria-label="讨论方式">
+            <button type="button" role="radio" aria-checked={!discuss} onClick={() => setDiscuss(false)}>
+              各自回答
+            </button>
+            <button type="button" role="radio" aria-checked={discuss} onClick={() => setDiscuss(true)}>
+              讨论出方案
+            </button>
+          </div>
+          {discuss && picked.length > 0 && (
+            <select aria-label="汇总人" value={lead} onChange={(ev) => setLead(ev.target.value)}>
+              {picked.map((id) => (
+                <option key={id} value={id}>
+                  由 {agent(id).name} 汇总
+                </option>
+              ))}
+            </select>
+          )}
+          <small>
+            {picked.length < 2
+              ? '再选 ' + (2 - picked.length) + ' 位成员'
+              : discuss
+                ? '先各答，再互评，最后汇总分工。之后可以一键让大家开工。'
+                : '大家并行回答同一条消息，输入 @ 可以点名。'}
+          </small>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ---------- Group room: plan → confirm → members work in turn → verify ---------- */
+
+const icons = {
+  queued: CircleDashed,
+  running: LoaderCircle,
+  done: Check,
+  failed: X,
+  skipped: Minus,
+}
+const stateText = { queued: '等待', running: '执行中', done: '完成', failed: '失败', skipped: '未执行' }
+
+function Steps({ work, agent, verifying }) {
+  return (
+    <ol className="team-steps">
+      {work.tasks.map((t) => {
+        const Icon = icons[t.state]
+        return (
+          <li key={t.id} className={t.state} title={t.title + ' · ' + agent(t.target).name + ' · ' + stateText[t.state]}>
+            <Icon size={14} />
+            <span className="cut">{t.title}</span>
+            <small>{agent(t.target).name}</small>
+          </li>
+        )
+      })}
+      {work.verify && (
+        <li className={verifying ? 'running' : work.state === 'done' ? 'done' : 'queued'}>
+          {verifying ? <LoaderCircle size={14} /> : work.state === 'done' ? <Check size={14} /> : <ShieldCheck size={14} />}
+          <span>验收</span>
+          <small>{agent(work.lead).name}</small>
+        </li>
+      )}
+    </ol>
+  )
+}
+
+export function TeamBar({ r, data, agent, act, plan }) {
+  const work = r.work
+  const linked = data.projects.find((p) => p.id === r.project)
+  const spoke = r.messages.some((m) => m.author !== 'me')
+  if (!data.local || r.state === 'closed') return null
+  if (work?.state === 'running')
+    return (
+      <div className="team-bar running" role="status">
+        <div className="team-head">
+          <Rocket size={16} />
+          <b>团队执行中</b>
+          <small>
+            {work.tasks.filter((t) => t.state === 'done').length} / {work.tasks.length}
+            {work.access === 'workspace-write' ? ' · Codex 可改文件' : ' · 只读'}
+          </small>
+        </div>
+        <Steps work={work} agent={agent} verifying={r.phase === 'verify'} />
+      </div>
+    )
+  if (r.active || r.queue?.length) return null
+  if (work && work.ended && Date.now() - work.ended < 36e5 * 12) {
+    const left = work.tasks.filter((t) => ['failed', 'skipped'].includes(t.state))
+    const done = work.tasks.filter((t) => t.state === 'done').length
+    return (
+      <div className={'team-bar ' + work.state}>
+        <div className="team-head">
+          {work.state === 'done' ? <Check size={16} /> : <TriangleAlert size={16} />}
+          <b>{work.state === 'done' ? '团队已完成分工' : work.state === 'failed' ? '执行中断' : '已停止执行'}</b>
+          <small>
+            {done} / {work.tasks.length} 项完成
+          </small>
+          <span className="spacer" />
+          {left.length > 0 && (
+            <Button className="outline" onClick={() => plan(left.map(({ title, spec, target }) => ({ title, spec, target })))}>
+              继续未完成的 {left.length} 项
+            </Button>
+          )}
+          <Button className="outline" icon={Rocket} onClick={() => plan()}>
+            新一轮分工
+          </Button>
+        </div>
+        {work.state !== 'done' && <Steps work={work} agent={agent} />}
+      </div>
+    )
+  }
+  if (!spoke) return null
+  return (
+    <div className="team-bar idle">
+      <div className="team-head">
+        <Rocket size={16} />
+        <b>讨论好了？</b>
+        <small>{linked ? '让成员按分工在「' + linked.name + '」里把事情做完' : '关联本机项目后，成员可以按分工把事情做完'}</small>
+        <span className="spacer" />
+        {!linked && !r.contextSource && (
+          <Project data={data} value="" change={(project) => act('linkProject', { project })} />
+        )}
+        {linked && (
+          <Button className="primary" icon={Rocket} onClick={() => plan()}>
+            让团队开工
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const blank = () => ({ title: '', spec: '', target: '' })
+export function TeamPlan({ r, data, agent, run, close, initial }) {
+  const members = r.members.filter((id) => agent(id).models || agent(id).persona)
+  const fallback = members.find((id) => canWrite(agent, id)) || members[0]
+  const [lead, setLead] = useState(r.work?.lead || r.lead || members[0])
+  const [tasks, setTasks] = useState(
+    () => initial || r.plan?.map(({ title, spec, target }) => ({ title, spec, target })) || null,
+  )
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [write, setWrite] = useState(false)
+  const [confirmed, confirm] = useState(false)
+  const [verify, setVerify] = useState(true)
+  const project = data.projects.find((p) => p.id === r.project)
+  const writers = (tasks || []).some((t) => canWrite(agent, t.target))
+  async function split() {
+    setBusy('plan')
+    setError('')
+    try {
+      const v = await run('coordinate', { mode: 'plan', leader: lead })
+      setTasks(v.drafts.map(({ title, spec, target }) => ({ title, spec, target })))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy('')
+    }
+  }
+  async function start(ev) {
+    ev.preventDefault()
+    setBusy('run')
+    setError('')
+    try {
+      await run('teamRun', {
+        tasks: tasks.map((t) => ({ ...t, title: t.title.trim(), spec: t.spec.trim() || t.title.trim() })),
+        access: write && writers ? 'workspace-write' : 'read-only',
+        confirmWrite: write && writers && confirmed,
+        lead,
+        verify,
+      })
+      close()
+    } catch (err) {
+      setError(err.message)
+      setBusy('')
+    }
+  }
+  const edit = (i, patch) => setTasks(tasks.map((t, n) => (n === i ? { ...t, ...patch } : t)))
+  const valid = tasks?.length && tasks.every((t) => t.title.trim() && members.includes(t.target))
+  return (
+    <Sheet title="让团队开工" close={close}>
+      <form className="team-plan" onSubmit={start}>
+        {!tasks ? (
+          <div className="plan-start">
+            <p>
+              由一位成员把讨论结论拆成 1–5 项任务，你确认后，成员会在「{project?.name}」里按顺序执行，每人做完在群里汇报。
+            </p>
+            <div className="row">
+              <select aria-label="拆分人" value={lead} onChange={(ev) => setLead(ev.target.value)}>
+                {members.map((id) => (
+                  <option key={id} value={id}>
+                    由 {agent(id).name} 拆分
+                  </option>
+                ))}
+              </select>
+              <Button className="primary" disabled={!!busy} onClick={split}>
+                {busy === 'plan' ? '正在拆分…' : '拆分任务'}
+              </Button>
+              <Button onClick={() => setTasks([{ ...blank(), target: fallback }])}>自己写</Button>
+            </div>
+            {busy === 'plan' && <small className="typing">{agent(lead).name} 正在阅读讨论并拆分任务…</small>}
+          </div>
+        ) : (
+          <>
+            <ol className="plan-tasks">
+              {tasks.map((t, i) => (
+                <li key={i}>
+                  <span className="plan-index">{i + 1}</span>
+                  <div className="plan-fields">
+                    <div className="row">
+                      <input
+                        aria-label={'任务 ' + (i + 1) + ' 标题'}
+                        name="title"
+                        value={t.title}
+                        maxLength={200}
+                        placeholder="要做什么"
+                        onChange={(ev) => edit(i, { title: ev.target.value })}
+                      />
+                      <select
+                        aria-label={'任务 ' + (i + 1) + ' 负责人'}
+                        value={t.target}
+                        onChange={(ev) => edit(i, { target: ev.target.value })}
+                      >
+                        {members.map((id) => (
+                          <option key={id} value={id}>
+                            {agent(id).name}
+                            {canWrite(agent, id) ? ' · 可改文件' : ' · 只读'}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        icon={Trash2}
+                        title="删除任务"
+                        className="minor"
+                        onClick={() => setTasks(tasks.filter((_, n) => n !== i))}
+                      />
+                    </div>
+                    <textarea
+                      aria-label={'任务 ' + (i + 1) + ' 范围与验收'}
+                      name="spec"
+                      rows={2}
+                      maxLength={5000}
+                      value={t.spec}
+                      placeholder="范围与验收标准（选填）"
+                      onChange={(ev) => edit(i, { spec: ev.target.value })}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ol>
+            {tasks.length < 6 && (
+              <Button icon={Plus} className="add-task" onClick={() => setTasks([...tasks, { ...blank(), target: fallback }])}>
+                添加任务
+              </Button>
+            )}
+            <fieldset className="plan-access">
+              <legend>权限</legend>
+              <label className={!write ? 'on' : ''}>
+                <input type="radio" name="access" checked={!write} onChange={() => setWrite(false)} />
+                <span>
+                  只读
+                  <small>成员读取项目、运行不改文件的命令，给出分析和改动建议。</small>
+                </span>
+              </label>
+              <label className={write ? 'on' : ''} aria-disabled={!writers}>
+                <input type="radio" name="access" disabled={!writers} checked={write} onChange={() => setWrite(true)} />
+                <span>
+                  允许 Codex 修改项目文件
+                  <small>
+                    {writers
+                      ? '只对分给 Codex 的任务生效，限项目目录，不会提交、推送或切换分支。其他成员仍只读。'
+                      : '没有分给 Codex 的任务。'}
+                  </small>
+                </span>
+              </label>
+              {write && writers && (
+                <label className="check confirm-write">
+                  <input type="checkbox" checked={confirmed} onChange={(ev) => confirm(ev.target.checked)} />
+                  我确认允许 Codex 修改「{project?.name}」里的文件
+                </label>
+              )}
+            </fieldset>
+            <div className="row plan-verify">
+              <label className="check">
+                <input type="checkbox" checked={verify} onChange={(ev) => setVerify(ev.target.checked)} />
+                全部完成后验收
+              </label>
+              {verify && (
+                <select aria-label="验收人" value={lead} onChange={(ev) => setLead(ev.target.value)}>
+                  {members.map((id) => (
+                    <option key={id} value={id}>
+                      由 {agent(id).name} 验收
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          </>
+        )}
+        {error && <p role="alert" className="form-error">{error}</p>}
+        <footer>
+          <small>
+            {tasks
+              ? '按顺序执行，共 ' + (tasks.length + (verify ? 1 : 0)) + ' 次成员调用，使用各自的额度。'
+              : '拆分会调用一次所选成员。'}
+          </small>
+          <Button onClick={close}>取消</Button>
+          {tasks && (
+            <button
+              className="primary"
+              disabled={!valid || !!busy || (write && writers && !confirmed)}
+              type="submit"
+            >
+              {busy === 'run' ? '正在开始…' : '开始执行'}
+            </button>
+          )}
+        </footer>
+      </form>
+    </Sheet>
+  )
+}
+
+export function TeamAvatars({ ids }) {
+  return (
+    <span className="team-avatars">
+      {ids.slice(0, 4).map((id) => (
+        <Avatar id={id} key={id} />
+      ))}
+    </span>
+  )
+}

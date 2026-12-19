@@ -326,6 +326,7 @@ try {
   assert.ok(await p.getByLabel('自动连续讨论').isDisabled())
   await p.keyboard.press('Escape')
   await p.locator('nav').getByRole('button', { name: '新群聊', exact: true }).click()
+  await p.getByRole('button', { name: '更多群聊选项', exact: true }).click()
   const group = p.locator('.group-form')
   await group.getByLabel('Claude Code', { exact: true }).check()
   await group.getByLabel('Claude Code 模型', { exact: true }).selectOption('sonnet')

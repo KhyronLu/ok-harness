@@ -113,6 +113,7 @@ export function Composer({
   quotes = [],
   editQuote,
   updateQuotes,
+  team,
 }) {
   const initial = drafts.get(draftKey)
   const remembered = () => {
@@ -140,7 +141,9 @@ export function Composer({
     restricted,
   ])
   const canImage =
-    !meeting && !restricted && ['codex', 'antigravity'].includes(a?.id) && (!project || data.local)
+    !team &&
+    !meeting &&
+    !restricted && ['codex', 'antigravity'].includes(a?.id) && (!project || data.local)
   const images = files.some((f) => f.type.startsWith('image/'))
   const change = (v) => {
     update(v)
@@ -199,6 +202,7 @@ export function Composer({
     el.style.height = Math.min(190, el.scrollHeight) + 'px'
   }, [text])
   const ready =
+    !(team && team.members.length < 2) &&
     !(a?.id === 'claude-code' && a.disabled && !meeting) &&
     !a?.historyOnly &&
     (!!text.trim() || !!files.length || quotes.some((q) => q.comment))
@@ -259,8 +263,14 @@ export function Composer({
           aria-label="消息"
           ref={ref}
           placeholder={
-            a?.historyOnly
-              ? '请先在下方选择接续成员'
+            team
+              ? team.members.length < 2
+                ? '先在上面选两位或更多成员'
+                : team.discuss
+                  ? '描述问题：大家先各答，再互评，最后由 ' + agent(team.lead || team.members[0]).name + ' 汇总分工'
+                  : '发给 ' + team.members.length + ' 位成员，大家各自回答'
+              : a?.historyOnly
+                ? '请先在下方选择接续成员'
               : discuss
                 ? '发给全体讨论，最后由 ' + agent(lead).name + ' 汇总'
                 : r?.group
@@ -336,7 +346,7 @@ export function Composer({
                 )}
               </>
             )}
-            {meeting ? (
+            {team ? null : meeting ? (
               <Button icon={AtSign} title="点名成员" onClick={() => set(!open)} />
             ) : (
               <Access
@@ -398,7 +408,7 @@ export function Composer({
             </>
           )}
           {(!r?.group || !!r.active || !discuss) && controls}
-          {(!meeting || (r.group && data.local)) && (
+          {!team && (!meeting || (r.group && data.local)) && (
             <ModelTools
               {...tune}
               context={

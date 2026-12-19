@@ -354,6 +354,7 @@ export function web(
         'dispatch',
         'collaborate',
         'coordinate',
+        'teamRun',
         'task',
         'decide',
       ].includes(op)

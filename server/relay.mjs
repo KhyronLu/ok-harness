@@ -128,7 +128,7 @@ export function tool(s, actor, name, a) {
   })
 }
 export function mcp(s, actor) {
-  const server = new McpServer({ name: 'ok-harness', version: '0.6.0' })
+  const server = new McpServer({ name: 'ok-harness', version: '0.7.0' })
   for (const [name, shape] of Object.entries(schema)) {
     if (
       management.includes(name) &&

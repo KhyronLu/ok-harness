@@ -33,6 +33,7 @@ import {
   Search,
   GitFork,
   CircleCheck,
+  Smartphone,
 } from 'lucide-react'
 import {
   time,
@@ -51,8 +52,9 @@ import {
   shown,
   directIds,
 } from './common'
-import { Smartphone } from 'lucide-react'
 import { Phone } from './phone'
+import { BrandMark } from './brand'
+import { MemberPicker, TeamBar, TeamPlan } from './team'
 import { Forms } from './forms'
 import { Collaboration, Planning } from './collaboration'
 import { ProjectTree, ProjectDialog } from './projects'
@@ -75,6 +77,7 @@ import { BrowserPane } from './browser'
 import './browser.css'
 import { MemorySheet } from './memory'
 import { UsageCenter } from './usage-center'
+import './theme.css'
 
 function Pair({ login, error }) {
   return (
@@ -85,7 +88,10 @@ function Pair({ login, error }) {
           login(ev.target.code.value.trim())
         }}
       >
-        <h1>OK Harness</h1>
+        <h1>
+          <BrandMark size={30} />
+          OK Harness
+        </h1>
         <h2>配对这台设备</h2>
         <p>
           在已登录窗口的「设置」里生成配对码，或在本机项目目录运行 <code>npm run pair</code>。
@@ -118,6 +124,10 @@ function App() {
     [efforts, setEfforts] = useState({}),
     [project, setProject] = useState(''),
     [query, search] = useState('')
+  const [team, setTeamMode] = useState(false),
+    [picked, setPicked] = useState([]),
+    [discuss, setDiscuss] = useState(true),
+    [lead, setLead] = useState('')
   const [pane, setPane] = useState(''),
     [seed, setSeed] = useState(null)
   const [request, setRequest] = useState()
@@ -293,8 +303,10 @@ function App() {
     show({ type, item })
     if (short()) setLeft(false)
   }
-  const fresh = (m = '', p = '') => {
+  const fresh = (m = '', p = '', together = false) => {
     setWho(m)
+    if (together) setTeam(true)
+    else setTeamMode(false)
     setProject(p)
     select('')
     search('')
@@ -324,8 +336,54 @@ function App() {
         {items}
       </section>
     ) : null
+  const groupable = (a) =>
+    shown(a) &&
+    (a.id !== 'claude-code' || data.local) &&
+    ((directIds.includes(a.id) && !a.bot && !a.persona && (a.models?.length || a.native)) ||
+      (data.local &&
+        a.persona &&
+        a.role &&
+        shown(agent(a.provider)) &&
+        agent(a.provider).models?.some((m) => m.id === a.model)))
+  const members = picked.filter((id) => data.agents.some((a) => a.id === id && groupable(a)))
+  const setTeam = (on) => {
+    if (on) {
+      const pool = data.agents.filter(groupable).map((a) => a.id)
+      const start = [...new Set([...(pool.includes(who) ? [who] : []), ...pool])].slice(0, 2)
+      setPicked(start)
+      setLead(start[0] || '')
+    } else if (members[0]) setWho(members[0])
+    setTeamMode(on)
+  }
+  const pick = (id) => {
+    if (!team) {
+      setWho(id)
+      if (!agent(id).models && !agent(id).bot) setProject('')
+      return
+    }
+    const next = members.includes(id) ? members.filter((m) => m !== id) : [...members, id].slice(-4)
+    setPicked(next)
+    if (!next.includes(lead)) setLead(next[0] || '')
+  }
   const send = async (body, options) => {
     if (r) return run('post', { body, ...options })
+    if (team) {
+      if (members.length < 2) throw new Error('群聊请至少选择两位成员')
+      const { access, confirmFull, ...rest } = options
+      return run('create', {
+        ...rest,
+        kind: 'meeting',
+        group: true,
+        topic: body.slice(0, 54),
+        members,
+        project,
+        models,
+        efforts,
+        body,
+        discuss,
+        lead: members.includes(lead) ? lead : members[0],
+      })
+    }
     if (!data.agents.some((a) => a.id === who && shown(a))) throw new Error('当前成员暂不可用，请重新选择')
     return run('create', {
       topic: body.slice(0, 54),
@@ -381,7 +439,10 @@ function App() {
           <nav>
             <Divider pane="nav" />
             <header>
-              <h1>OK Harness</h1>
+              <h1>
+                <BrandMark size={24} />
+                OK Harness
+              </h1>
               <Button
                 icon={ChevronLeft}
                 className="outline compact"
@@ -394,7 +455,7 @@ function App() {
                 新对话
               </Button>
               <div className="nav-together">
-                <Button icon={MessagesSquare} onClick={() => open('group')}>
+                <Button icon={MessagesSquare} onClick={() => fresh(who, project, true)}>
                   新群聊
                 </Button>
                 <Button icon={UsersRound} onClick={() => open('meeting')}>
@@ -479,7 +540,7 @@ function App() {
             <h2 className="cut" title={r?.topic}>
               {newChat ? data.projects.find((p) => p.id === project)?.name || '新对话' : r?.topic}
             </h2>
-            {meeting && (
+            {meeting && !(r.group && r.state === 'open' && !r.active) && (
               <span className={'badge ' + r.state}>
                 <i className={r.state} />
                 {status}
@@ -580,40 +641,38 @@ function App() {
               ) : (
                 <>
                   <div className="hero">
-                    <Avatar id={who} />
-                    <h3>和 {selected.name} 聊聊</h3>
-                    <p>{selected.role || '直接提问，或邀请多个成员一起讨论。'}</p>
+                    <BrandMark size={44} className="hero-mark" />
+                    <h3>{team ? '组一个 AI 小队' : '和 ' + selected.name + ' 聊聊'}</h3>
+                    <p>
+                      {team
+                        ? '几位成员一起看同一个问题，讨论出方案后可以按分工把事情做完。'
+                        : selected.role || '直接提问，或切到「群聊」让几位成员一起想。'}
+                    </p>
                   </div>
-                  <div className="start-pickers">
-                    <select
-                      aria-label="对话成员"
-                      value={who}
-                      onChange={(ev) => {
-                        const next = ev.target.value
-                        setWho(next)
-                        if (!agent(next).models && !agent(next).bot) setProject('')
-                      }}
-                    >
-                      {!data.agents.some((a) => a.id === who && shown(a)) && (
-                        <option value={who} disabled>
-                          {selected.name} · 暂不可用
-                        </option>
-                      )}
-                      {data.agents.filter(shown).map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                        </option>
-                      ))}
-                    </select>
-                    {!selected.external && !selected.persona && !selected.desktop && (
+                  <MemberPicker
+                    agent={agent}
+                    options={data.agents
+                      .filter(shown)
+                      .map((a) => ({ a, disabled: team && !groupable(a) }))}
+                    picked={team ? members : [who]}
+                    {...{ team, setTeam, pick, lead, setLead, discuss, setDiscuss }}
+                  />
+                  {(team || !(selected.external || selected.persona || selected.desktop)) && (
+                    <div className="start-pickers">
                       <Project data={data} value={project} change={setProject} />
-                    )}
-                  </div>
+                      {team && (
+                        <Button className="meetlink" onClick={() => open('group')}>
+                          更多群聊选项
+                        </Button>
+                      )}
+                    </div>
+                  )}
                   <Composer
-                    key={'new:' + who + ':' + project}
-                    draftKey={'new:' + (directIds.includes(who) ? 'models' : who) + ':' + project}
+                    key={'new:' + (team ? 'team' : who) + ':' + project}
+                    draftKey={'new:' + (team ? 'team' : directIds.includes(who) ? 'models' : who) + ':' + project}
                     {...{ send, toast, agent, data, act, memoryOpen }}
-                    a={selected}
+                    team={team ? { members, discuss, lead } : null}
+                    a={team ? agent(members[0] || who) : selected}
                     project={data.projects.find((p) => p.id === project)}
                     tune={{
                       dashboard: data.local ? () => open('usage') : null,
@@ -631,16 +690,6 @@ function App() {
                       },
                     }}
                   />
-                  <div className="discussion-links">
-                    <Button className="meetlink" icon={MessagesSquare} onClick={() => open('group')}>
-                      新群聊
-                      <ChevronRight size={15} />
-                    </Button>
-                    <Button className="meetlink" icon={UsersRound} onClick={() => open('meeting')}>
-                      新会议
-                      <ChevronRight size={15} />
-                    </Button>
-                  </div>
                 </>
               )}
             </div>
@@ -794,6 +843,12 @@ function App() {
                             : '已暂停，当前发言完成后停止。'}
                       </div>
                     )}
+                    {r.group && (
+                      <TeamBar
+                        {...{ r, data, agent, act }}
+                        plan={(tasks) => open('teamPlan', tasks)}
+                      />
+                    )}
                     <Composer
                       key={id + (meeting ? '' : r.members[0])}
                       draftKey={id}
@@ -822,6 +877,8 @@ function App() {
                                     answers: '1/3 独立回答',
                                     review: '2/3 交叉互评',
                                     synthesis: '3/3 汇总分工',
+                                    work: '按分工执行',
+                                    verify: '验收',
                                   }[r.phase]
                                 : r.responding?.length + ' 位正在回复'}
                             </small>
@@ -975,7 +1032,7 @@ function App() {
                     添加任务
                   </Button>
                 </h3>
-                {r.members.some((m) => m !== 'claude-code' && agent(m).models) && (
+                {!r.group && r.members.some((m) => m !== 'claude-code' && agent(m).models) && (
                   <Coordination
                     key={r.id + '-' + r.members.join(',')}
                     {...{ r, agent, run, open, toast, canTeam, runningTeam }}
@@ -1054,7 +1111,7 @@ function App() {
                             icon={Plus}
                             onClick={() => open('task', { title: l.replace(/^\s*[-*] \[ \]\s*/, '') })}
                           >
-                            {l.slice(6)}
+                            {l.replace(/^\s*[-*] \[ \]\s*/, '')}
                           </Button>
                         ))}
                       <Clipboard body={r.summary} />
@@ -1086,6 +1143,8 @@ function App() {
             <MemorySheet close={() => show(null)} initial={projectName?.name || ''} saveText={modal.item} />
           ) : modal.type === 'usage' ? (
             <UsageCenter close={() => show(null)} room={r?.id} initialRoom={modal.item} />
+          ) : modal.type === 'teamPlan' && r ? (
+            <TeamPlan {...{ r, data, agent, run }} initial={modal.item} close={() => show(null)} />
           ) : modal.type === 'collaborate' && r ? (
             <Collaboration
               {...{ r, data, agent, run }}
@@ -1313,7 +1372,11 @@ function Timeline({ r, live, agent, act, picking, jump, saveMemory, local }) {
                       <small>
                         {r.group
                           ? [
-                              m.phase === 'synthesis'
+                              m.phase === 'work'
+                                ? '执行 · ' + (m.task || '分工')
+                                : m.phase === 'verify'
+                                  ? '验收'
+                                  : m.phase === 'synthesis'
                                 ? '汇总分工'
                                 : m.phase === 'review'
                                   ? '交叉互评'
@@ -1428,7 +1491,15 @@ function Timeline({ r, live, agent, act, picking, jump, saveMemory, local }) {
                 <ToolActivity activity={r.liveActivity?.[id]} source={r.turn + '-' + id} />
                 <small className="typing">
                   {' '}
-                  {r.phase === 'synthesis' ? '正在汇总方案和分工…' : r.review ? '正在互评…' : '正在独立回答…'}
+                  {r.phase === 'work'
+                    ? '正在执行「' + (r.work?.tasks.find((t) => t.state === 'running')?.title || '分工') + '」…'
+                    : r.phase === 'verify'
+                      ? '正在验收…'
+                      : r.phase === 'synthesis'
+                        ? '正在汇总方案和分工…'
+                        : r.review
+                          ? '正在互评…'
+                          : '正在独立回答…'}
                 </small>
               </div>
             </div>

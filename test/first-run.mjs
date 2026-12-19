@@ -65,13 +65,16 @@ try {
   tools.add('antigravity')
   await click('重新检测')
   await p.getByText('和 Antigravity 聊聊').waitFor()
-  const member = p.getByLabel('对话成员', { exact: true })
+  const member = {
+    inputValue: () =>
+      p.locator('.member-chip[aria-pressed=true]').evaluate((el) => el.textContent.trim().toLowerCase()),
+  }
   assert.equal(await member.inputValue(), 'antigravity')
   const draft = p.locator('.box textarea').first()
   await draft.fill('检查笔记')
   tools.add('codex')
   await app.refresh()
-  await p.waitForFunction(() => [...document.querySelectorAll('option')].some((x) => x.value === 'codex'))
+  await p.locator('.member-chip', { hasText: 'Codex' }).waitFor()
   assert.equal(await member.inputValue(), 'antigravity')
   assert.equal(await draft.inputValue(), '检查笔记')
   await click('新建项目')
