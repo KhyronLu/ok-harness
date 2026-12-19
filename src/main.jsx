@@ -419,7 +419,7 @@ function App() {
     !!projectName?.branch &&
     !projectName.localOnly &&
     !projectName.folder &&
-    r?.members.some((m) => m !== 'claude-code' && agent(m).models) &&
+    r?.members.some((m) => agent(m).canCoordinate) &&
     data.agents.some((a) => a.native && a.models)
   const runningTeam = ['running', 'summarizing'].includes(r?.collaboration?.state)
   return (
@@ -559,7 +559,7 @@ function App() {
                         ? details()
                         : open(
                             'collaborate',
-                            r.members.find((m) => m !== 'claude-code' && agent(m).models),
+                            r.members.find((m) => agent(m).canCoordinate),
                           )
                     }
                   >
@@ -846,7 +846,7 @@ function App() {
                     {r.group && (
                       <TeamBar
                         {...{ r, data, agent, act }}
-                        plan={(tasks) => open('teamPlan', tasks)}
+                        plan={(options) => open('teamPlan', options)}
                       />
                     )}
                     <Composer
@@ -1038,7 +1038,7 @@ function App() {
                     添加任务
                   </Button>
                 </h3>
-                {!r.group && r.members.some((m) => m !== 'claude-code' && agent(m).models) && (
+                {!r.group && r.members.some((m) => agent(m).canCoordinate) && (
                   <Coordination
                     key={r.id + '-' + r.members.join(',')}
                     {...{ r, agent, run, open, toast, canTeam, runningTeam }}
@@ -1195,7 +1195,7 @@ function App() {
   )
 }
 function Coordination({ r, agent, run, open, toast, canTeam, runningTeam }) {
-  const leaders = r.members.filter((m) => m !== 'claude-code' && agent(m).models)
+  const leaders = r.members.filter((m) => agent(m).canCoordinate)
   const [leader, choose] = useState(leaders.includes(r.host) ? r.host : leaders[0])
   const [working, set] = useState('')
   const go = async (mode) => {

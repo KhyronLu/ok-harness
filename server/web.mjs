@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { createHmac } from 'node:crypto'
 import { check, line, hash, uid, secret, stateOf } from './store.mjs'
 import { collaboration } from './collaboration.mjs'
-import { engine } from './engine.mjs'
+import { canCoordinate, engine } from './engine.mjs'
 import * as orca from './orca.mjs'
 import { probeDesktop, desktopAgent, openDesktop, isDesktop } from './grok.mjs'
 import {
@@ -26,6 +26,7 @@ import {
   registerProject,
   rememberLocal,
   projectCatalog,
+  projectKey,
   verifyProject,
   threads,
   importHistory,
@@ -537,8 +538,15 @@ export function web(
       const r = s.room(a.id)
       const p = e.project(r.project)
       check(r.group && p?.path, '请先给群聊关联一个本机项目')
+      const binding = projectKey(s, p)
+      const changed = '关联项目已变化，请重新打开分工并确认项目'
+      check(a.project === r.project && (op === 'teamCheck' || a.projectKey === binding), changed, 409)
       const state = await inspectChanges(await verifyProject(s, p))
-      if (op === 'teamCheck') return state
+      // Both filesystem operations yield to other clients. Recheck the room
+      // and catalog before accepting the result or entering the engine.
+      check(s.room(a.id).project === r.project && projectKey(s, e.project(r.project)) === binding, changed, 409)
+      check(!busy.has('switch:' + p.path), '此项目正在切换 Git 分支，请稍后重试', 409)
+      if (op === 'teamCheck') return { ...state, projectKey: binding }
       check(state.git || a.allowDirty === true, '这个项目不是 Git 仓库，改动无法用 git 检查或撤销。请确认后再开工', 409)
       check(
         !state.count || a.allowDirty === true,
@@ -620,7 +628,11 @@ export function web(
         desktop: local ? inv.desktop : null,
         agents: e
           .roster()
-          .map((a) => (!local && (a.desktop || a.id === codeId) ? { ...a, disabled: true } : a)),
+          .map((a) => ({
+            ...a,
+            canCoordinate: canCoordinate(a),
+            ...(!local && (a.desktop || a.id === codeId) ? { disabled: true } : {}),
+          })),
         limit: s.get('limit') || 6,
         rooms: rooms.map(
           ({

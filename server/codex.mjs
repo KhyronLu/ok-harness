@@ -1,3 +1,4 @@
+import pkg from '../package.json' with { type: 'json' }
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { realpathSync } from 'node:fs'
@@ -53,7 +54,7 @@ export async function appServer(read, { signal, timeout = 22000, cwd } = {}) {
   try {
     signal?.throwIfAborted()
     await call('initialize', {
-      clientInfo: { name: 'ok_harness', title: 'OK Harness', version: '0.7.2' },
+      clientInfo: { name: 'ok_harness', title: 'OK Harness', version: pkg.version },
       capabilities: { experimentalApi: true },
     })
     write({ method: 'initialized', params: {} })

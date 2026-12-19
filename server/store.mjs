@@ -179,6 +179,11 @@ export function database(folder = home) {
     rooms,
     create,
     read,
+    bodyAt: (id, seq) => db.prepare('SELECT body FROM msgs WHERE room=? AND seq=?').get(id, seq)?.body,
+    latestSynthesis: (id) =>
+      db.prepare(
+        "SELECT seq FROM msgs JOIN records ON k='detail:'||seq WHERE room=? AND json_extract(v,'$.phase')='synthesis' ORDER BY seq DESC LIMIT 1",
+      ).get(id)?.seq ?? null,
     recent,
     post,
     task,

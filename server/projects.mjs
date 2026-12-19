@@ -105,9 +105,17 @@ async function identity(path) {
   check(info.isDirectory() && full !== homedir() && full !== parse(full).root, '项目目录不可用')
   return [full, String(info.dev), String(info.ino)]
 }
+function projectRecord(s, p) {
+  return s.get('registered:' + p.id) || s.get('last-projects')?.find((x) => x.linked.id === p.id)
+}
+// Bind a team confirmation to the catalog entry, including the directory's
+// device and inode. verifyProject additionally checks the live filesystem.
+export function projectKey(s, p) {
+  return p?.path && hash(JSON.stringify([p.id, p.path, projectRecord(s, p)?.identity]))
+}
 export async function verifyProject(s, p) {
   check(p?.path, '此项目已离线，请刷新')
-  const record = s.get('registered:' + p.id) || s.get('last-projects')?.find((x) => x.linked.id === p.id)
+  const record = projectRecord(s, p)
   if (!p.localOnly && !record) return p.path
   const current = await identity(p.path).catch(() => null)
   check(

@@ -16,7 +16,12 @@ writeFileSync(join(path, 'README.md'), '# Notes\n')
 git('add', '.')
 git('commit', '-qm', 'init')
 const s = database(folder)
+s.set('claude-method', 'mock')
+s.set('persona:local:reviewer', {
+  id: 'local:reviewer', name: 'Reviewer', persona: true, role: 'Review', provider: 'dsh', model: 'm',
+})
 const calls = []
+const workPrompts = []
 const prompts = []
 let hold = null // while set, task calls wait until released or aborted
 const inv = {
@@ -46,6 +51,7 @@ const app = web(s, resolve('dist'), {
         { title: '审查边界', spec: '列出冲突', target: 'antigravity' },
       ])
     if (prompt.includes('你的任务：') || prompt.includes('你负责验收')) {
+      workPrompts.push(prompt)
       calls.push([id, options.sandbox])
       if (options.sandbox === 'workspace-write') writeFileSync(join(options.cwd, 'store.js'), 'export {}\n')
       if (!prompt.includes('你的任务：'))
@@ -75,14 +81,18 @@ try {
   await p.goto(url + '#' + ticket(s))
   await p.getByRole('radio', { name: '群聊' }).click()
   assert.equal(await p.locator('.member-chip[aria-pressed=true]').count(), 2)
+  await p.locator('.member-chip').filter({ hasText: 'Claude Code' }).click()
   await p.getByLabel('关联项目').selectOption('p')
   await snap(p, 'team-home')
   await p.locator('.box textarea').fill('离线编辑怎么做？')
   await p.locator('.box textarea').press('Enter')
   await p.getByText('方案：先离线保存。').waitFor()
   await p.getByRole('button', { name: '让团队开工' }).click()
+  assert.equal(await p.getByLabel('拆分人').locator('option[value="claude-code"]').count(), 0)
   await p.getByRole('button', { name: '拆分任务' }).click()
   await p.getByLabel('任务 2 负责人').waitFor()
+  for (const label of ['任务 2 负责人', '验收人'])
+    assert.equal(await p.getByLabel(label).locator('option[value="claude-code"]').count(), 1)
   assert.equal(await p.getByLabel('任务 1 负责人').inputValue(), 'codex')
   const start = p.getByRole('button', { name: '开始执行' })
   await p.getByText('允许 Codex 修改项目文件').click()
@@ -138,6 +148,38 @@ try {
     ['codex', 'read-only'],
     ['codex', 'read-only'],
   ])
+  // Continue the skipped task. The previous note and completed report must
+  // reach the remaining member and verifier, without re-running the first task.
+  workPrompts.length = 0
+  await p.getByRole('button', { name: '继续未完成的 1 项' }).click()
+  assert.equal(await p.getByLabel('任务 1 负责人').inputValue(), 'antigravity')
+  assert.equal(await p.getByLabel('任务 2 负责人').count(), 0)
+  await p.getByLabel('验收人').selectOption('claude-code')
+  await start.click()
+  await p.locator('.team-plan').waitFor({ state: 'detached' })
+  await p.getByText('团队已完成分工').waitFor()
+  assert.deepEqual(calls.slice(2), [['antigravity', 'read-only'], ['claude-code', 'read-only']])
+  assert.equal(workPrompts.length, 2)
+  for (const prompt of workPrompts) {
+    assert.match(prompt, /<用户补充>\n记得给离线队列补测试/)
+    assert.match(prompt, /<已完成的分工>[\s\S]*重开后按顺序回放/)
+  }
+  // A group with no automatic planner still has a usable manual entry.
+  const page = await browser.newPage()
+  page.setDefaultTimeout(6500)
+  page.on('pageerror', (err) => errors.push(err.message))
+  await page.goto(url + '#' + ticket(s))
+  await page.getByRole('radio', { name: '群聊' }).click()
+  for (const name of ['Codex', 'Antigravity', 'Claude Code', 'Reviewer'])
+    await page.locator('.member-chip').filter({ hasText: name }).click()
+  await page.getByLabel('关联项目').selectOption('p')
+  await page.locator('.box textarea').fill('审查测试方案')
+  await page.locator('.box textarea').press('Enter')
+  await page.getByRole('button', { name: '让团队开工' }).click()
+  await page.getByText(/当前成员不支持自动拆分/).waitFor()
+  assert.equal(await page.getByRole('button', { name: '拆分任务' }).count(), 0)
+  await page.getByRole('button', { name: '自己写' }).click()
+  assert.equal(await page.getByLabel('任务 1 负责人').locator('option').count(), 2)
   assert.deepEqual(errors, [])
   console.log('Home group, discussion, plan split, worktree check, write confirmation, ordered work, change summary, verification, notes, skip and redo passed')
 } finally {

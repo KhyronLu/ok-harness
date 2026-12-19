@@ -20,8 +20,8 @@ function fileLabel(name) {
   const f = name.startsWith('/') || name.includes('..') ? name.split('/').at(-1) : name.replace(/^\.\//, '')
   if (safeFile.test(f)) return f
 }
-// Quote-aware split into simple commands. A heredoc body, redirect targets and
-// quoted strings are data: they are never shown and never start a command.
+// Keep each quoted argument together. Only a whole, allowlisted filename
+// may survive quoting, never a filename-like fragment inside a sentence.
 function simpleCommands(src) {
   const out = []
   let cur = '',
@@ -31,9 +31,18 @@ function simpleCommands(src) {
   for (let i = 0; i < src.length && out.length < 12; i++) {
     const ch = src[i]
     if (quote) {
-      if (!redirect) cur += ch
+      if (!redirect) cur += /\s/.test(ch) ? '…' : ch
       if (ch === quote) quote = null
-      else if (ch === '\\' && quote === '"' && i + 1 < src.length) cur += redirect ? '' : src[++i]
+      else if (ch === '\\' && quote === '"' && i + 1 < src.length) {
+        i++
+        if (!redirect) cur += '…'
+      }
+      continue
+    }
+    if (ch === '#' && (!i || /[\s;|&]/.test(src[i - 1]))) {
+      const end = src.indexOf('\n', i)
+      if (end < 0) break
+      i = end - 1
       continue
     }
     if (ch === "'" || ch === '"') {
@@ -42,7 +51,7 @@ function simpleCommands(src) {
       continue
     }
     if (ch === '\\') {
-      if (!redirect) cur += ch + (src[i + 1] ?? '')
+      if (!redirect) cur += '…'
       i++
       continue
     }
@@ -88,6 +97,7 @@ function simpleLabel(part) {
   if (shellWords.has(program)) return program + ' …'
   // Program names come from a fixed list: an unknown word may be anything.
   if (!executables.has(program)) return '…'
+  if (program === 'echo' || program === 'printf') return words.length ? program + ' …' : program
   const out = [program]
   for (const a of words.slice(0, 14)) {
     if (/^-(?:[ec]|Command)$/.test(a) && interpreters.includes(program)) {

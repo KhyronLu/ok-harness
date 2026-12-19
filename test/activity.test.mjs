@@ -5,6 +5,16 @@ import { commandLabel, publicText, activityLog } from '../server/activity.mjs'
 import { orcaProgress } from '../server/orca.mjs'
 import { toolLog } from '../server/tools.mjs'
 
+test('shell comments and quoted prose do not invent commands or filename arguments', () => {
+  assert.equal(commandLabel('git status --short # report; cat imaginary.json'), 'git status --short')
+  assert.equal(commandLabel("bash -lc 'pwd;# cat example.txt\nnpm test'"), 'pwd · npm test')
+  assert.equal(commandLabel('echo "Test sample.txt"; printf "demo.txt"'), 'echo … · printf …')
+  assert.equal(commandLabel('rg "Test sample.txt" src/main.jsx'), 'rg … src/main.jsx')
+  assert.equal(commandLabel('echo "# ; cat imaginary.json"; pwd'), 'echo … · pwd')
+  assert.equal(commandLabel('echo a#b; pwd'), 'echo … · pwd')
+  assert.equal(commandLabel('echo \\#; pwd'), 'echo … · pwd')
+  assert.equal(commandLabel('# git push; cat example.txt'), undefined)
+})
 test('only allowlisted command summaries and public progress cross the local display boundary', () => {
   assert.equal(commandLabel('/bin/zsh -lc "git status --short"'), 'git status --short')
   assert.equal(commandLabel('/bin/zsh -lc "D=a; npm run build"'), 'npm run build')

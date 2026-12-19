@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, symlinkSync, renameSync } from 'node:fs'
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, symlinkSync, renameSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -773,12 +773,14 @@ test('writing team work checks the Git worktree first and records what changed',
   const created = await call('create', { kind: 'meeting', group: true, members: ['codex', 'antigravity'], project: 'p' })
   assert.equal(created.status, 200, JSON.stringify(created.body))
   const { id } = created.body
-  assert.deepEqual((await call('teamCheck', { id })).body, { git: true, count: 0, files: [], stat: '' })
+  const { projectKey, ...clean } = (await call('teamCheck', { id, project: 'p' })).body
+  assert.ok(projectKey)
+  assert.deepEqual(clean, { git: true, count: 0, files: [], stat: '' })
   writeFileSync(join(repo, 'a.txt'), 'two\n')
-  const before = (await call('teamCheck', { id })).body
+  const before = (await call('teamCheck', { id, project: 'p' })).body
   assert.equal(before.count, 1)
   assert.match(before.stat, /a\.txt/)
-  const run = { id, tasks: [{ title: 'Edit', spec: 'x', target: 'codex' }], access: 'workspace-write', confirmWrite: true, verify: false }
+  const run = { id, project: 'p', projectKey, tasks: [{ title: 'Edit', spec: 'x', target: 'codex' }], access: 'workspace-write', confirmWrite: true, verify: false }
   const refused = await call('teamRun', { ...run, key: 'k1' })
   assert.equal(refused.status, 409)
   assert.match(refused.body.error, /1 处未提交/)
@@ -873,4 +875,189 @@ test('during team work the user can add notes, skip tasks, redo the running one 
     ],
   )
   assert.throws(() => e.action('teamTask', { id, task: b.id, op: 'skip', key: 's2' }, { local: true }), /没有在执行/)
+})
+
+const localTeam = { local: true }
+const teamTask = (title, target) => ({ title, spec: 'Check ' + title, target })
+
+test('skipping twice while cancellation drains keeps the correct task, member and sandbox', async (t) => {
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const calls = []
+  const { s, e, root, inv } = setup(t, async (member, input, _m, _s, _d, _l, _e, { sandbox }) => {
+    calls.push([member, input.match(/你的任务：(.+)/)?.[1], sandbox])
+    if (calls.length === 1) {
+      started.resolve()
+      await release.promise
+    }
+    return 'ok'
+  })
+  inv.projects = [{ id: 'p', path: root }]
+  const { id } = e.action('create', { ...params, project: 'p' })
+  const tasks = [teamTask('A', 'antigravity'), teamTask('B', 'codex'), teamTask('C', 'antigravity')]
+  e.action('teamRun', { id, tasks, access: 'workspace-write', confirmWrite: true, verify: false }, localTeam)
+  await started.promise
+  for (const item of s.room(id).work.tasks.slice(0, 2))
+    e.action('teamTask', { id, task: item.id, op: 'skip' }, localTeam)
+  release.resolve()
+  await done(e)
+  assert.deepEqual(calls, [['antigravity', 'A', 'read-only'], ['antigravity', 'C', 'read-only']])
+  assert.deepEqual(s.read(id).map((m) => [m.author, m.task]), [['antigravity', 'C']])
+  assert.deepEqual(s.room(id).work.tasks.map((task) => task.state), ['skipped', 'skipped', 'done'])
+})
+
+test('write approval cannot follow another client to a new project or a replaced directory', async (t) => {
+  const { web, ticket } = await import('../server/web.mjs')
+  const { s, inv, root } = setup(t)
+  inv.online = true
+  inv.projects = ['A', 'B'].map((id) => {
+    const path = join(root, id)
+    mkdirSync(path)
+    return { id, path, name: id }
+  })
+  const checking = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let pause = false
+  const calls = []
+  const app = web(s, '.', {
+    load: async () => inv,
+    inspectChanges: async (cwd) => {
+      if (pause) {
+        checking.resolve(cwd)
+        await release.promise
+      }
+      return { git: true, count: 0, files: [], stat: '' }
+    },
+    ask: async (...args) => {
+      calls.push(args.at(-1).cwd)
+      return 'ok'
+    },
+  })
+  await app.refresh()
+  await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok))
+  t.after(() => {
+    release.resolve()
+    app.server.close()
+  })
+  const client = async () => {
+    let cookie = ''
+    const call = async (op, body) => {
+      const res = await fetch('http://127.0.0.1:' + app.server.address().port + '/api/' + op, {
+        method: 'POST',
+        headers: { cookie, 'Content-Type': 'application/json', 'X-OKH': '1' },
+        body: JSON.stringify(body),
+      })
+      if (op === 'pair') cookie = res.headers.get('set-cookie').split(';')[0]
+      return { status: res.status, body: await res.json() }
+    }
+    await call('pair', { token: ticket(s) })
+    return call
+  }
+  const first = await client()
+  const second = await client()
+  const { id } = (await first('create', { ...params, project: 'A' })).body
+  const { projectKey } = (await first('teamCheck', { id, project: 'A' })).body
+  assert.ok(projectKey)
+  const run = { id, project: 'A', projectKey, tasks: [teamTask('A', 'codex')], access: 'workspace-write', confirmWrite: true }
+  assert.equal((await first('teamRun', { ...run, projectKey: undefined })).status, 409)
+  pause = true
+  const request = first('teamRun', run)
+  const inspected = await Promise.race([checking.promise, request])
+  assert.equal(inspected, realpathSync(inv.projects[0].path))
+  assert.equal((await second('linkProject', { id, project: 'B' })).status, 200)
+  release.resolve()
+  assert.equal((await request).status, 409)
+  assert.equal((await first('teamRun', run)).status, 409)
+  assert.equal((await first('teamCheck', { id, project: 'A' })).status, 409)
+  await second('linkProject', { id, project: 'A' })
+  renameSync(inspected, inspected + '-old')
+  mkdirSync(inspected)
+  await app.refresh()
+  assert.equal((await first('teamRun', run)).status, 409)
+  assert.equal(s.room(id).work, undefined)
+  assert.deepEqual(calls, [])
+})
+
+test('resuming a stopped plan preserves notes and reports beyond 2000 messages without restoring write access', async (t) => {
+  const started = Promise.withResolvers()
+  const calls = []
+  const { s, e, inv, root } = setup(t, async (id, input, _m, signal, _d, _l, _e, { sandbox }) => {
+    calls.push({ id, input, sandbox })
+    if (calls.length === 2) {
+      started.resolve()
+      await new Promise((ok) => signal.addEventListener('abort', ok, { once: true }))
+    }
+    return 'report from ' + id
+  })
+  inv.projects = [{ id: 'p', path: root }]
+  const { id } = e.action('create', { ...params, project: 'p' })
+  s.tx(() => {
+    for (let i = 0; i < 2000; i++) s.append(id, 'me', 'earlier', [])
+    const m = s.post(s.room(id), 'codex', 'Original plan')
+    s.set('detail:' + m.seq, { phase: 'synthesis' })
+  })
+  const tasks = [teamTask('A', 'antigravity'), teamTask('B', 'codex')]
+  e.action('teamRun', { id, tasks, access: 'workspace-write', confirmWrite: true }, localTeam)
+  await started.promise
+  e.action('post', { id, body: 'Use this additional requirement' }, localTeam)
+  e.action('stop', { id }, localTeam)
+  await done(e)
+  const resume = s.room(id).work.id
+  const retry = { id, tasks: tasks.slice(1), resume }
+  e.action('teamRun', retry, localTeam)
+  await done(e)
+  assert.equal(calls.length, 4)
+  for (const { input, sandbox } of calls.slice(2)) {
+    assert.equal(sandbox, 'read-only')
+    assert.match(input, /Original plan/)
+    assert.match(input, /Use this additional requirement/)
+    assert.match(input, /report from antigravity/)
+  }
+  assert.throws(() => e.action('teamRun', retry, localTeam), /原分工/)
+  e.action('teamRun', { id, tasks: tasks.slice(1), verify: false }, localTeam)
+  await done(e)
+  assert.doesNotMatch(calls.at(-1).input, /Use this additional requirement|report from antigravity/)
+})
+
+test('skipping the entire queue during cancellation ends the run without a stale task or verifier', async (t) => {
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const calls = []
+  const { s, e, inv, root } = setup(t, async (member) => {
+    calls.push(member)
+    started.resolve()
+    await release.promise
+    return 'discard this'
+  })
+  inv.projects = [{ id: 'p', path: root }]
+  const { id } = e.action('create', { ...params, project: 'p' })
+  const tasks = [teamTask('A', 'antigravity'), teamTask('B', 'codex')]
+  e.action('teamRun', { id, tasks, verify: true }, localTeam)
+  await started.promise
+  for (const { id: task } of s.room(id).work.tasks)
+    e.action('teamTask', { id, op: 'skip', task }, localTeam)
+  release.resolve()
+  await done(e)
+  assert.deepEqual(calls, ['antigravity'])
+  assert.equal(s.room(id).work.state, 'done')
+  assert.deepEqual(s.room(id).queue, [])
+  assert.deepEqual(s.read(id), [])
+})
+
+test('a refreshed catalog cannot redirect the next writing task to a different path', async (t) => {
+  const calls = []
+  const { s, e, root, inv } = setup(t, async (member) => {
+    calls.push(member)
+    inv.projects = [{ id: 'p', path: join(root, 'other') }]
+    return 'report'
+  })
+  mkdirSync(join(root, 'other'))
+  inv.projects = [{ id: 'p', path: root }]
+  const { id } = e.action('create', { ...params, project: 'p' })
+  const tasks = [teamTask('A', 'antigravity'), teamTask('B', 'codex')]
+  e.action('teamRun', { id, tasks, access: 'workspace-write', confirmWrite: true }, localTeam)
+  await done(e)
+  assert.deepEqual(calls, ['antigravity'])
+  assert.equal(s.room(id).work.state, 'failed')
+  assert.match(s.room(id).work.tasks[1].error, /项目目录已变化/)
 })

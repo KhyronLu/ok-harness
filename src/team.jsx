@@ -234,7 +234,15 @@ export function TeamBar({ r, data, agent, act, plan }) {
           </small>
           <span className="spacer" />
           {left.length > 0 && (
-            <Button className="outline" onClick={() => plan(left.map(({ title, spec, target }) => ({ title, spec, target })))}>
+            <Button
+              className="outline"
+              onClick={() =>
+                plan({
+                  resume: work.id || work.started,
+                  tasks: left.map(({ title, spec, target }) => ({ title, spec, target })),
+                })
+              }
+            >
               继续未完成的 {left.length} 项
             </Button>
           )}
@@ -270,11 +278,14 @@ export function TeamBar({ r, data, agent, act, plan }) {
 
 const blank = () => ({ title: '', spec: '', target: '' })
 export function TeamPlan({ r, data, agent, run, close, initial }) {
-  const members = r.members.filter((id) => agent(id).models || agent(id).persona)
+  const members = r.members.filter((id) => !agent(id).disabled && (agent(id).models || agent(id).persona))
+  const planners = members.filter((id) => agent(id).canCoordinate)
   const fallback = members.find((id) => canWrite(agent, id)) || members[0]
-  const [lead, setLead] = useState(r.work?.lead || r.lead || members[0])
+  const [selected, setLead] = useState(r.work?.lead || r.lead || members[0])
+  const lead = members.includes(selected) ? selected : members[0]
+  const planner = planners.includes(lead) ? lead : planners[0]
   const [tasks, setTasks] = useState(
-    () => initial || r.plan?.map(({ title, spec, target }) => ({ title, spec, target })) || null,
+    () => initial?.tasks || r.plan?.map(({ title, spec, target }) => ({ title, spec, target })) || null,
   )
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -283,21 +294,36 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
   const [verify, setVerify] = useState(true)
   const [tree, setTree] = useState(null)
   const [dirtyOk, allowDirty] = useState(false)
-  const project = data.projects.find((p) => p.id === r.project)
+  const [scope] = useState({ id: r.id, project: r.project })
+  const project = data.projects.find((p) => p.id === scope.project)
+  const changed = !project || r.id !== scope.id || r.project !== scope.project
   const writers = (tasks || []).some((t) => canWrite(agent, t.target))
   const writing = write && writers
   useEffect(() => {
-    if (!writing || tree) return
-    run('teamCheck')
-      .then(setTree)
-      .catch((err) => setError(err.message))
-  }, [writing])
+    if (!writing || changed) return
+    let cancelled = false
+    setError('')
+    setTree(null)
+    allowDirty(false)
+    confirm(false)
+    run('teamCheck', scope)
+      .then((value) => !cancelled && setTree(value))
+      .catch((err) => !cancelled && setError(err.message))
+    return () => {
+      cancelled = true
+    }
+  }, [writing, changed])
   const risky = writing && tree && (!tree.git || tree.count > 0)
+  const ready =
+    !changed && !busy && tasks?.length > 0 &&
+    tasks.every((t) => t.title.trim() && members.includes(t.target)) &&
+    (!writing || (confirmed && tree?.projectKey && (!risky || dirtyOk)))
   async function split() {
     setBusy('plan')
     setError('')
     try {
-      const v = await run('coordinate', { mode: 'plan', leader: lead })
+      const v = await run('coordinate', { id: scope.id, mode: 'plan', leader: planner })
+      setLead(planner)
       setTasks(v.drafts.map(({ title, spec, target }) => ({ title, spec, target })))
     } catch (err) {
       setError(err.message)
@@ -307,10 +333,14 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
   }
   async function start(ev) {
     ev.preventDefault()
+    if (!ready) return
     setBusy('run')
     setError('')
     try {
       await run('teamRun', {
+        ...scope,
+        projectKey: writing ? tree.projectKey : undefined,
+        resume: initial?.resume,
         tasks: tasks.map((t) => ({ ...t, title: t.title.trim(), spec: t.spec.trim() || t.title.trim() })),
         access: writing ? 'workspace-write' : 'read-only',
         confirmWrite: writing && confirmed,
@@ -321,36 +351,42 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
       close()
     } catch (err) {
       setError(err.message)
+      setWrite(false)
       setBusy('')
     }
   }
   const edit = (i, patch) => setTasks(tasks.map((t, n) => (n === i ? { ...t, ...patch } : t)))
-  const valid = tasks?.length && tasks.every((t) => t.title.trim() && members.includes(t.target))
   return (
     <Sheet title="让团队开工" close={close}>
       <form className="team-plan" onSubmit={start}>
         {!tasks ? (
           <div className="plan-start">
             <p>
-              由一位成员把讨论结论拆成 1–5 项任务，你确认后，成员会在「{project?.name}」里按顺序执行，每人做完在群里汇报。
+              {planner ? '由一位成员把讨论结论拆成 1–5 项任务，或自己填写。' : '当前成员不支持自动拆分，请自己填写任务。'}
+              确认后，成员会在「{project?.name}」里按顺序执行，每人做完在群里汇报。
             </p>
             <div className="row">
-              <select aria-label="拆分人" value={lead} onChange={(ev) => setLead(ev.target.value)}>
-                {members.map((id) => (
-                  <option key={id} value={id}>
-                    由 {agent(id).name} 拆分
-                  </option>
-                ))}
-              </select>
-              <Button className="primary" disabled={!!busy} onClick={split}>
-                {busy === 'plan' ? '正在拆分…' : '拆分任务'}
-              </Button>
-              <Button onClick={() => setTasks([{ ...blank(), target: fallback }])}>自己写</Button>
+              {planner && (
+                <>
+                  <select aria-label="拆分人" value={planner} disabled={!!busy} onChange={(ev) => setLead(ev.target.value)}>
+                    {planners.map((id) => (
+                      <option key={id} value={id}>
+                        由 {agent(id).name} 拆分
+                      </option>
+                    ))}
+                  </select>
+                  <Button className="primary" disabled={!!busy || changed} onClick={split}>
+                    {busy === 'plan' ? '正在拆分…' : '拆分任务'}
+                  </Button>
+                </>
+              )}
+              <Button disabled={!!busy || changed} onClick={() => setTasks([{ ...blank(), target: fallback }])}>自己写</Button>
             </div>
-            {busy === 'plan' && <small className="typing">{agent(lead).name} 正在阅读讨论并拆分任务…</small>}
+            {busy === 'plan' && <small className="typing">{agent(planner).name} 正在阅读讨论并拆分任务…</small>}
           </div>
         ) : (
           <>
+            {initial?.resume && <small>继续时会带上此前的补充说明和已完成任务的汇报。请重新确认本轮权限。</small>}
             <ol className="plan-tasks">
               {tasks.map((t, i) => (
                 <li key={i}>
@@ -428,7 +464,7 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
                   我确认允许 Codex 修改「{project?.name}」里的文件
                 </label>
               )}
-              {writing && !tree && <small className="tree-note">正在检查项目工作区…</small>}
+              {writing && !tree && !changed && !error && <small className="tree-note">正在检查项目工作区…</small>}
               {risky && (
                 <div className="tree-warning">
                   <TriangleAlert size={16} />
@@ -468,20 +504,16 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
             </div>
           </>
         )}
-        {error && <p role="alert" className="form-error">{error}</p>}
+        {(changed || error) && <p role="alert" className="form-error">{changed ? '关联项目已变化，请重新打开分工并确认项目。' : error}</p>}
         <footer>
           <small>
             {tasks
               ? '按顺序执行，共 ' + (tasks.length + (verify ? 1 : 0)) + ' 次成员调用，使用各自的额度。'
-              : '拆分会调用一次所选成员。'}
+              : planner ? '拆分会调用一次所选成员。' : '手动分工不会调用成员。'}
           </small>
           <Button onClick={close}>取消</Button>
           {tasks && (
-            <button
-              className="primary"
-              disabled={!valid || !!busy || (writing && (!confirmed || !tree || (risky && !dirtyOk)))}
-              type="submit"
-            >
+            <button className="primary" disabled={!ready} type="submit">
               {busy === 'run' ? '正在开始…' : '开始执行'}
             </button>
           )}

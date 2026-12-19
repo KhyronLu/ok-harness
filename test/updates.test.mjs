@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -14,6 +14,15 @@ import { prepareFiles, readFile } from '../server/files.mjs'
 import { estimate, turnMeter } from '../server/usage.mjs'
 import { verifySandbox } from '../server/codex.mjs'
 import { historyFor } from '../server/context.mjs'
+
+test('package, dependency lock and macOS app share the same release version', () => {
+  const read = (file) => readFileSync(new URL('../' + file, import.meta.url), 'utf8')
+  const { version } = JSON.parse(read('package.json'))
+  const lock = JSON.parse(read('package-lock.json'))
+  assert.equal(lock.version, version)
+  assert.equal(lock.packages[''].version, version)
+  assert.equal(read('mac/Info.plist').match(/CFBundleShortVersionString<\/key>\s*<string>([^<]+)/)?.[1], version)
+})
 
 function setup(t, ask) {
   const path = mkdtempSync(join(tmpdir(), 'okh-check-'))

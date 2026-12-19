@@ -1,3 +1,4 @@
+import pkg from '../package.json' with { type: 'json' }
 import { claudeCode, codeId } from './claude-code.mjs'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
@@ -176,7 +177,7 @@ export async function answer(
     const info = await conn.initialize({
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {},
-      clientInfo: { name: 'ok-harness', version: '0.7.2' },
+      clientInfo: { name: 'ok-harness', version: pkg.version },
     })
     check(
       !images.length || info.agentCapabilities?.promptCapabilities?.image,

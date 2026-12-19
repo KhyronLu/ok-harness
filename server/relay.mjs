@@ -1,3 +1,4 @@
+import pkg from '../package.json' with { type: 'json' }
 import { createServer } from 'node:http'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
@@ -128,7 +129,7 @@ export function tool(s, actor, name, a) {
   })
 }
 export function mcp(s, actor) {
-  const server = new McpServer({ name: 'ok-harness', version: '0.7.2' })
+  const server = new McpServer({ name: 'ok-harness', version: pkg.version })
   for (const [name, shape] of Object.entries(schema)) {
     if (
       management.includes(name) &&

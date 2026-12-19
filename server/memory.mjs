@@ -1,3 +1,4 @@
+import pkg from '../package.json' with { type: 'json' }
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { homedir } from 'node:os'
@@ -60,7 +61,7 @@ export async function memoryInstalled(home = homedir()) {
 }
 async function connect(home, project) {
   const command = await binary(home)
-  const client = new Client({ name: 'ok-harness', version: '0.7.2' })
+  const client = new Client({ name: 'ok-harness', version: pkg.version })
   const transport = new StdioClientTransport({
     command,
     args: ['mcp', '--project', project.name],

@@ -5,13 +5,15 @@ import { turnMeter } from './usage.mjs'
 import { recordTurn, meteredTask } from './usage-events.mjs'
 import { contextFor, orcaContinuation } from './context.mjs'
 import { desktopChat, desktopAgent, isDesktop } from './grok.mjs'
-import { checkSession, verifyProject } from './projects.mjs'
+import { checkSession, projectKey, verifyProject } from './projects.mjs'
 import { codeId, codeAgent } from './claude-code.mjs'
 import { answer } from './local.mjs'
 import { base, botChat, nativeChat } from './orca.mjs'
 import { check, external, line, closeRoom, uid } from './store.mjs'
 import { notify } from './relay.mjs'
 import { worktreeChanges } from './branches.mjs'
+
+export const canCoordinate = (a) => !!(a?.models?.length && !a.disabled && !a.persona && a.id !== codeId)
 
 export function engine(
   s,
@@ -243,6 +245,7 @@ export function engine(
   // After a task ends (done or skipped): the next queued task, then the
   // verifier, then finished. Verification is pointless when nothing was done.
   function advanceWork(r, verifying) {
+    r.queue = []
     const next = r.work.tasks.find((t) => t.state === 'queued')
     if (next) {
       r.queue = [next.target]
@@ -277,15 +280,16 @@ export function engine(
     if (t) {
       t.state = a.op === 'skip' ? 'skipped' : 'queued'
       if (a.op === 'skip') t.skipped = true
+    } else r.work.verifySkipped = true
+    if (!current) {
+      // The previous member may still be winding down after skip/redo.
+      // Recompute the pending dispatch, including verification or completion.
+      if (!r.active) advanceWork(r, false)
+      return false
     }
-    else r.work.verifySkipped = true
-    if (!current) return false
     r.responding = []
     r.active = null
-    if (a.op === 'redo') {
-      r.queue = [t.target]
-      r.round++
-    } else advanceWork(r, verifying)
+    advanceWork(r, verifying)
     return true
   }
   function startWork(r, a, local) {
@@ -294,6 +298,12 @@ export function engine(
     check(!r.active && !r.queue.length, '请等待本轮回复完成或先停止', 409)
     const workspace = project(r.project)
     check(workspace?.path, '请先给群聊关联一个本机项目')
+    const binding = projectKey(s, workspace)
+    check(
+      (a.project == null || a.project === r.project) && (a.projectKey == null || a.projectKey === binding),
+      '关联项目已变化，请重新确认分工',
+      409,
+    )
     check(Array.isArray(a.tasks) && a.tasks.length >= 1 && a.tasks.length <= 6, '请保留 1 到 6 项任务')
     const access = a.access === 'workspace-write' ? 'workspace-write' : 'read-only'
     if (access === 'workspace-write') check(a.confirmWrite === true, '允许修改项目需要单独确认', 403)
@@ -305,7 +315,25 @@ export function engine(
       return { id: uid(), title: line(t.title), spec: line(t.spec, 5000), target: t.target, state: 'queued' }
     })
     const lead = r.members.includes(a.lead) ? a.lead : r.members[0]
+    const previous = r.work
+    const continuing = a.resume != null
+    if (continuing)
+      check(
+        previous?.ended &&
+          (previous.id || previous.started) === a.resume &&
+          previous.tasks.some((t) => ['failed', 'skipped'].includes(t.state)) &&
+          (!previous.projectKey || previous.projectKey === binding),
+        '原分工或关联项目已变化，请重新确认',
+        409,
+      )
     r.work = {
+      id: uid(),
+      projectKey: binding,
+      synthesis: continuing && previous.synthesis !== undefined ? previous.synthesis : s.latestSynthesis(r.id),
+      ...(continuing && {
+        notes: previous.notes || [],
+        reports: completedReports(previous).slice(-6),
+      }),
       access,
       lead,
       verify: a.verify !== false,
@@ -322,21 +350,19 @@ export function engine(
     r.round++
     r.queue = [tasks[0].target]
   }
-  function workPrompt(r, id, task, write) {
-    const messages = s.read(r.id, 0, 2000)
-    const plan =
-      [...messages].reverse().find((m) => m.phase === 'synthesis')?.body ||
-      r.summary ||
-      transcript(r).slice(-12000)
-    const reports = r.work.tasks
+  function completedReports(work) {
+    const done = work.tasks
       .filter((t) => t.state === 'done' && t.seq)
-      .map((t) => {
-        const m = messages.find((m) => m.seq === t.seq)
-        return '【' + t.title + '】' + name(t.target) + '：\n' + (m?.body || '').slice(0, 2400)
-      })
+      .map(({ title, target, seq }) => ({ title, target, seq }))
+    return [...(work.reports || []), ...done]
+  }
+  function workPrompt(r, id, task, write) {
+    const plan = (r.work.synthesis && s.bodyAt(r.id, r.work.synthesis)) || r.summary || transcript(r).slice(-12000)
+    const reports = completedReports(r.work)
+      .map((t) => '【' + t.title + '】' + name(t.target) + '：\n' + (s.bodyAt(r.id, t.seq) || '').slice(0, 2400))
       .join('\n\n')
     const notes = (r.work.notes || [])
-      .map((seq) => messages.find((m) => m.seq === seq)?.body)
+      .map((seq) => s.bodyAt(r.id, seq))
       .filter(Boolean)
       .join('\n---\n')
     const roster = JSON.stringify(Object.fromEntries(r.members.map((m) => [m, name(m)])))
@@ -388,23 +414,14 @@ export function engine(
   async function work(r, signal) {
     const id = r.responding[0]
     const verifying = r.phase === 'verify'
-    const task = verifying ? null : r.work.tasks.find((t) => t.state === 'queued')
-    if (task)
-      s.tx(() => {
-        const now = s.room(r.id)
-        const t = now.work?.tasks.find((t) => t.id === task.id)
-        if (t && now.turn === r.turn) {
-          t.state = 'running'
-          s.save(now)
-        }
-      })
+    const task = verifying ? null : r.work.tasks.find((t) => t.state === 'running')
     const a = agent(id)
     const provider = agent(a?.provider)?.provider || a?.provider || id
     const meter = turnMeter({ via: a?.name, model: r.models[id], onUpdate: () => activity(r, id, meter) })
     const write = !!task && r.work.access === 'workspace-write' && writer(id)
     let response, issue, cwd, changes
     try {
-      check(task || verifying, '没有待执行的任务')
+      check(verifying ? id === r.work.lead : task?.target === id, '分工已变化，请重新确认')
       check(groupMember(id), '成员未连接')
       if (a.persona)
         check(
@@ -414,6 +431,8 @@ export function engine(
       const workspace = project(r.project)
       check(workspace?.path, '项目已离线，请刷新')
       cwd = await verifyProject(s, workspace)
+      if (signal.aborted) return
+      check(projectKey(s, project(r.project)) === r.work.projectKey, '项目目录已变化，请重新确认分工', 409)
       const input = workPrompt(r, id, task, write)
       meter.prompt(input)
       response = (
@@ -434,7 +453,12 @@ export function engine(
     } catch (e) {
       issue = e.status ? e.message : '执行失败，请检查模型、登录、额度或项目权限'
     }
-    if (cwd && r.work.access === 'workspace-write' && !signal.aborted)
+    if (
+      cwd &&
+      r.work.access === 'workspace-write' &&
+      !signal.aborted &&
+      projectKey(s, project(r.project)) === r.work.projectKey
+    )
       changes = await inspectChanges(cwd).catch(() => null)
     const observed = recordTurn(s, r, meter, response, id, {
       signal,
@@ -1129,6 +1153,21 @@ export function engine(
           const r = s.room(id)
           if (r.state !== 'open' || !r.queue.length || r.active) return
           if (r.group) {
+            // Claim the task and its owner together. A stale member in the
+            // wake-up queue must never determine a different task's sandbox.
+            if (r.phase === 'work') {
+              const task = r.work.tasks.find((t) => t.state === 'queued')
+              if (task) {
+                task.state = 'running'
+                r.queue = [task.target]
+              } else {
+                advanceWork(r, false)
+                if (!r.queue.length) {
+                  s.save(r)
+                  return
+                }
+              }
+            }
             r.responding = r.queue.splice(0)
             r.active = r.responding[0]
             delete r.interrupted
@@ -1289,7 +1328,7 @@ export function engine(
     const r = s.room(id)
     const a = agent(leader)
     check(
-      leader !== codeId && ['plan', 'digest'].includes(mode) && a?.models && r.members.includes(leader),
+      canCoordinate(a) && ['plan', 'digest'].includes(mode) && r.members.includes(leader),
       '请指定本机统筹成员',
     )
     const tasks = s.list('task:').filter((t) => t.meetingId === id && (!taskIds || taskIds.includes(t.id)))
