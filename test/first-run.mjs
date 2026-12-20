@@ -15,13 +15,17 @@ let native = 0
 let desktop = null
 let authenticated = false
 let authRequests = 0
+let loginChecks = 0
 const grokActions = []
 const tools = new Set(),
   sent = []
 const app = web(store, resolve('dist'), {
   gemini: { availability: async () => 'missing' },
   accounts: {
-    list: async () => ({ codex: 'missing', antigravity: authenticated ? 'connected' : 'unconfirmed' }),
+    list: async () => {
+      loginChecks++
+      return { codex: 'missing', antigravity: authenticated ? 'connected' : 'unconfirmed' }
+    },
     login: async (id, reauthorize) => {
       assert.equal(id, 'antigravity')
       assert.equal(reauthorize, authenticated)
@@ -74,10 +78,13 @@ try {
   await p.getByText(/未找到 Gemini Mac 客户端/).waitFor()
   assert.equal(await p.getByText('前往 Google 下载').getAttribute('href'), 'https://gemini.google/mac')
   await p.keyboard.press('Escape')
+  if (process.platform !== 'win32') assert.equal(loginChecks, 0)
   await click('管理连接')
   await p.getByText('OAuth 登录', { exact: true }).waitFor()
   await p.getByText('本机直连', { exact: true }).waitFor()
   assert(!authenticated)
+  await p.getByRole('button', { name: '使用 Google 登录' }).waitFor()
+  assert.equal(loginChecks, 1)
   await click('使用 Google 登录')
   await p.locator('.desktop-connection .row').filter({ hasText: 'Antigravity CLI' }).getByText('已登录').waitFor()
   assert(authenticated)

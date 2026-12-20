@@ -4,6 +4,7 @@ import { continuations } from './continuation.mjs'
 import { phones } from './phone.mjs'
 import { historyFollower, nativeSnapshot } from './follow.mjs'
 import { installedClients, desktopNew, observedModels } from './desktop-new.mjs'
+import { cachedCodexModels } from './codex-desktop.mjs'
 import { desktopActivity } from './desktop-history.mjs'
 import { codexActivity } from './codex-history.mjs'
 import { localMemory, memoryInstalled } from './memory.mjs'
@@ -116,10 +117,20 @@ export function web(
     }
     epoch = uid()
   }
-  const refresh = async () => {
+  // CLI login status is used only by the settings panel. A desktop
+  // conversation should not start a CLI just to populate a hidden panel.
+  const deferLogin = !windows && !!accounts
+  const refresh = async (checkLogin = false) => {
     const [data, status, geminiState, loginState] = await Promise.all([
-      load(), probe(), gemini?.availability(), accounts?.list(),
+      load(), probe(), gemini?.availability(), deferLogin && !checkLogin ? inv.loginState : accounts?.list(),
     ])
+    if (clients.includes('codex') && load === orca.inventory) {
+      const a = data.agents.find((item) => item.id === 'codex')
+      if (a && !a.models?.length) {
+        a.models = cachedCodexModels()
+        a.observed = true
+      }
+    }
     const defer = loading && process.platform === 'darwin' ? protectedProject : undefined
     inv = { ...data, gemini: !!gemini, geminiState, loginState, projects: await projectCatalog(s, data, defer) }
     updateDesktop(status)
@@ -436,7 +447,7 @@ export function web(
       check(local && accounts, '仅限本机登录', 403)
       return exclusive('officialLogin', async () => {
         await accounts.login(a.provider, a.reauthorize === true)
-        await refresh()
+        await refresh(true)
         return { ok: true }
       })
     }
@@ -633,7 +644,11 @@ export function web(
       return {}
     }
     if (op === 'refresh') {
-      await refresh()
+      if (a.loginOnly) {
+        check(local && accounts, '仅限本机登录', 403)
+        inv.loginState = await accounts.list()
+        epoch = uid()
+      } else await refresh(local && a.checkLogin === true)
       return {}
     }
     if (op === 'workerOpen') {
@@ -777,6 +792,7 @@ export function web(
         gemini: local && !!gemini,
         geminiState: local ? inv.geminiState : undefined,
         loginState: local ? inv.loginState : undefined,
+        loginDeferred: local && deferLogin && !inv.loginState,
         agents: e
           .roster()
           .map((a) => ({

@@ -1,11 +1,12 @@
 import { readAgent } from './agent-history.mjs'
-import { readCodex } from './codex-history.mjs'
+import { readCodex, readCodexDesktop } from './codex-history.mjs'
 import { readDesktop } from './desktop-history.mjs'
 import { fileVersion } from './history-files.mjs'
 import { mirror, syncHistory } from './projects.mjs'
 import { check, hash } from './store.mjs'
 
 export function nativeSnapshot(project, origin, follow) {
+  if (follow?.desktopOnly && origin.source === 'codex') return readCodexDesktop(project, origin.id, follow)
   if (origin.source === 'codex') return readCodex(project, origin.id, false, follow)
   if (origin.source === 'dsh') return readAgent('dsh', project, origin.id, false, undefined, follow)
   return readDesktop(origin.source, project, origin.id, false, undefined, follow)
@@ -45,7 +46,8 @@ export function historyFollower(s, read = nativeSnapshot, now = Date.now) {
     }
     let record
     const { added } = await syncHistory(s, project, id, async (_project, _id, _archived, sync) => {
-      record = await read(project, origin, { last, head: prior?.head, saved: sync?.saved })
+      const desktopOnly = force && process.platform === 'darwin' && origin.source === 'codex' && origin.client !== 'cli'
+      record = await read(project, origin, { last, head: prior?.head, saved: sync?.saved, desktopOnly })
       return record
     })
     const through = s.room(id).origin.through

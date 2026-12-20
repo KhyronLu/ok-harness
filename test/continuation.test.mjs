@@ -118,6 +118,7 @@ test('default sends only to the verified window, with deduplicated delayed echoe
     ...request(),
     quotes: [{ seq: s.read(id)[0].seq, text: '草稿', comment: '只读检查' }],
     title: 'wrong',
+    threadId: uid(),
     agent: 'other',
   }
   const response = await submit(req)
@@ -126,6 +127,8 @@ test('default sends only to the verified window, with deduplicated delayed echoe
   await assert.rejects(submit({ ...req, body: 'different' }), /已提交/)
   assert.equal(sent.length, 1)
   assert.equal(sent[0].title, native.title)
+  assert.equal(sent[0].threadId, s.room(id).origin.id)
+  assert.notEqual(sent[0].threadId, req.threadId)
   assert.equal(sent[0].agent, 'codex')
   assert.match(sent[0].text, /只读检查/)
   assert.equal(s.read(id).length, 2)

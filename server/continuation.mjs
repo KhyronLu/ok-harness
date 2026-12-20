@@ -306,6 +306,8 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       if (window)
         check(snap.native?.client !== 'cli' && snap.native?.app !== 'antigravity-cli', '请刷新 CLI 会话', 409)
       const dest = window && target(s, now, snap)
+      if (dest && origin.source === 'codex' && command !== 'stop' && uuid.test(origin.id))
+        dest.threadId = origin.id
       if (command === 'stop') check(window && snap.pending, '当前没有可以停止的原窗口任务', 409)
       if (!window) {
         busy.delete('native')

@@ -4,8 +4,8 @@ import { existsSync } from 'node:fs'
 import { check, hash, line } from './store.mjs'
 import { identity, importHistory, verifyProject } from './projects.mjs'
 import { bridge } from './phone-bridge.mjs'
-import { appServer } from './codex.mjs'
-import { readCodex, visibleThread } from './codex-history.mjs'
+import { recentCodex } from './codex-desktop.mjs'
+import { readCodexDesktop } from './codex-history.mjs'
 import { recentAntigravity, readDesktop } from './desktop-history.mjs'
 import { samePath } from './windows.mjs'
 
@@ -37,31 +37,10 @@ export function observedModels(rooms, source) {
 
 async function recent(source, since) {
   if (source === 'antigravity') return recentAntigravity(since)
-  return appServer(
-    async (call) => {
-      const { data } = await call('thread/list', {
-        currentAccountOnly: false,
-        modelProviders: [],
-        archived: false,
-        useStateDbOnly: true,
-        sortKey: 'created_at',
-        limit: 20,
-      })
-      return data
-        .filter(
-          (t) =>
-            t.createdAt * 1000 >= since &&
-            ['vscode', 'appServer'].includes(t.source) &&
-            t.cwd &&
-            visibleThread(t, t.cwd),
-        )
-        .map((t) => ({ id: t.id, path: t.cwd }))
-    },
-    { timeout: 6500 },
-  )
+  return recentCodex(since)
 }
 async function read(p, source, thread) {
-  return source === 'codex' ? readCodex(p, thread) : readDesktop(source, p, thread)
+  return source === 'codex' ? readCodexDesktop(p, thread) : readDesktop(source, p, thread)
 }
 
 export function desktopNew(s, engine, clients, { control = bridge, list = recent, history = read } = {}) {
@@ -81,7 +60,7 @@ export function desktopNew(s, engine, clients, { control = bridge, list = recent
       check(state.intent === intent, '新建内容已变化，请核对原窗口', 409)
       if (state.id) return { id: state.id }
     } else {
-      check(!a.checkOnly, '未开始发送，请检查原端后再试', 422)
+      check(!a.checkOnly && !a.draftOnly, '未开始发送，请检查原端后再试', 422)
       let choice
       if (a.model) {
         const model = engine.select([source], { [source]: a.model }, true)[source]
@@ -90,16 +69,19 @@ export function desktopNew(s, engine, clients, { control = bridge, list = recent
       const since = Math.floor(Date.now() / 1000) * 1000
       const before = await list(source, since).catch(() => null)
       check(before, '无法读取客户端历史，请检查登录与安装，尚未发送', 422)
-      state = { intent, since, exclude: before.map((item) => item.id) }
+      check(!s.get(receipt), '正在等待客户端确认，请勿重复发送', 409)
+      state = { intent, since, exclude: before.map((item) => item.id), sending: true, choice }
       s.set(receipt, state)
       let result
       try {
         result = await control({ command: 'new', agent: source, folder, text: body, choice })
       } catch (error) {
-        if (error.status === 422) s.set(receipt, null)
+        if (!s.get(receipt)?.id) s.set(receipt, error.status === 422 ? null : { ...state, sending: false })
         throw error
       }
+      if (s.get(receipt)?.id) return { id: s.get(receipt).id }
       check(['sent', 'review'].includes(result), '请核对客户端新对话，未自动重发', 409)
+      state.sending = false
       state.review = result === 'review'
       s.set(receipt, state)
       if (state.review) return { waiting: true, review: true }
@@ -132,7 +114,40 @@ export function desktopNew(s, engine, clients, { control = bridge, list = recent
         matches.push({ p, record, thread: row.id })
     }
     check(matches.length <= 1, '有多条同文新会话，请从客户端选择对应记录，未自动重发', 409)
-    if (!matches.length) return { waiting: true, review: state.review }
+    if (!matches.length) {
+      const current = s.get(receipt)
+      if (current?.id) return { id: current.id }
+      const canSubmitDraft =
+        source === 'codex' &&
+        current?.intent === intent &&
+        !current.sending &&
+        !current.draftRequested &&
+        !current.review &&
+        Date.now() - current.since >= 12000 &&
+        !rows.some((row) => !current.exclude.includes(row.id))
+      if (a.draftOnly) {
+        check(
+          a.checkOnly === true && canSubmitDraft && (!a.model || current.choice),
+          '请核对原端，未重复发送',
+          409,
+        )
+        s.set(receipt, { ...current, draftRequested: true })
+        const result = await control({
+          command: 'new',
+          agent: source,
+          folder,
+          text: body,
+          choice: current.choice,
+          draftOnly: true,
+        })
+        check(result === 'sent', '请核对原端，未重复发送', 409)
+      }
+      return {
+        waiting: true,
+        review: state.review,
+        ...(canSubmitDraft && !a.draftOnly ? { canSubmitDraft } : {}),
+      }
+    }
     const { p, record, thread } = matches[0]
     if (project) {
       check(

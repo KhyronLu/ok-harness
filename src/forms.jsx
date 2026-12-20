@@ -133,6 +133,9 @@ export function Forms({
       setBusy(false)
     }
   }
+  React.useEffect(() => {
+    if (type === 'settings' && data.loginDeferred && !data.loading) invoke('refresh', { loginOnly: true })
+  }, [type, data.loginDeferred, data.loading])
   const submit = async (ev) => {
     ev.preventDefault()
     const f = Object.fromEntries(new FormData(ev.target))
@@ -672,12 +675,12 @@ export function Forms({
                 <div className="row">
                   <ShieldCheck size={18} />
                   <b>OAuth 登录</b>
-                  <Button icon={RefreshCw} disabled={!!busy || data.loading} onClick={() => invoke('refresh')}>
+                  <Button icon={RefreshCw} disabled={!!busy || data.loading} onClick={() => invoke('refresh', { checkLogin: true })}>
                     检查登录
                   </Button>
                 </div>
                 <small>已登录的账号会自动识别。授权由官方客户端完成，Harness 不保存令牌。</small>
-                {!data.loginState && <small>{data.loading ? '正在检测本机账号…' : '未获取到登录状态，请检查登录。'}</small>}
+                {!data.loginState && <small>{data.loading || busy === 'refresh' ? '正在检测本机账号…' : '未获取到登录状态，请检查登录。'}</small>}
                 {Object.entries(data.loginState || {}).map(([id, status]) => {
                   const name = id === 'codex' ? 'Codex CLI' : 'Antigravity CLI'
                   const connected = status === 'connected'

@@ -3,9 +3,12 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { cleanEnv } from './runtime.mjs'
 import { check, hash } from './store.mjs'
+import { uniqueCodexFolder } from './codex-desktop.mjs'
 import { presentMessage } from './imported.mjs'
 
 const errors = {
+  newPage: '客户端尚未进入可验证的新对话，未输入文字。',
+  project: '客户端当前项目与所选项目未匹配。请核对项目，未输入文字。',
   new: '未找到唯一的新对话按钮，请在客户端打开空白对话后重试',
   window: '请只保留一个目标客户端主窗口',
   active: '原端正在执行任务，请等当前轮次结束后再切换模型或推理强度。',
@@ -31,6 +34,7 @@ const errors = {
   empty: '原窗口没有接收文字，未点击发送。请在原端输入，或选择独立续写。',
   write: '未点击发送，请检查原窗口中的草稿。',
   uncertain: '没有收到原窗口的确认。请核对进度，避免重复发送。',
+  unconfirmed: '原窗口仍显示刚才的文字，请核对是否发出。再次点击会先检查回执，不会自动重发。',
 }
 const source = fileURLToPath(new URL('../mac/PhoneBridge.swift', import.meta.url))
 const exe = fileURLToPath(new URL('../../MacOS/PhoneBridge', import.meta.url))
@@ -48,12 +52,14 @@ export async function bridge(input) {
     p.on('error', () => resolve('closed'))
     p.on('close', (code) => resolve(code === 0 ? out.trim() : 'uncertain'))
     p.stdin.on('error', () => {})
-    p.stdin.end(JSON.stringify(input))
+    const uniqueProjectName = input.command === 'new' && input.agent === 'codex' && !!input.folder &&
+      uniqueCodexFolder(input.folder)
+    p.stdin.end(JSON.stringify({ ...input, uniqueProjectName }))
   })
   check(
     ['ready', 'running', 'sent', 'queued', 'stopped', 'review'].includes(result),
     errors[result] || errors.uncertain,
-    input.command === 'new' && Object.hasOwn(errors, result) && !['write', 'focus', 'partial', 'uncertain'].includes(result) ? 422 : 409,
+    input.command === 'new' && Object.hasOwn(errors, result) && !['write', 'focus', 'partial', 'uncertain', 'unconfirmed'].includes(result) ? 422 : 409,
   )
   return result
 }

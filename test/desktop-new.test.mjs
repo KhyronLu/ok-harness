@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
-import { database, uid } from '../server/store.mjs'
+import { database, hash, uid } from '../server/store.mjs'
 import { rememberLocal, verifyProject } from '../server/projects.mjs'
 import { desktopNew, observedModels } from '../server/desktop-new.mjs'
 
@@ -98,6 +98,45 @@ test('no project binds only the verified private directory, lost window acknowle
   const key = s.room(id).project
   assert.match(key, /^unbound:/)
   assert.equal(await verifyProject(s, s.get('client-root:' + key).linked), p.path)
+})
+
+test('only an explicit, matching, one-time draft confirmation can submit after missing receipts', async (t) => {
+  const { s, p, request, rows, ops, engine } = await fixture(t, 'codex', true)
+  const calls = []
+  const start = desktopNew(s, engine, ['codex'], {
+    ...ops,
+    control: async (input) => {
+      calls.push(input)
+      return 'sent'
+    },
+  })
+  const key = 'client-new:' + hash(request.key)
+  const poll = { ...request, checkOnly: true }
+  const confirm = { ...poll, draftOnly: true }
+  await assert.rejects(start(confirm), /未开始/)
+  await start(request)
+  await assert.rejects(start(confirm), /未重复发送/)
+  s.set(key, { ...s.get(key), since: Date.now() - 13000 })
+  assert.equal((await start(poll)).canSubmitDraft, true)
+  await assert.rejects(start({ ...confirm, body: 'different' }), /已变化/)
+  rows.push({ id: uid(), path: p.path, first: 'unrelated' })
+  await assert.rejects(start(confirm), /未重复发送/)
+  rows.pop()
+  assert.equal(calls.length, 1)
+  const results = await Promise.allSettled([start(confirm), start(confirm)])
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
+  assert.deepEqual(calls[1], { ...calls[0], draftOnly: true })
+  assert.equal((await start(poll)).canSubmitDraft, undefined)
+  rows.push({ id: uid(), path: p.path })
+  const { id } = await start(confirm)
+  assert.equal(s.room(id).origin.id, rows.at(-1).id)
+  assert.equal(calls.length, 2)
+})
+
+test('parallel new-chat requests cannot send twice while checking the initial index', async (t) => {
+  const { request, calls, start } = await fixture(t, 'codex', true)
+  await Promise.allSettled([start(request), start(request)])
+  assert.equal(calls.length, 1)
 })
 
 test('client-only models come from matching desktop history and keep separate strength choices', () => {

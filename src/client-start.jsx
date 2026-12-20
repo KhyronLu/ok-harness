@@ -28,7 +28,7 @@ export function Connection({ agent, client, setClient, pending }) {
   )
 }
 
-// Never issue a second submit after a slow or lost client acknowledgement.
+// Never automatically resubmit after a slow or lost client acknowledgement.
 // Only the intent hash and operation key survive reloads, never prompt text.
 export function useClientStart() {
   const [pending, status] = useState('')
@@ -51,12 +51,34 @@ export function useClientStart() {
         if (err.status === 422 || err.status === 400 || err.status === 403) localStorage.removeItem(slot)
         throw err
       }
+      if (prior && result.canSubmitDraft) {
+        const proceed = await new Promise((resolve) => {
+          const timeout = setTimeout(() => resolve(false), 45000)
+          const answer = (yes) => {
+            clearTimeout(timeout)
+            resolve(yes)
+          }
+          status(
+            <>
+              未收到回执。确认原端仍有同文草稿且未发出？
+              <button type="button" onClick={() => answer(true)}>
+                仅提交原端同文草稿
+              </button>
+              <button type="button" onClick={() => answer(false)}>
+                只检查回执
+              </button>
+            </>,
+          )
+        })
+        status('正在核对客户端…')
+        if (proceed) result = await api('desktopNew', { ...request, key, checkOnly: true, draftOnly: true })
+      }
       for (let attempt = 0; result.waiting && attempt < 18; attempt++) {
         status(result.review ? '请在客户端核对项目并发送，正在等候回读…' : '等待客户端写入会话…')
         await new Promise((ok) => setTimeout(ok, 1200))
         result = await api('desktopNew', { ...request, key, checkOnly: true })
       }
-      if (!result.id) throw Error('尚未读到新会话，草稿已保留。再次点击只检查回读，不会重发。')
+      if (!result.id) throw Error('尚未读到新会话，草稿已保留。再次点击会先检查回执，不会自动重发。')
       localStorage.removeItem(slot)
       return result
     } finally {

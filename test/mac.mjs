@@ -51,6 +51,7 @@ try {
     ['codex', ' \n', ' '],
     ['codex', '\n\n', '\n'],
     ['codex', 'a\nb\n', 'a\nb'],
+    ['codex', '你好\u00a0Codex\n', '你好 Codex'],
     ['antigravity', 'a\nb\n', 'a\nb\n'],
   ]) {
     const input = JSON.stringify({ command: 'editorText', agent, text })
@@ -62,6 +63,10 @@ try {
     ['gemini-4-neon', 'medium', 'Select model, current: Gemini Neon Medium', true],
     ['gemini-4-neon', 'medium', 'Select model, current: Gemini Carbon Medium', false],
     ['gpt-6.3-astra', 'persistent', 'GPT-6.3 Astra Persistent', true],
+    ['gpt-6.3-astra', 'medium', 'GPT-6.3 Astra 中', true],
+    ['gpt-6.2-astra', 'high', 'GPT-6.2 Astra 高', true],
+    ['gpt-6.2-astra', 'high', 'GPT-6.2 Astra 中', false],
+    ['gpt-6.2-astra', 'high', 'GPT-6.2 Sol 高', false],
     ['gpt-6.3-astra', 'max', 'GPT-6.3 Astra Persistent', false],
     ['gpt-6', '', 'GPT-6.3 Astra Max', false],
   ]) {

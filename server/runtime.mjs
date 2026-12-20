@@ -19,6 +19,7 @@ export const bin = (id) => windows
 
 // Never let Windows resolve an executable relative to the active project.
 export function command(id, args) {
+  if (id === 'codex' && process.env.OKH_CODEX_CLI === 'off') throw Error('已禁用 Codex CLI')
   if (!windows) return [bin(id), args]
   const found = windowsCommand(commandName(id))
   if (!found) throw Error('未检测到 ' + id + '，请安装官方 CLI 并检查 PATH')
@@ -26,6 +27,7 @@ export function command(id, args) {
 }
 
 export function installed(id) {
+  if (id === 'codex' && process.env.OKH_CODEX_CLI === 'off') return false
   const tool = bin(id)
   if (!tool) return false
   const paths = isAbsolute(tool)

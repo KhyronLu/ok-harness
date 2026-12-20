@@ -5,6 +5,8 @@ import { fileVersion } from './history-files.mjs'
 import { importedPrompt } from './imported.mjs'
 import { check, hash } from './store.mjs'
 import { appServer } from './codex.mjs'
+import { cachedCodexModels, desktopReader, desktopThreads } from './codex-desktop.mjs'
+import { installed } from './runtime.mjs'
 import { toolLog } from './tools.mjs'
 const title = (t) =>
   (t.name?.trim() || importedPrompt(t.preview || '')?.body || textOnly(t.preview) || 'Codex 对话')
@@ -42,7 +44,21 @@ export function visibleThread(t, cwd) {
   )
 }
 export async function codexThreads(project, cursor, archived = false) {
-  return appServer(async (call) => {
+  let run = appServer
+  if (process.platform === 'darwin') {
+    const cli = installed('codex')
+    if (archived && !cli) return { items: [] }
+    if (!archived && (!cursor || /^\d+$/.test(cursor))) {
+      try {
+        const page = desktopThreads(project, cursor, undefined, cli)
+        run = read => read(() => page)
+      } catch (error) {
+        // Never pass a local numeric cursor to an older client's CLI.
+        if (cursor || !cli) throw error
+      }
+    }
+  }
+  return run(async (call) => {
     let response, visible
     for (let n = 0; n < 12; n++) {
       response = await list(call, project.path, undefined, cursor, archived)
@@ -136,7 +152,25 @@ async function recoverFinals(call, threadId, messages, turns, saved) {
   }
 }
 
-export async function readCodex(project, id, archived = false, follow, run = appServer) {
+function readChannel(project, id, archived) {
+  if (!archived && process.platform === 'darwin') {
+    try {
+      const local = desktopReader(project, id)
+      if (local) return local
+    } catch (err) {
+      if (process.env.OKH_CODEX_CLI === 'off') throw err
+    }
+  }
+  check(process.env.OKH_CODEX_CLI !== 'off', '未找到可读的 Codex 客户端记录', 409)
+  return appServer
+}
+// A desktop submission must never launch a CLI, even to verify the receipt.
+export async function readCodexDesktop(project, id, follow) {
+  const run = desktopReader(project, id)
+  check(run, '无法核对 Codex 客户端会话，请检查客户端版本和当前项目', 409)
+  return readCodex(project, id, false, follow, run)
+}
+export async function readCodex(project, id, archived = false, follow, run = readChannel(project, id, archived)) {
   const saved = follow?.saved
   if (follow?.historyOnly) follow = undefined
   return run(async (call) => {
@@ -156,8 +190,7 @@ export async function readCodex(project, id, archived = false, follow, run = app
         t = x
     }
     check(t, '这条对话不属于当前项目或已归档', 404)
-    // A path returned by the verified thread is only a change hint. All
-    // message and item reads still go through the read-only App Server APIs.
+    // A path returned by the verified thread is only a change hint.
     let file, head, activity, native
     if (follow && isRollout(t.path, id)) file = await fileVersion(localPath(t.path))
     const turns = new Map()
@@ -243,6 +276,10 @@ export async function readCodex(project, id, archived = false, follow, run = app
 }
 
 export async function codexModels() {
+  if (process.platform === 'darwin') {
+    const cached = cachedCodexModels()
+    if (cached.length) return cached
+  }
   return appServer(async (call) => {
     const { data } = await call('model/list', { limit: 100, includeHidden: false })
     return data
@@ -262,7 +299,7 @@ export async function codexModels() {
 
 // Match a saved message in this project before fetching its items. Old
 // imports predate turn ids. Never trust an arbitrary thread or turn id from UI.
-export async function codexActivity(project, origin, target, run = appServer) {
+export async function codexActivity(project, origin, target, run = readChannel(project, origin.id, origin.archived)) {
   return run(
     async (call) => {
       const threadId = origin.id
