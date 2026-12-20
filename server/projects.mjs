@@ -4,7 +4,8 @@ import { join, isAbsolute, parse, basename } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { base, orca } from './orca.mjs'
-import { cleanEnv } from './local.mjs'
+import { cleanEnv, command } from './runtime.mjs'
+import { windows, windowsFolder, windowsPath, samePath, pathKey } from './windows.mjs'
 import { check, line, hash } from './store.mjs'
 import { codexThreads, readCodex } from './codex-history.mjs'
 import { listDesktop, readDesktop } from './desktop-history.mjs'
@@ -20,6 +21,7 @@ const readers = {
 const exec = promisify(execFile)
 const defaultRoot = join(homedir(), 'Documents', 'Codex')
 export async function pickFolder() {
+  if (windows) return windowsFolder(cleanEnv()).catch(() => check(false, '请选择本机文件夹，或粘贴完整路径'))
   check(process.platform === 'darwin', '请粘贴文件夹的绝对路径')
   const selected = await exec(
     '/usr/bin/osascript',
@@ -29,16 +31,19 @@ export async function pickFolder() {
   return { path: selected?.stdout.trim().replace(/\/$/, '') || '' }
 }
 async function folder(input) {
-  const path = line(input, 4000).replace(/^~\//, homedir() + '/')
+  const raw = line(input, 4000)
+  const path = windows
+    ? windowsPath(raw.replace(/^~[\\/]/, homedir() + '\\'))
+    : raw.replace(/^~\//, homedir() + '/')
   check(isAbsolute(path) && !/[\r\n]/.test(path), '请填写文件夹的完整路径')
   const actual = await realpath(path).catch(() => null)
   check(actual && (await stat(actual)).isDirectory(), '文件夹不存在或无权访问')
-  check(actual !== parse(actual).root, '请选择具体的项目目录')
+  check(!samePath(actual, parse(actual).root), '请选择具体的项目目录')
   return actual
 }
 const git = async (cwd, ...args) => {
   const env = Object.fromEntries(Object.entries(cleanEnv()).filter(([k]) => !k.startsWith('GIT_')))
-  return exec('git', ['-c', 'core.hooksPath=/dev/null', ...args], { env, cwd, timeout: 20000 })
+  return exec(...command('git', ['-c', 'core.hooksPath=/dev/null', ...args]), { env, cwd, timeout: 20000, windowsHide: true })
 }
 export async function registerProject(input, register = orca) {
   check(['create', 'import'].includes(input.mode))
@@ -52,6 +57,7 @@ export async function registerProject(input, register = orca) {
     if (!input.path) await mkdir(defaultRoot, { recursive: true, mode: 0o700 })
     const parent = await folder(input.path || defaultRoot)
     path = join(parent, name)
+    if (windows) check(windowsPath(path), '此文件夹名称在 Windows 中不可用')
     await mkdir(path, { mode: 0o700 }).catch((e) =>
       check(
         false,
@@ -80,7 +86,7 @@ export async function registerProject(input, register = orca) {
     kind = 'git'
   } else {
     path = await folder(input.path)
-    check(path !== homedir(), '请选择具体的项目目录')
+    check(!samePath(path, homedir()), '请选择具体的项目目录')
     const hasGit = await access(join(path, '.git')).then(
       () => true,
       () => false,
@@ -103,12 +109,14 @@ export async function registerProject(input, register = orca) {
 // Only keep explicitly registered folders and Orca's last successful catalog.
 // A missing or replaced root must never silently point an agent at another folder.
 export async function identity(path) {
+  if (windows) check(windowsPath(path), '仅支持本机项目目录')
   const full = await realpath(path)
   const info = await stat(full, { bigint: true })
-  check(info.isDirectory() && full !== homedir() && full !== parse(full).root, '项目目录不可用')
+  check(info.isDirectory() && !samePath(full, homedir()) && !samePath(full, parse(full).root) && (!windows || windowsPath(full)), '项目目录不可用')
   return [full, String(info.dev), String(info.ino)]
 }
 function projectRecord(s, p) {
+  if (p.id?.startsWith('unbound:')) return s.get('client-root:' + p.id)
   return s.get('registered:' + p.id) || s.get('last-projects')?.find((x) => x.linked.id === p.id)
 }
 // Bind a team confirmation to the catalog entry, including the directory's
@@ -128,7 +136,7 @@ export async function verifyProject(s, p) {
   return current[0]
 }
 export function localRecord(path, identity) {
-  const id = 'folder:' + hash(path).slice(0, 24)
+  const id = 'folder:' + hash(pathKey(path)).slice(0, 24)
   const linked = { id, repo: id, path, name: basename(path), folder: true, main: true, localOnly: true }
   return { linked, identity }
 }
@@ -137,11 +145,28 @@ export async function rememberLocal(s, path) {
   s.set('registered:' + record.linked.id, record)
   return record.linked
 }
-export async function projectCatalog(s, data) {
+// A cached identity is only for listing projects. Reads and execution must
+// still run verifyProject against the live directory before using it.
+export function protectedProject(path, home = homedir()) {
+  if (typeof path !== 'string') return false
+  return ['Documents', 'Desktop', 'Downloads'].some((name) => {
+    const root = join(home, name)
+    return path === root || path.startsWith(root + '/')
+  })
+}
+// Sidebar titles come from local agent indexes keyed by the registered path.
+// Never use this shortcut for importing, following or running a conversation.
+export function cachedProjectIndex(s, p) {
+  const record = projectRecord(s, p)
+  return protectedProject(p.path) && record?.linked.path === p.path && !!record.identity
+}
+export async function projectCatalog(s, data, defer = () => false) {
+  const previous = new Map((s.get('last-projects') || []).map((r) => [r.linked.id, r]))
+  const cached = (p, record) => defer(p.path) && record?.linked.path === p.path && record.identity
   if (data.online) {
     const rows = await Promise.all(
       data.projects.map(async (p) => {
-        const root = await identity(p.path).catch(() => null)
+        const root = cached(p, previous.get(p.id)) || (await identity(p.path).catch(() => null))
         return root ? { linked: p, identity: root } : null
       }),
     )
@@ -150,14 +175,15 @@ export async function projectCatalog(s, data) {
   const projects = data.online ? [...data.projects] : []
   const records = [...(!data.online ? s.get('last-projects') || [] : []), ...s.list('registered:')]
   const verified = await Promise.all(
-    records.map(async ({ linked, identity: expected }) => {
-      const current = await identity(linked.path).catch(() => null)
+    records.map(async (record) => {
+      const { linked, identity: expected } = record
+      const current = cached(linked, record) || (await identity(linked.path).catch(() => null))
       if (!current || !current.every((v, i) => v === expected[i])) return null
       return { ...linked, localOnly: true, branch: '' }
     }),
   )
   for (const p of verified.filter(Boolean)) {
-    const native = projects.find((w) => w.path === p.path)
+    const native = projects.find((w) => samePath(w.path, p.path))
     if (!native) projects.push(p)
     else if (native.id !== p.id) projects.push({ ...p, repo: native.repo, main: false, alias: true })
   }
@@ -328,7 +354,11 @@ export function mirror(s, project, id) {
 
 export async function syncHistory(s, project, id, read) {
   const origin = mirror(s, project, id)
-  const record = await (read || readers[origin.source])(project, origin.id, origin.archived)
+  const saved = () => s.db.prepare('SELECT author,body,at FROM msgs WHERE room=? ORDER BY seq').all(id)
+  const record = await (read || readers[origin.source])(
+    project, origin.id, origin.archived,
+    origin.source === 'codex' ? { saved, historyOnly: true } : undefined,
+  )
   return s.tx(() => {
     const current = mirror(s, project, id)
     check(
@@ -341,7 +371,7 @@ export async function syncHistory(s, project, id, read) {
     )
     if (!record.messages) return { added: 0 }
     const now = s.room(id)
-    const old = s.db.prepare('SELECT author,body,at FROM msgs WHERE room=? ORDER BY seq').all(id)
+    const old = saved()
     // When the Codex page cap rolls forward the original first message
     // may no longer be visible. Require one unambiguous, timestamped suffix.
     if (origin.source === 'codex' && record.limited && old.length && record.messages.length) {

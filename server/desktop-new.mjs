@@ -1,0 +1,152 @@
+// A desktop draft stays bound to the client that created it. Read the native
+// index for a receipt, never synthesize a second chat or resubmit a prompt.
+import { existsSync } from 'node:fs'
+import { check, hash, line } from './store.mjs'
+import { identity, importHistory, verifyProject } from './projects.mjs'
+import { bridge } from './phone-bridge.mjs'
+import { appServer } from './codex.mjs'
+import { readCodex, visibleThread } from './codex-history.mjs'
+import { recentAntigravity, readDesktop } from './desktop-history.mjs'
+import { samePath } from './windows.mjs'
+
+const paths = {
+  codex: ['/Applications/ChatGPT.app', '/Applications/Codex.app'],
+  antigravity: ['/Applications/Antigravity.app'],
+}
+export const installedClients = () =>
+  Object.keys(paths).filter((id) => paths[id].some((p) => existsSync(p + '/Contents/Info.plist')))
+
+// With only the desktop app installed, offer settings actually seen in
+// imported desktop conversations. These never enable CLI or group dispatch.
+export function observedModels(rooms, source) {
+  const found = new Map()
+  for (const { origin } of rooms) {
+    if (origin?.source !== source || origin.client === 'cli') continue
+    const { model, effort } = origin
+    if (!/^(gpt|gemini)-[a-z0-9.-]{1,72}$/i.test(model)) continue
+    if (!found.has(model)) found.set(model, { id: model, label: model, efforts: [] })
+    const entry = found.get(model)
+    if (
+      /^(none|low|medium|high|xhigh|max|ultra|persistent)$/.test(effort) &&
+      !entry.efforts.some((o) => o.value === effort)
+    )
+      entry.efforts.push({ value: effort, label: effort })
+  }
+  return [...found.values()]
+}
+
+async function recent(source, since) {
+  if (source === 'antigravity') return recentAntigravity(since)
+  return appServer(
+    async (call) => {
+      const { data } = await call('thread/list', {
+        currentAccountOnly: false,
+        modelProviders: [],
+        archived: false,
+        useStateDbOnly: true,
+        sortKey: 'created_at',
+        limit: 20,
+      })
+      return data
+        .filter(
+          (t) =>
+            t.createdAt * 1000 >= since &&
+            ['vscode', 'appServer'].includes(t.source) &&
+            t.cwd &&
+            visibleThread(t, t.cwd),
+        )
+        .map((t) => ({ id: t.id, path: t.cwd }))
+    },
+    { timeout: 6500 },
+  )
+}
+async function read(p, source, thread) {
+  return source === 'codex' ? readCodex(p, thread) : readDesktop(source, p, thread)
+}
+
+export function desktopNew(s, engine, clients, { control = bridge, list = recent, history = read } = {}) {
+  return async (a) => {
+    const { source, project: projectId, key } = a
+    check(clients.includes(source) && Object.hasOwn(paths, source) && /^[\da-f-]{36}$/i.test(key))
+    check(!a.files?.length && !a.access && !a.quotes?.length, '客户端新对话暂只支持文字，请在原窗口添加附件')
+    const body = line(a.body, 24000)
+    check(!a.effort || a.model, '请先选择模型')
+    const project = projectId && engine.project(projectId)
+    check(!projectId || (project?.path && !projectId.startsWith('unbound:')), '项目已变化，请重新选择')
+    const folder = project ? await verifyProject(s, project) : ''
+    const receipt = 'client-new:' + hash(key)
+    const intent = hash(JSON.stringify([source, folder, body, a.model, a.effort]))
+    let state = s.get(receipt)
+    if (state) {
+      check(state.intent === intent, '新建内容已变化，请核对原窗口', 409)
+      if (state.id) return { id: state.id }
+    } else {
+      check(!a.checkOnly, '未开始发送，请检查原端后再试', 422)
+      let choice
+      if (a.model) {
+        const model = engine.select([source], { [source]: a.model }, true)[source]
+        choice = { model, effort: engine.reasoning(source, model, a.effort) }
+      }
+      const since = Math.floor(Date.now() / 1000) * 1000
+      const before = await list(source, since).catch(() => null)
+      check(before, '无法读取客户端历史，请检查登录与安装，尚未发送', 422)
+      state = { intent, since, exclude: before.map((item) => item.id) }
+      s.set(receipt, state)
+      let result
+      try {
+        result = await control({ command: 'new', agent: source, folder, text: body, choice })
+      } catch (error) {
+        if (error.status === 422) s.set(receipt, null)
+        throw error
+      }
+      check(['sent', 'review'].includes(result), '请核对客户端新对话，未自动重发', 409)
+      state.review = result === 'review'
+      s.set(receipt, state)
+      if (state.review) return { waiting: true, review: true }
+    }
+    check(Date.now() - state.since < 600000, '确认窗口已过期，请从原客户端同步历史，不要重复发送', 409)
+    const rows = await list(source, state.since)
+    const matches = []
+    for (const row of rows) {
+      if (
+        state.exclude.includes(row.id) ||
+        (folder && !samePath(row.path, folder)) ||
+        (row.first && row.first.trim() !== body)
+      )
+        continue
+      const p = project || {
+        id: 'unbound:' + hash(source + ':' + row.id),
+        path: row.path,
+        localOnly: true,
+        folder: true,
+      }
+      const record = await history(p, source, row.id).catch(() => null)
+      const first = record?.messages?.[0]
+      if (
+        record?.agent === source &&
+        record.client !== 'cli' &&
+        first?.author === 'me' &&
+        first.body.trim() === body &&
+        (!first.at || first.at >= state.since)
+      )
+        matches.push({ p, record, thread: row.id })
+    }
+    check(matches.length <= 1, '有多条同文新会话，请从客户端选择对应记录，未自动重发', 409)
+    if (!matches.length) return { waiting: true, review: state.review }
+    const { p, record, thread } = matches[0]
+    if (project) {
+      check(
+        engine.project(projectId)?.path === folder && (await verifyProject(s, p)) === folder,
+        '项目已变化',
+        409,
+      )
+    } else {
+      const root = await identity(p.path)
+      check(samePath(root[0], p.path), '客户端目录已变化', 409)
+      s.set('client-root:' + p.id, { linked: p, identity: root })
+    }
+    const { id } = await importHistory(s, p, source, thread, async () => record)
+    s.set(receipt, { intent, id })
+    return { id }
+  }
+}

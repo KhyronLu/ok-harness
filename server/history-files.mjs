@@ -1,11 +1,20 @@
+import { windows, windowsPath, samePath } from './windows.mjs'
+import { join } from 'node:path'
+import { homedir } from 'node:os'
 import { constants } from 'node:fs'
 import { open, realpath, lstat, readdir } from 'node:fs/promises'
+export function claudeSessions(home) {
+  if (!windows) return join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions')
+  const roaming = samePath(home, homedir()) && windowsPath(process.env.APPDATA)
+  return join(roaming || join(home, 'AppData', 'Roaming'), 'Claude', 'claude-code-sessions')
+}
+
 export async function dir(path) {
-  if ((await realpath(path).catch(() => null)) !== path) return []
+  if (!samePath(await realpath(path).catch(() => null), path)) return []
   return readdir(path, { withFileTypes: true }).catch(() => [])
 }
 export async function regular(path) {
-  if ((await realpath(path).catch(() => null)) !== path) return
+  if (!samePath(await realpath(path).catch(() => null), path)) return
   const st = await lstat(path).catch(() => null)
   return st?.isFile() ? st : null
 }

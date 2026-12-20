@@ -8,6 +8,7 @@ import { prepareFiles } from './files.mjs'
 import { verifyProject } from './projects.mjs'
 import { presentMessage } from './imported.mjs'
 import { check } from './store.mjs'
+import { windows, windowsPath, samePath } from './windows.mjs'
 
 function decodePath(href) {
   if (typeof href !== 'string' || !href || href.length > 5000 || href.startsWith('//')) return
@@ -15,6 +16,13 @@ function decodePath(href) {
     const bare = href.split(/[?#]/)[0]
     if (!bare || (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(bare) && !bare.startsWith('file:///'))) return
     const path = bare.startsWith('file:///') ? fileURLToPath(bare) : decodeURIComponent(bare)
+    if (windows) {
+      const name = path.replace(/:\d+(?::\d+)?$/, '')
+      if (!name || name.split(/[\\/]/).includes('..')) return
+      if (isAbsolute(name)) return windowsPath(name)
+      if (!name.includes(':') && windowsPath(resolve('C:\\', name))) return name
+      return
+    }
     if (!path || /[\x00-\x1f\\]/.test(path) || path.split('/').includes('..')) return
     return path.replace(/:\d+(?::\d+)?$/, '').normalize('NFC')
   } catch {
@@ -68,7 +76,7 @@ export async function projectPreview(
   const actual = await realpath(candidate).catch(() => null)
   check(base && actual, '文件已移动、无权访问或不存在', 404)
   check(
-    actual.normalize('NFC') === resolve(base, relative(root, candidate)).normalize('NFC') &&
+    samePath(actual.normalize('NFC'), resolve(base, relative(root, candidate)).normalize('NFC')) &&
       safeRelative(base, actual),
     '不能预览符号链接',
     403,

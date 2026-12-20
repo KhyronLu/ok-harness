@@ -3,7 +3,8 @@
 import { activityLog, commandLabel } from './activity.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { realpath } from 'node:fs/promises'
-import { dir, regular, openFile, jsonLines, fileVersion } from './history-files.mjs'
+import { windows, windowsPath, samePath, pathKey } from './windows.mjs'
+import { dir, regular, openFile, jsonLines, fileVersion, claudeSessions } from './history-files.mjs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -18,8 +19,8 @@ const agyDB = new RegExp('^' + uuid + '\\.db$', 'i')
 const ownPrompt = /^(?:\/plan\s+)?你是 [^\n]{1,80}? \([\w:.-]{1,80}\)。/
 const claudeIndex = new RegExp('^local_' + uuid + '\\.json$', 'i')
 const canonical = (path) =>
-  typeof path === 'string' && isAbsolute(path) && !path.includes('\0') ? resolve(path).normalize('NFC') : ''
-const inProject = (root, cwd) => !!root && (root === cwd || cwd.startsWith(root + sep))
+  windows ? windowsPath(path) : typeof path === 'string' && isAbsolute(path) && !path.includes('\0') ? resolve(path).normalize('NFC') : ''
+const inProject = (root, cwd) => !!root && (samePath(root, cwd) || pathKey(cwd).startsWith(pathKey(root) + sep))
 const titleOf = (t, fallback) =>
   ((typeof t === 'string' && t.trim()) || fallback).replace(/[\0\s]+/g, ' ').slice(0, 160)
 const visible = (t) => (typeof t === 'string' ? t.replaceAll('\0', '').trim() : '')
@@ -58,7 +59,25 @@ function uriPath(data) {
       return canonical(fileURLToPath(url))
   } catch {}
 }
-function workspaces(dbPath) {
+function lastGeneration(db) {
+  try {
+    const row = db.prepare('SELECT CASE WHEN length(data)<=8388608 THEN data END AS data FROM gen_metadata ORDER BY idx DESC LIMIT 1').get()
+    if (!(row?.data instanceof Uint8Array) || row.data.length > 8388608) return
+    for (const [field, group] of strings(row.data)) {
+      if (field !== 3) continue
+      for (const [n, bytes] of strings(group)) {
+        if (n !== 28) continue
+        const id = Buffer.from(bytes).toString('utf8')
+        if (!/^gemini-[a-z0-9-]{1,72}$/.test(id)) continue
+        const match = id.match(/^(.+)-(xhigh|high|medium|low|max|none)$/)
+        return match ? { model: match[1], effort: match[2] } : { model: id }
+      }
+    }
+  } catch {
+    // Model metadata is optional. Older clients still provide usable history.
+  }
+}
+function workspaces(dbPath, metadata) {
   const db = new DatabaseSync(pathToFileURL(dbPath).href + '?immutable=1', {
     readOnly: true,
     allowExtension: false,
@@ -75,6 +94,7 @@ function workspaces(dbPath) {
       if (n === 7) cwd = uriPath(data)
       if (n === 1) for (const [k, v] of strings(data)) if (k === 1) folders.add(uriPath(v))
     }
+    if (metadata) Object.assign(metadata, lastGeneration(db))
     return cwd ? [cwd] : [...folders].filter(Boolean)
   } finally {
     db.close()
@@ -130,9 +150,10 @@ function agySteps(log, row) {
       log.tool(null, kind, 'unknown', { command: c.args?.CommandLine, path: c.args?.Path })
   }
 }
-async function* antigravityRecords(project, home, want, target, follow) {
+async function* antigravityRecords(project, home, want, target, follow, since) {
   const root = canonical(project?.path)
   for (const name of ['antigravity', 'antigravity-cli']) {
+    if (since && name !== 'antigravity') continue
     const base = join(home, '.gemini', name)
     for (const entry of await dir(join(base, 'conversations'))) {
       if (!entry.isFile() || !agyDB.test(entry.name)) continue
@@ -141,9 +162,11 @@ async function* antigravityRecords(project, home, want, target, follow) {
       if (want && id !== want) continue
       const index = join(base, 'conversations', entry.name)
       try {
-        if (!(await regular(index))) continue
-        const paths = workspaces(index)
-        if (project && !paths.includes(root)) continue
+        const stat = await regular(index)
+        if (!stat || (since && stat.birthtimeMs < since)) continue
+        const metadata = {}
+        const paths = workspaces(index, want ? metadata : null)
+        if (project && !paths.some((path) => samePath(path, root))) continue
         const logs = join(base, 'brain', uuid, '.system_generated', 'logs')
         for (const file of ['transcript_full.jsonl', 'transcript.jsonl']) {
           const path = join(logs, file)
@@ -173,6 +196,10 @@ async function* antigravityRecords(project, home, want, target, follow) {
           }
           if (!first) continue
           if (name === 'antigravity-cli' && ownPrompt.test(first.body)) break
+          if (since) {
+            if (paths.length === 1) yield { id, path: paths[0], first: first.body }
+            break
+          }
           if (!project) {
             for (const path of paths) yield { path, source: 'antigravity', id }
             break
@@ -180,6 +207,7 @@ async function* antigravityRecords(project, home, want, target, follow) {
           yield {
             source: 'antigravity',
             agent: 'antigravity',
+            ...metadata,
             client: name === 'antigravity-cli' ? 'cli' : undefined,
             id,
             project: project.id,
@@ -276,7 +304,7 @@ async function claudeTranscript(path, session, root, target, cwd) {
     if (!identifier.test(o.uuid) || o.isSidechain || !identifier.test(o.sessionId)) continue
     const valid = inProject(root, canonical(o.cwd))
     const message = valid ? claudeText(o) : undefined
-    if (cwd && o.sessionId === session && canonical(o.cwd) === cwd) {
+    if (cwd && o.sessionId === session && samePath(canonical(o.cwd), cwd)) {
       if (message?.author === 'me') verified = true
       if (o.type === 'assistant') running = o.message?.stop_reason === 'tool_use'
     }
@@ -341,10 +369,13 @@ async function claudeTranscript(path, session, root, target, cwd) {
   }
 }
 const claudeFolder = (cwd) => cwd.replace(/[^a-zA-Z0-9-]/g, '-')
+const matchesFolder = (cwd, name) => windows
+  ? name.toLowerCase() === claudeFolder(cwd).toLowerCase()
+  : name === claudeFolder(cwd)
 async function* claudeRecords(project, home, want, archived, target, follow) {
   const desktop = new Set()
   const root = canonical(project?.path)
-  const sessions = join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions')
+  const sessions = claudeSessions(home)
   for (const org of await dir(sessions)) {
     if (!org.isDirectory() || !identifier.test(org.name)) continue
     for (const account of await dir(join(sessions, org.name))) {
@@ -373,7 +404,7 @@ async function* claudeRecords(project, home, want, archived, target, follow) {
             o.sessionId !== entry.name.slice(0, -5) ||
             !identifier.test(o.cliSessionId) ||
             (archived !== undefined && !!o.isArchived !== archived) ||
-            (project && !(cwd === root || (origin === root && inProject(root, cwd))))
+            (project && !(samePath(cwd, root) || (samePath(origin, root) && inProject(root, cwd))))
           )
             continue
           const file = join(home, '.claude', 'projects', claudeFolder(o.cwd), o.cliSessionId + '.jsonl')
@@ -410,7 +441,7 @@ async function* claudeRecords(project, home, want, archived, target, follow) {
   if (archived === true) return
   const projects = join(home, '.claude', 'projects')
   for (const folder of await dir(projects)) {
-    if (!folder.isDirectory() || (project && folder.name !== claudeFolder(root))) continue
+    if (!folder.isDirectory() || (project && !matchesFolder(root, folder.name))) continue
     const base = join(projects, folder.name)
     for (const entry of await dir(base)) {
       if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue
@@ -427,7 +458,7 @@ async function* claudeRecords(project, home, want, archived, target, follow) {
           const first = claudeText(row)
           if (!first) continue
           const cwd = canonical(row.cwd)
-          if (!cwd || claudeFolder(cwd) !== folder.name || (project && root !== cwd)) break
+          if (!cwd || !matchesFolder(cwd, folder.name) || (project && !samePath(root, cwd))) break
           if (!project) yield { path: cwd, source: 'claude', id }
           else {
             const record = {
@@ -493,4 +524,8 @@ export async function desktopActivity(project, origin, target, home = homedir())
     return record.activity || { steps: [] }
   }
   check(false, '无法读取原会话，请刷新项目', 404)
+}
+
+export async function recentAntigravity(since) {
+  return Array.fromAsync(antigravityRecords(null, homedir(), null, null, null, since))
 }

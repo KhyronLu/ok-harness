@@ -38,6 +38,9 @@ export function desktopAgent(bot) {
 const native = fileURLToPath(new URL('../../MacOS/GrokBridge', import.meta.url))
 const source = fileURLToPath(new URL('../mac/GrokBridge.swift', import.meta.url))
 export async function bridge(request, signal, onPost = () => {}) {
+  return runDesktopHelper(source, native, request, signal, onPost)
+}
+export async function runDesktopHelper(source, native, request, signal, onPost = () => {}) {
   if (process.platform !== 'darwin') return { error: 'missing' }
   const dev = existsSync(source)
   const proc = spawn(dev ? '/usr/bin/swift' : native, dev ? [source] : [], {

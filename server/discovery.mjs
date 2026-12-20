@@ -1,5 +1,6 @@
 import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, parse, resolve } from 'node:path'
+import { isAbsolute, parse, resolve, sep } from 'node:path'
+import { windows, localPath, pathKey, samePath } from './windows.mjs'
 import { installed } from './runtime.mjs'
 import { codexIndex } from './codex-history.mjs'
 import { desktopIndex } from './desktop-history.mjs'
@@ -37,14 +38,13 @@ function eligible(path) {
     path.length > 4000 ||
     resolve(path) !== path ||
     path === parse(path).root ||
-    path === homedir() ||
+    samePath(path, homedir()) ||
     path === '/Users' ||
     path === '/Volumes'
   )
     return false
-  return !['/tmp', '/private/tmp', '/private/var/folders', '/var/folders', resolve(tmpdir())].some(
-    (root) => path === root || path.startsWith(root + '/'),
-  )
+  const excluded = windows ? [resolve(tmpdir())] : ['/tmp', '/private/tmp', '/private/var/folders', '/var/folders', resolve(tmpdir())]
+  return !excluded.some((root) => samePath(path, root) || pathKey(path).startsWith(pathKey(root) + sep))
 }
 
 const same = (a, b) => a.every((v, i) => v === b[i])
@@ -52,27 +52,30 @@ const same = (a, b) => a.every((v, i) => v === b[i])
 // local browser's preview. The apply request can only select opaque keys.
 export function projectDiscovery(s, inventory, scan = historyIndex, allowed = eligible) {
   const plans = new Map()
-  const existing = (path) => inventory().projects.find((p) => p.path === path && !p.alias)
+  const existing = (path) => inventory().projects.find((p) => samePath(p.path, path) && !p.alias)
   async function preview(session, archives) {
     const { rows, unavailable } = await scan(archives)
     const byPath = new Map()
-    for (const { path, source, id, archived } of rows) {
+    for (const { path: raw, source, id, archived } of rows) {
+      const path = localPath(raw)
       if (!allowed(path) || (archived && !archives)) continue
-      if (!byPath.has(path)) byPath.set(path, { sources: new Set(), threads: new Map() })
-      const group = byPath.get(path)
+      const key = pathKey(path)
+      if (!byPath.has(key)) byPath.set(key, { path, sources: new Set(), threads: new Map() })
+      const group = byPath.get(key)
       group.sources.add(source)
       if (id) group.threads.set(source + ':' + id, { source, thread: id, archived: !!archived })
     }
     const candidates = new Map()
     let skipped = 0
-    for (const [path, { sources, threads }] of byPath) {
-      const stamp = await identity(path).catch(() => null)
+    for (const { path: fromIndex, sources, threads } of byPath.values()) {
+      const stamp = await identity(fromIndex).catch(() => null)
       // A symlink target might be a completely different project. Match
       // the same exact working directory used by the history readers.
-      if (!stamp || stamp[0] !== path) {
+      if (!stamp || !samePath(stamp[0], fromIndex)) {
         skipped++
         continue
       }
+      const path = stamp[0]
       const record = localRecord(path, stamp)
       const previous = s.get('registered:' + record.linked.id)
       if (previous && !same(stamp, previous.identity)) {

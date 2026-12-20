@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtemp, readdir, rm, access } from 'node:fs/promises'
 import { promisify } from 'node:util'
+import { windows as isWindows, windowsClaude } from './windows.mjs'
 import { cleanEnv } from './runtime.mjs'
 import { check } from './store.mjs'
 import { resolveRequestSpeed } from '../vendor/agy-powertools/speed.mjs'
@@ -43,6 +44,7 @@ const codeEnv = (quota = false) => ({
   DISABLE_AUTOUPDATER: '1',
 })
 async function installedCLI() {
+  if (isWindows) return windowsClaude(cleanEnv())
   if (process.platform !== 'darwin') return
   const folder = join(homedir(), 'Library/Application Support/Claude/claude-code')
   const versions = (await readdir(folder).catch(() => []))
@@ -103,7 +105,7 @@ export function authSummary(raw) {
 async function inspect() {
   const file = await installedCLI()
   if (!file) return { status: { state: 'missing' } }
-  const opts = { env: codeEnv(), cwd: homedir(), timeout: 8500, maxBuffer: 65536 }
+  const opts = { windowsHide: true, env: codeEnv(), cwd: homedir(), timeout: 8500, maxBuffer: 65536 }
   const help = await exec(file, ['--help'], opts).catch(() => null)
   if (!help || !restriction.every((flag) => help.stdout.includes(flag)))
     return { status: { state: 'upgrade' } }
@@ -111,7 +113,7 @@ async function inspect() {
     stdout: e.stdout,
   }))
   const status = authSummary(stdout)
-  if (status.state === 'signed-out') status.login = "'" + file.replaceAll("'", "'\\''") + "' auth login"
+  if (status.state === 'signed-out') status.login = isWindows ? "& '" + file.replaceAll("'", "''") + "' auth login" : "'" + file.replaceAll("'", "'\\''") + "' auth login"
   return { file, status }
 }
 export const probeCode = async () => (await inspect()).status
@@ -321,6 +323,7 @@ export async function claudeCode({ prompt, model, signal, delta, effort, options
     meter?.start(model)
     const stream = codeStream({ meter, delta, limit: onLimit })
     p = spawn(file, args, {
+      windowsHide: true,
       cwd: temp || cwd,
       env: codeEnv(),
       stdio: ['pipe', 'pipe', 'ignore'],
@@ -352,7 +355,7 @@ export async function claudeCode({ prompt, model, signal, delta, effort, options
   } finally {
     if (p && p.exitCode === null && p.signalCode === null) p.kill('SIGKILL')
     occupied = false
-    if (temp) await rm(temp, { force: true, recursive: true })
+    if (temp) await rm(temp, { force: true, recursive: true, maxRetries: 5, retryDelay: 60 })
   }
 }
 
@@ -419,6 +422,7 @@ export async function codeQuota() {
       '',
     ]
     const out = exec(file, args, {
+      windowsHide: true,
       env: codeEnv(true),
       cwd: temp,
       timeout: 12000,
@@ -451,6 +455,6 @@ export async function codeQuota() {
     }
     return []
   } finally {
-    await rm(temp, { recursive: true, force: true })
+    await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 })
   }
 }

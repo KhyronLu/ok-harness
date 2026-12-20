@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import {
   Plus,
   RefreshCw,
+  FolderSync,
   Monitor,
   Sun,
   Moon,
@@ -107,6 +108,9 @@ export function Forms({
     [target, setTarget] = useState(item?.target || 'me'),
     [method, setMethod] = useState(methodFor(item?.target))
   const [code, setCode] = useState(null)
+  const [gemini, setGemini] = useState(null)
+  const [renew, setRenew] = useState('')
+  const [signingIn, setSigningIn] = useState('')
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [token, setToken] = useState(''),
@@ -218,6 +222,55 @@ export function Forms({
   }
   const options = data.agents.filter((a) => available(a) && (type !== 'invite' || !r.members.includes(a.id)))
   const local = data.agents.filter((a) => a.id !== 'claude-code' && a.models && shown(a))
+  if (type === 'gemini') {
+    if (data.geminiState === 'missing')
+      return (
+        <Sheet title="连接 Gemini" close={close}>
+          <div className="switch-dialog">
+            <p>未找到 Gemini Mac 客户端。安装并在客户端登录 Google 账号后，重新检测即可。无需安装 CLI。</p>
+            {error && <p role="alert">{error}</p>}
+            <footer>
+              <a href="https://gemini.google/mac" target="_blank" rel="noreferrer">前往 Google 下载</a>
+              <Button className="primary" disabled={!!busy} onClick={() => invoke('refresh')}>重新检测</Button>
+            </footer>
+          </div>
+        </Sheet>
+      )
+    const detect = async () => {
+      setGemini(null)
+      setGemini(await invoke('gemini', { action: 'inspect' }))
+    }
+    return (
+      <Sheet title="连接 Gemini" close={close}>
+        <div className="switch-dialog">
+          <p>在 Mac 的 Gemini 中登录 Google 账号，打开一条已有文字问答的对话，滚到末尾，保留一个可见窗口和空白输入框。</p>
+          <small>
+            通过辅助功能核对标题和最近一轮问答。连接后可在输入框旁切换 Gemini 模型，连接时不导入历史。仅在你发送时提交文字和引用。
+          </small>
+          {gemini && <div><Avatar id="gemini-mac" /><b className="cut" title={gemini.title}>{gemini.title}</b></div>}
+          {gemini?.temporary && <p>这是 Gemini 临时对话。连接后收发的消息会保存在本机 Harness 历史中。</p>}
+          {error && <p role="alert">{error}</p>}
+          {error.includes('辅助功能') && (
+            <Button className="outline" disabled={!!busy} onClick={() => invoke('gemini', { action: 'access' })}>
+              打开辅助功能设置
+            </Button>
+          )}
+          <footer>
+            <Button disabled={!!busy} onClick={() => invoke('gemini', { action: 'open' })}>打开 Gemini 登录</Button>
+            <Button className={gemini ? '' : 'primary'} disabled={!!busy} onClick={detect}>
+              {gemini ? '重新检测' : '检测当前对话'}
+            </Button>
+            {gemini && (
+              <Button className="primary" disabled={!!busy}
+                onClick={() => invoke('gemini', { action: 'connect', ...gemini })}>
+                连接此对话
+              </Button>
+            )}
+          </footer>
+        </div>
+      </Sheet>
+    )
+  }
   return (
     <Sheet title={titles[type]} close={close}>
       <form
@@ -611,9 +664,70 @@ export function Forms({
             <textarea name="body" required placeholder="向任务参与者发送消息" />
           </>
         )}
-        {type === 'phone' && data.local && <PhoneSettings key={r?.id} id={r?.id} />}
+        {type === 'phone' && data.local && !data.windows && <PhoneSettings key={r?.id} id={r?.id} />}
         {type === 'settings' && (
           <>
+            {data.local && (
+              <div className="desktop-connection oauth-settings">
+                <div className="row">
+                  <ShieldCheck size={18} />
+                  <b>OAuth 登录</b>
+                  <Button icon={RefreshCw} disabled={!!busy || data.loading} onClick={() => invoke('refresh')}>
+                    检查登录
+                  </Button>
+                </div>
+                <small>已登录的账号会自动识别。授权由官方客户端完成，Harness 不保存令牌。</small>
+                {!data.loginState && <small>{data.loading ? '正在检测本机账号…' : '未获取到登录状态，请检查登录。'}</small>}
+                {Object.entries(data.loginState || {}).map(([id, status]) => {
+                  const name = id === 'codex' ? 'Codex CLI' : 'Antigravity CLI'
+                  const connected = status === 'connected'
+                  const login = async () => {
+                    setRenew('')
+                    setSigningIn(id)
+                    await invoke('officialLogin', { provider: id, reauthorize: connected })
+                    setSigningIn('')
+                  }
+                  return (
+                    <React.Fragment key={id}>
+                      <div className="row">
+                        <span>{name}</span>
+                        <small>{signingIn === id ? '请在浏览器完成授权…' :
+                          { connected: '已登录', missing: '未安装', unconfirmed: '未确认登录', unknown: '检测失败' }[status]}</small>
+                        {status === 'missing' ? (
+                          <a target="_blank" rel="noreferrer" href={id === 'codex'
+                            ? 'https://developers.openai.com/codex/cli/'
+                            : 'https://antigravity.google/docs/install/?tab=cli'}>安装说明</a>
+                        ) : (
+                          <Button disabled={!!busy} className={connected ? '' : 'primary'}
+                            onClick={() => connected ? setRenew(renew === id ? '' : id) : login()}>
+                            {connected ? '重新授权' : id === 'codex' ? '使用 ChatGPT 登录' : '使用 Google 登录'}
+                          </Button>
+                        )}
+                      </div>
+                      {renew === id && connected && (
+                        <div className="oauth-confirm">
+                          <small>将启动 {name} 官方登录。授权可能更换这台电脑上该 CLI 使用的账号，影响后续请求和额度。Harness 不会先退出当前账号。</small>
+                          <div className="row">
+                            <Button disabled={!!busy} onClick={() => setRenew('')}>取消授权操作</Button>
+                            <Button disabled={!!busy} className="primary" onClick={login}>继续官方登录</Button>
+                          </div>
+                        </div>
+                      )}
+                    </React.Fragment>
+                  )
+                })}
+                {signingIn && <small>如果没有弹出浏览器，请检查官方客户端。登录后可以再次检查状态。</small>}
+                {data.gemini && (
+                  <div className="row">
+                    <span>Gemini</span>
+                    <small>{{ running: '运行中', closed: '已安装', missing: '未安装' }[data.geminiState] || '待检测'}</small>
+                    <Button disabled={!!busy} onClick={() => show({ type: 'gemini' })}>
+                      {data.geminiState === 'missing' ? '安装说明' : '连接对话'}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
             <label>
               外观
               <div className="row">
@@ -634,6 +748,16 @@ export function Forms({
               </div>
             </label>
             {data.local && (
+              <div className="desktop-connection">
+                <Button icon={FolderSync} className="settings-import" disabled={!!busy}
+                  onClick={() => show({ type: 'projectSync', fromSettings: true })}>
+                  导入项目和会话
+                  <ChevronRight size={16} />
+                </Button>
+                <small>从本机客户端查找项目和历史。先预览再选择，随时可回来同步新记录。</small>
+              </div>
+            )}
+            {data.local && !data.windows && (
               <Button icon={Smartphone} onClick={() => show({ type: 'phone' })}>
                 手机连接
               </Button>
@@ -726,7 +850,7 @@ export function Forms({
                   </div>
                 )}
                 {code?.state === 'missing' && (
-                  <small>未找到已签名的 macOS 版 Claude Code。请安装官方 CLI。</small>
+                  <small>未找到已签名的 {data.windows ? 'Windows' : 'macOS'} 版 Claude Code。请安装官方 CLI。</small>
                 )}
                 {code?.state === 'upgrade' && (
                   <small>需要支持受限模式的新版 Claude Code，请升级后再试。</small>

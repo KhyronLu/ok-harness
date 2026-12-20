@@ -395,6 +395,8 @@ test('monitoring and project discovery require pairing and deny remote clients e
     'projectSync',
     'importHistory',
     'projectThreads',
+    'gemini',
+    'officialLogin',
     'original',
     'continuation',
     'followHistory',

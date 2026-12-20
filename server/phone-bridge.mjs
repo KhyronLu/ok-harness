@@ -6,6 +6,15 @@ import { check, hash } from './store.mjs'
 import { presentMessage } from './imported.mjs'
 
 const errors = {
+  new: '未找到唯一的新对话按钮，请在客户端打开空白对话后重试',
+  window: '请只保留一个目标客户端主窗口',
+  active: '原端正在执行任务，请等当前轮次结束后再切换模型或推理强度。',
+  selector: '找不到原窗口的模型选择器，请在客户端选好模型后点「跟随原端模型」。',
+  picker: '原窗口模型菜单未展开，未发送。请关闭遮挡的弹层再试。',
+  row: '未在原端菜单中找到唯一匹配的模型，请核对账号可用的模型。',
+  strength: '原端未显示所选的推理强度，请在原窗口确认后点「跟随原端模型」。',
+  identity: '未能确认原客户端的签名，已停止操作。',
+  model: '原窗口未确认所选模型或推理强度，未发送。请在原端核对模型或选择跟随原端模型。',
   access: '请在 Mac 的系统设置 → 隐私与安全性 → 辅助功能中允许 OK Harness，然后再检测。',
   closed: '请先在 Mac 打开相应的原客户端。',
   wrong: '无法确认原会话。请在 Mac 显示该对话和最近一次提问，避免切换窗口。',
@@ -25,7 +34,7 @@ export async function bridge(input) {
     const p = spawn(dev ? '/usr/bin/swift' : exe, dev ? [source] : [], {
       env: cleanEnv(),
       stdio: ['pipe', 'pipe', 'ignore'],
-      timeout: 16000,
+      timeout: input.command === 'new' ? 30000 : 16000,
     })
     let out = ''
     p.stdout.on('data', (b) => (out += b))
@@ -35,9 +44,9 @@ export async function bridge(input) {
     p.stdin.end(JSON.stringify(input))
   })
   check(
-    ['ready', 'running', 'sent', 'queued', 'stopped'].includes(result),
+    ['ready', 'running', 'sent', 'queued', 'stopped', 'review'].includes(result),
     errors[result] || errors.uncertain,
-    409,
+    input.command === 'new' && Object.hasOwn(errors, result) && !['write','uncertain'].includes(result) ? 422 : 409,
   )
   return result
 }

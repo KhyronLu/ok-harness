@@ -1,5 +1,6 @@
 // Local, read-only project chats. Neither reader starts an agent or resumes
 // a session. Only explicit user text and public assistant text are retained.
+import { windows, windowsPath, samePath } from './windows.mjs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,7 +11,7 @@ import { dir, regular, openFile, jsonLines, fileVersion } from './history-files.
 import { check, hash } from './store.mjs'
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
-const absolute = (p) => typeof p === 'string' && isAbsolute(p) && !/[\0\r\n]/.test(p) && resolve(p) === p
+const absolute = (p) => windows ? !!windowsPath(p) : typeof p === 'string' && isAbsolute(p) && !/[\0\r\n]/.test(p) && resolve(p) === p
 function message(author, content, type, at) {
   if (!Array.isArray(content)) return
   const body = content
@@ -93,7 +94,7 @@ async function* deepseek(home, project, want, follow) {
               row.delegationDepth !== 0 ||
               row.isSeeded ||
               !absolute(row.cwd) ||
-              (project && row.cwd !== project.path)
+              (project && !samePath(row.cwd, project.path))
             )
               break
             path = row.cwd
@@ -150,17 +151,17 @@ async function* workbuddy(home, project, want, archived) {
       AND visibility IS NULL AND status NOT IN ('deleted','hidden')
       AND (? IS NULL OR cwd=?)`,
       )
-      .all(project?.path ?? null, project?.path ?? null)
+      .all(windows ? null : project?.path ?? null, project?.path ?? null)
   } finally {
     db.close()
   }
   for (const row of rows) {
-    if (!uuid.test(row.id) || !absolute(row.cwd)) continue
+    if (!uuid.test(row.id) || !absolute(row.cwd) || (project && !samePath(row.cwd, project.path))) continue
     const hidden = row.status === 'archived'
     if (archived !== undefined && hidden !== archived) continue
     const id = hash('workbuddy:' + row.id)
     if (want && want !== id) continue
-    const folder = row.cwd.slice(1).replaceAll('/', '-')
+    const folder = windows ? windowsPath(row.cwd).replace(/[:\\/]/g, '-') : row.cwd.slice(1).replaceAll('/', '-')
     const log = join(base, 'projects', folder, row.id + '.jsonl')
     const st = await regular(log)
     if (!st?.size) continue
@@ -184,7 +185,7 @@ async function* workbuddy(home, project, want, archived) {
       for await (const m of jsonLines(log)) {
         if (
           m.type !== 'message' ||
-          m.cwd !== row.cwd ||
+          !samePath(m.cwd, row.cwd) ||
           m.sessionId !== row.id ||
           !['user', 'assistant'].includes(m.role)
         )

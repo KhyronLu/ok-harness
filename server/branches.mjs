@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { access, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cleanEnv } from './runtime.mjs'
+import { samePath } from './windows.mjs'
+import { cleanEnv, command } from './runtime.mjs'
 import { check } from './store.mjs'
 import { verifyProject } from './projects.mjs'
 
@@ -10,8 +11,7 @@ const run = promisify(execFile)
 async function git(cwd, ...args) {
   const env = Object.fromEntries(Object.entries(cleanEnv()).filter(([key]) => !key.startsWith('GIT_')))
   const { stdout } = await run(
-    'git',
-    [
+    ...command('git', [
       '--no-optional-locks',
       '-c',
       'core.hooksPath=/dev/null',
@@ -22,19 +22,20 @@ async function git(cwd, ...args) {
       '-c',
       'advice.detachedHead=false',
       ...args,
-    ],
+    ]),
     {
+      windowsHide: true,
       cwd,
       env: { ...env, GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1' },
       timeout: 30000,
       maxBuffer: 8 * 1024 * 1024,
     },
   )
-  return stdout.replace(/\n$/, '')
+  return stdout.replace(/\r?\n$/, '')
 }
 async function inspect(cwd) {
   const root = await git(cwd, 'rev-parse', '--show-toplevel').catch(() => null)
-  if (!root || (await realpath(root)) !== (await realpath(cwd))) return { git: false }
+  if (!root || !samePath(await realpath(root), await realpath(cwd))) return { git: false }
   const [rows, head, revision] = await Promise.all([
     git(
       cwd,
@@ -50,7 +51,7 @@ async function inspect(cwd) {
   const current = head.replace(/^refs\/heads\//, '')
   const local = []
   const remote = []
-  for (const row of rows.split('\n')) {
+  for (const row of rows.split(/\r?\n/)) {
     const [ref, oid, occupied, sym] = row.split('\0')
     if (!ref || !oid || sym) continue
     const name = ref.replace(/^refs\/(heads|remotes)\//, '')

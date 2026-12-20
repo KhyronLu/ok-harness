@@ -71,7 +71,9 @@ test('Antigravity matches encoded workspace URIs exactly, skips metadata, intern
     const id = randomUUID()
     const file = join(dbroot, id + '.db')
     const db = new DatabaseSync(file)
-    db.exec('CREATE TABLE trajectory_metadata_blob(data blob)')
+    db.exec('CREATE TABLE trajectory_metadata_blob(data blob); CREATE TABLE gen_metadata(idx integer, data blob)')
+    const model = Buffer.from('gemini-4-neon-high')
+    db.prepare('INSERT INTO gen_metadata VALUES (1, ?)').run(field(3, Buffer.concat([Buffer.from([226,1,model.length]), model])))
     db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?)').run(metadata)
     db.close()
     if (i < 2) valid.push([file, readFileSync(file)])
@@ -117,6 +119,8 @@ test('Antigravity matches encoded workspace URIs exactly, skips metadata, intern
   const read = (p, id, archived) => readDesktop('antigravity', p, id, archived, home)
   await assert.rejects(read({ ...p, path: root + '-no' }, records[0].id, false))
   const { id } = await importHistory(s, p, 'antigravity', records[0].id, read)
+  assert.equal(s.room(id).origin.model, 'gemini-4-neon')
+  assert.equal(s.room(id).origin.effort, 'high')
   assert.deepEqual(
     s.read(id).map((m) => [m.author, m.body]),
     [
@@ -529,4 +533,31 @@ test('capped Codex pages require verified overlap, and archives are never polled
     true,
   )
   await assert.rejects(historyFollower(s, () => assert.fail())(p, archive.id), /未归档/)
+})
+
+test('Codex keeps earlier published answers only when paginated same-turn items prove the prefix', async (t) => {
+  const { s, p } = await setup(t)
+  const thread = randomUUID()
+  const question = (startedAtMs, text) => ({ type: 'userMessage', startedAtMs, content: [{ type: 'text', text }] })
+  const answer = (startedAtMs, text) => ({ type: 'agentMessage', phase: 'final_answer', startedAtMs, text })
+  const first = question(1001, 'one'), last = answer(1002, 'first answer')
+  const rows = [first, last, question(1003, 'two'), answer(1004, 'second answer')]
+  const turn = { id: 'turn', status: 'completed', items: [first, last] }
+  let wrong = true
+  const run = (fn) => fn(async (method, args) => {
+    if (method === 'thread/list') return { data: [{ id: thread, cwd: p.path, source: 'vscode' }] }
+    if (method === 'thread/turns/list') return { data: [turn] }
+    assert.equal(method, 'thread/items/list')
+    const page = args.cursor ? rows.slice(2) : rows.slice(0,2)
+    return { data: page.map((item) => ({ turnId: wrong ? 'other' : turn.id, item })), nextCursor: args.cursor ? null : 'next' }
+  })
+  const read = (p, id, archived, opts) => readCodex(p, id, archived, opts && { ...opts, last: rows.at(-1) }, run)
+  const {id} = await importHistory(s, p, 'codex', thread, read)
+  turn.items = [first, rows.at(-1)]
+  await assert.rejects(syncHistory(s,p,id,read), /分歧/)
+  assert.equal(s.read(id).length, 2)
+  wrong = false
+  assert.equal((await syncHistory(s,p,id,read)).added, 2)
+  assert.equal((await syncHistory(s,p,id,read)).added, 0)
+  assert.deepEqual(s.read(id).map((m) => m.body), ['one','first answer','two','second answer'])
 })

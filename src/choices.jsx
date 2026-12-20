@@ -215,6 +215,7 @@ export function ModelTools({
   refresh,
   original,
   native,
+  client,
   u,
   providers,
   dashboard,
@@ -225,7 +226,7 @@ export function ModelTools({
 }) {
   const models = a?.models || []
   const selected = models.find((m) => m.id === value)
-  const current = native ? selected : selected || models.find((m) => m.id === a?.model) || models[0]
+  const current = native || client ? selected : selected || models.find((m) => m.id === a?.model) || models[0]
   const inherit = original && !selected
   const [menu, set] = useState(),
     [busy, wait] = useState(false)
@@ -237,7 +238,11 @@ export function ModelTools({
   const chosen = menu?.model
   const multi = !!providers?.length && !!handoff
   const currentChoice = menu?.provider || a
-  const list = multi ? providers : [a]
+  const list = multi
+    ? (client || native?.channel === 'window') && !providers.some((p) => p.id === a.id)
+      ? [a, ...providers]
+      : providers
+    : [a]
   const query = menu?.query?.trim().toLowerCase()
   const focused = list.find((x) => x.id === (menu?.tab || a?.id)) || list[0]
   const choices = (query ? list : [focused]).flatMap((x) =>
@@ -257,7 +262,8 @@ export function ModelTools({
     try {
       if (provider.id !== a.id) await handoff(provider.id, m.id, v)
       else {
-        const effort = native?.tunable && a.id === 'antigravity' ? v || m.defaultEffort || '' : v
+        const effort = client || native?.channel === 'window' || (native?.tunable && a.id === 'antigravity')
+          ? v || m.defaultEffort || '' : v
         await change(m.id, effort)
       }
       close()
@@ -271,7 +277,7 @@ export function ModelTools({
   const tps = rate === 'whole' ? u?.wholeTps : u?.tps
   const pct = contextText(u, unit)
   const name = inherit ? '沿用 Orca 模型' : displayName(current) ||
-    (native ? value || a.name + ' · 选择模型' : '选择接续成员')
+    (client ? '跟随客户端模型' : native ? [value, level(effort)].filter(Boolean).join(' ') || a.name + ' · 选择模型' : '选择接续成员')
   return (
     <>
       <div className={'usage-buttons' + (group ? ' group-usage' : '')}>
@@ -313,7 +319,7 @@ export function ModelTools({
           <ChevronDown size={14} />
         </Button>
       ) : (
-        <span className="cut model-name">{a?.name}</span>
+        <span className="cut model-name">{client || native ? name : a?.name}</span>
       )}
       {menu && (
         <Menu
@@ -378,6 +384,7 @@ export function ModelTools({
                 />
               </div>
               {disabled && <p>回复完成后可切换模型和强度。</p>}
+              {focused?.observed && <p>仅列出历史中用过的模型，其他选项可在原窗口切换。</p>}
               <div className="model-columns">
                 {multi && (
                   <div className="agent-rail" role="group" aria-label="切换成员">
@@ -425,11 +432,16 @@ export function ModelTools({
               {(multi || native) && continuing && (
                 <p className="handoff-hint">{native
                   ? native.tunable
-                    ? '在原会话使用所选模型。换成员或建群会独立续写。'
+                    ? native.channel === 'window'
+                      ? '发送时在原客户端切换模型，沿用窗口权限。换成员会独立续写。'
+                      : '选定后通过 CLI 写回原会话，项目只读。换成员或建群会独立续写。'
                     : '原端控制当前模型。换模型时可选择独立续写，原记录保留。'
                   : '在这条对话中接着答。发送时共享可用历史和文本附件。'}</p>
               )}
               <div className={'pick-foot' + (multi ? ' multi-foot' : '')}>
+                {client && value && <Button disabled={busy || disabled} onClick={() => { change(undefined, undefined); close() }}>
+                  跟随客户端模型
+                </Button>}
                 {groupFrom && (
                   <Button
                     icon={MessagesSquare}
@@ -571,7 +583,7 @@ export function Access({ a, project, local, value, onChange, disabled, images })
                   : agy
                     ? '沙盒'
                     : a.desktop
-                      ? 'Grok Bot'
+                      ? a.linkedChat ? 'Gemini' : 'Grok Bot'
                       : a.external
                         ? '外部成员'
                         : '成员默认',
@@ -612,7 +624,7 @@ export function Access({ a, project, local, value, onChange, disabled, images })
             id: 'danger-full-access',
             label: '完全访问',
             icon: ShieldAlert,
-            detail: '允许本机读写、命令和网络，仅本轮生效。',
+            detail: '本轮允许本机读写、命令和网络，不启用 Computer Use 插件。',
           },
         ]
       : []),
@@ -633,6 +645,9 @@ export function Access({ a, project, local, value, onChange, disabled, images })
       {anchor && (
         <Menu anchor={anchor} align="left" label="访问权限" close={() => set(null)}>
           <div className="cap">访问权限</div>
+          {(codex || agy) && !original && (
+            <p>{a.name} CLI 在本机运行，无需打开桌面窗口。{codex && '此处不启用 Computer Use 桌面插件。'}</p>
+          )}
           {direct && images && <p>图片将通过本机模型发送，本轮不调用 Orca。</p>}
           {options.map((o) => (
             <Button

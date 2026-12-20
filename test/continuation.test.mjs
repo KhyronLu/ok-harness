@@ -266,3 +266,55 @@ test('resolving a diverged mirror preserves the previous version and rejects sta
   assert.equal(s.read(fresh.id)[1].body, messages[1].body)
   assert.equal((await importHistory(s, project, 'codex', thread)).id, fresh.id)
 })
+
+for (const source of ['codex', 'antigravity']) {
+  test(source + ' desktop model and effort changes stay in the same window, even on errors', {
+    skip: process.platform === 'win32',
+  }, async (t) => {
+    const f = await fixture(t, source)
+    const choices = []
+    const service = continuations(f.s, {
+      project: () => f.project,
+      select: (_, models) => models,
+      reasoning: (_, model, effort) => effort,
+    }, f.follow, new Set(), {
+      control: async ({ choice, command, text }) => {
+        choices.push(choice)
+        if (command === 'applyModel') assert.equal(text, '')
+        if (choice.effort === 'medium') throw Error('未确认选中')
+        return command === 'applyModel' ? 'ready' : 'sent'
+      },
+      resume: () => assert.fail('desktop must not invoke CLI'),
+    })
+    const thread = f.s.room(f.id).origin.id
+    const model = source === 'codex' ? 'gpt-sample' : 'gemini-sample'
+    const before = f.s.read(f.id)
+    for (const [name, effort] of [[model, 'medium'], [model, 'high'], [model + '-next', 'high']]) {
+      const req = { ...f.request(), command: 'applyModel' }
+      service.choose({ ...req, mode: 'original', model: name, effort })
+      const count = choices.length
+      if (effort === 'medium') await assert.rejects(service.submit(req), /未确认选中/)
+      else {
+        assert.equal((await service.submit(req)).outcome, 'ready')
+        assert.equal((await service.submit(req)).outcome, 'ready')
+      }
+      assert.equal(choices.length, count + 1)
+      assert.deepEqual(choices.at(-1), { model: name, effort })
+      assert.equal(f.mode().channel, 'window')
+      assert.equal(f.s.room(f.id).origin.id, thread)
+      assert.deepEqual(f.s.read(f.id), before)
+    }
+    for (const effort of ['medium', 'high']) {
+      const req = f.request()
+      service.choose({ ...req, mode: 'original', model, effort })
+      assert.equal(f.mode().channel, 'window')
+      if (effort === 'medium') await assert.rejects(service.submit(req), /未确认选中/)
+      else await service.submit(req)
+      assert.deepEqual(choices.at(-1), { model, effort })
+      assert.equal(f.s.room(f.id).origin.id, thread)
+    }
+    service.choose({ ...f.request(), mode: 'original', inherit: true })
+    assert.equal(f.mode().choice, undefined)
+    assert.equal(f.s.rooms().length, 1)
+  })
+}

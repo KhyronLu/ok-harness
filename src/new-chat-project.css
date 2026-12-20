@@ -1,0 +1,69 @@
+.start-pickers .new-project-trigger {
+  max-width: min(360px, 100%);
+  color: var(--secondary);
+  font-size: 14px;
+  padding: 5px 9px;
+  gap: 7px;
+}
+.new-project-trigger[aria-expanded='true'] {
+  background: var(--hover);
+}
+.pick-menu.new-project-menu {
+  gap: 4px;
+  padding: 7px;
+}
+.project-query {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  padding: 6px 10px 11px;
+  border-bottom: 1px solid var(--line);
+}
+.project-query input {
+  font-size: 15px;
+  outline: 0;
+  flex: 1;
+  padding: 1px 0;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+}
+.project-query input:focus-visible {
+  box-shadow: none;
+}
+.project-query:focus-within {
+  color: var(--accent);
+}
+.new-project-menu .choice {
+  gap: 10px;
+  font-size: 14px;
+}
+.new-project-menu .choice > span {
+  min-width: 0;
+  text-align: left;
+  flex: 1;
+}
+.new-project-menu .project-name {
+  display: grid;
+  line-height: 1.4;
+}
+.new-project-menu .choice .project-name small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.new-project-menu .choice > small {
+  max-width: 30%;
+}
+.new-project-menu .choice > svg:last-child {
+  color: var(--accent);
+}
+.new-project-actions {
+  flex: none;
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}

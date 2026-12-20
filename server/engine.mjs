@@ -5,6 +5,7 @@ import { turnMeter } from './usage.mjs'
 import { recordTurn, meteredTask } from './usage-events.mjs'
 import { contextFor, orcaContinuation } from './context.mjs'
 import { desktopChat, desktopAgent, isDesktop } from './grok.mjs'
+import { geminiAgent, geminiId, geminiDesktop } from './gemini.mjs'
 import { checkSession, projectKey, verifyProject } from './projects.mjs'
 import { codeId, codeAgent } from './claude-code.mjs'
 import { answer } from './local.mjs'
@@ -21,6 +22,7 @@ export function engine(
   ask = answer,
   sendDesktop = desktopChat(s),
   inspectChanges = worktreeChanges,
+  gemini = geminiDesktop(s),
 ) {
   const running = new Map(),
     partials = new Map(),
@@ -43,6 +45,7 @@ export function engine(
   const roster = () => [
     ...getInventory().agents,
     codeAgent(!!s.get('claude-method')),
+    ...(getInventory().gemini ? [geminiAgent] : []),
     ...s
       .list('desktop:')
       .map(({ bot }) => ({ ...desktopAgent(bot), disabled: bot !== getInventory().desktop?.bot })),
@@ -57,12 +60,13 @@ export function engine(
   ]
   const agent = (id) => roster().find((a) => a.id === id)
   const name = (id) => (id === 'me' ? '你' : agent(id)?.name || id)
-  const project = (id) => getInventory().projects.find((p) => p.id === id)
-  function select(ids, models = {}) {
+  const project = (id) => getInventory().projects.find((p) => p.id === id) ||
+    (typeof id === 'string' && id.startsWith('unbound:') ? s.get('client-root:' + id)?.linked : undefined)
+  function select(ids, models = {}, forWindow = false) {
     return Object.fromEntries(
       ids.map((id) => {
         const a = agent(id)
-        check(a && !a.disabled, '成员不可用，请检查设置')
+        check(a && (!a.disabled || (forWindow && a.observed)), '成员不可用，请检查设置')
         const model = models[id] || a.model || ''
         check(
           !model || a.models?.some((m) => m.id === model) || (a.persona && model === a.model),
@@ -617,6 +621,7 @@ export function engine(
             a.members.length > 0 &&
             (a.kind === 'meeting' || a.members.length === 1),
         )
+        check(!a.members.includes(geminiId), '请从本机 Gemini 连接已有对话')
         if (a.members.includes(codeId))
           check(local && !a.auto, 'Claude Code 仅允许本机单聊、群聊和手动会议', 403)
         if (a.sideOf != null) {
@@ -697,6 +702,13 @@ export function engine(
         return { id: r.id }
       }
       const r = s.room(a.id)
+      check(a.member !== geminiId, 'Gemini 暂仅支持本机单聊')
+      if (r.members.includes(geminiId)) {
+        check(local && r.kind === 'chat' && !r.project && r.members.length === 1, 'Gemini 仅限本机单聊', 403)
+        check(!files.length && !a.access, 'Gemini 仅接收文字和引用')
+        if (type === 'post')
+          check(!r.active && !r.queue.length && !s.get('gemini-pending:' + r.id), '请先处理上一条消息')
+      }
       if (r.group && (agent(a.member)?.persona || r.members.some((id) => agent(id)?.persona)))
         check(local, '请在本机操作含本地 Bot 的群聊', 403)
       if (r.members.includes(codeId) || a.member === codeId) {
@@ -873,6 +885,7 @@ export function engine(
             if (r.kind === 'chat') {
               r.delivered = s.recent(r.id, 1)[0]?.seq || r.delivered
               s.set('orca-pending:' + r.id, null)
+              if (r.members.includes(geminiId)) s.set('gemini-pending:' + r.id, null)
             }
             if (r.members.some(isDesktop)) {
               if (r.kind === 'chat') r.delivered = s.recent(r.id, 1)[0]?.seq || r.delivered
@@ -949,6 +962,7 @@ export function engine(
     const follow = pending.length && pending.at(-1).seq !== r.through ? msg : null
     if (a.desktop || a.bot)
       meter.prompt(a.desktop && isChat ? msg : follow ? prompt + '\n待回答的新消息：' + follow : prompt)
+    if (id === geminiId) return gemini.answer(r, msg, signal)
     if (a.desktop) return sendDesktop(r, a, isChat ? msg : prompt, signal)
     if (a.bot)
       return botChat(
@@ -1238,7 +1252,7 @@ export function engine(
         }
         const a = agent(r.active)
         const via = a?.desktop
-          ? 'Grok Bot'
+          ? a.linkedChat ? a.name : 'Grok Bot'
           : a?.bot ||
               (r.kind === 'chat' &&
                 r.project &&
@@ -1298,8 +1312,13 @@ export function engine(
             s.set('failed-activity:' + id, records || null)
             now.queue.unshift(r.active)
           } else {
-            const key = (isDesktop(r.active) ? 'grok-pending:' : 'orca-pending:') + id
+            const channel = r.active === geminiId ? 'gemini' : isDesktop(r.active) ? 'grok' : 'orca'
+            const key = channel + '-pending:' + id
             const pending = s.get(key)
+            if (r.active === geminiId && pending?.next) {
+              const k = 'gemini-link:' + id
+              s.set(k, { ...s.get(k), anchor: pending.next })
+            }
             if (pending) s.set(key, null)
             now.delivered = pending?.through || r.through
             now.usage = {

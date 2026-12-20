@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
+import { windows, localPath, samePath, pathKey } from './windows.mjs'
 import { fileVersion } from './history-files.mjs'
 import { importedPrompt } from './imported.mjs'
 import { check, hash } from './store.mjs'
@@ -20,7 +21,9 @@ function list(call, cwd, ids, cursor, archived = false) {
   return call('thread/list', {
     currentAccountOnly: false,
     modelProviders: [],
-    cwd,
+    // Windows clients disagree about drive case and extended path prefixes.
+    // Filter every result locally against the full workspace instead.
+    cwd: windows ? undefined : cwd,
     archived,
     sortKey: 'updated_at',
     useStateDbOnly: true,
@@ -31,7 +34,7 @@ function list(call, cwd, ids, cursor, archived = false) {
 }
 export function visibleThread(t, cwd) {
   return (
-    t.cwd === cwd &&
+    samePath(t.cwd, cwd) &&
     !t.parentThreadId &&
     !t.ephemeral &&
     !/claude|anthropic/i.test(t.model || '') &&
@@ -40,10 +43,15 @@ export function visibleThread(t, cwd) {
 }
 export async function codexThreads(project, cursor, archived = false) {
   return appServer(async (call) => {
-    const response = await list(call, project.path, undefined, cursor, archived)
+    let response, visible
+    for (let n = 0; n < 12; n++) {
+      response = await list(call, project.path, undefined, cursor, archived)
+      visible = response.data.filter((t) => visibleThread(t, project.path))
+      if (!windows || visible.length || !response.nextCursor || response.nextCursor === cursor) break
+      cursor = response.nextCursor
+    }
     return {
-      items: response.data
-        .filter((t) => visibleThread(t, project.path))
+      items: visible
         .map((t) => ({
           source: 'codex',
           archived,
@@ -81,7 +89,56 @@ export function visibleTurns(turns) {
     }),
   )
 }
+function isRollout(path, id) {
+  const file = localPath(path)
+  const base = join(homedir(), '.codex', 'sessions')
+  return !!file && pathKey(file).startsWith(pathKey(base) + sep) && file.endsWith('-' + id + '.jsonl')
+}
+// Codex summaries expose only the last final_answer in a turn. During a long
+// turn an earlier final can already be mirrored. Prove it is still present in
+// the SAME turn before retaining it. Never infer equivalence from length or text alone.
+async function recoverFinals(call, threadId, messages, turns, saved) {
+  const match = (a, b) => a?.author === b?.author && a?.body === b?.body && a?.at && a.at === b.at
+  for (let i = 0; i < saved.length && i < messages.length; i++) {
+    const old = saved[i], latest = messages[i]
+    if (old.author === latest.author && old.body === latest.body) continue
+    const turnId = turns.get(latest)
+    if (!turnId || old.author !== 'codex' || !old.at || !latest.at || old.at >= latest.at ||
+        !i || !match(saved[i - 1], messages[i - 1]) || turns.get(messages[i - 1]) !== turnId) return
+    const seen = new Set()
+    const rows = []
+    let cursor
+    // Read only visible user messages and published final answers. A single
+    // interrupted turn may include several user follow-ups and thousands of tools.
+    for (let n = 0; n < 100; n++) {
+      const page = await call('thread/items/list', {
+        threadId, turnId, limit: 150, deferImages: true,
+        deferOutput: { commandExecution: true, mcpToolCall: true }, sortDirection: 'asc', cursor,
+      })
+      for (const row of page.data) {
+        if (row.turnId !== turnId) return
+        const item = row.item
+        if (item.type !== 'userMessage' && !(item.type === 'agentMessage' && item.phase === 'final_answer')) continue
+        const [m] = visibleTurns([{ items: [item] }])
+        if (!m) continue
+        if (!m.at || (rows.length && m.at <= rows.at(-1).at)) return
+        rows.push(m)
+      }
+      cursor = page.nextCursor
+      if (!cursor) break
+      if (seen.has(cursor)) return
+      seen.add(cursor)
+    }
+    if (cursor || !match(rows[0], saved[i - 1]) || !match(rows[1], old) ||
+        !match(rows.findLast((m) => m.author === 'codex'), latest)) return
+    messages.splice(i, 1, ...rows.slice(1))
+
+  }
+}
+
 export async function readCodex(project, id, archived = false, follow, run = appServer) {
+  const saved = follow?.saved
+  if (follow?.historyOnly) follow = undefined
   return run(async (call) => {
     const response = await list(call, project.path, [id], undefined, archived)
     let t = response.data.find((t) => t.id === id && visibleThread(t, project.path))
@@ -93,9 +150,8 @@ export async function readCodex(project, id, archived = false, follow, run = app
       if (
         x?.id === id &&
         visibleThread(x, project.path) &&
-        x.path?.startsWith(join(homedir(), '.codex', 'sessions') + '/') &&
-        x.path.endsWith('-' + id + '.jsonl') &&
-        (await fileVersion(x.path))
+        isRollout(x.path, id) &&
+        (await fileVersion(localPath(x.path)))
       )
         t = x
     }
@@ -103,12 +159,8 @@ export async function readCodex(project, id, archived = false, follow, run = app
     // A path returned by the verified thread is only a change hint. All
     // message and item reads still go through the read-only App Server APIs.
     let file, head, activity, native
-    if (
-      follow &&
-      t.path?.startsWith(join(homedir(), '.codex', 'sessions') + '/') &&
-      t.path.endsWith('-' + id + '.jsonl')
-    )
-      file = await fileVersion(t.path)
+    if (follow && isRollout(t.path, id)) file = await fileVersion(localPath(t.path))
+    const turns = new Map()
     let cursor,
       messages = []
     const seen = new Set()
@@ -122,7 +174,11 @@ export async function readCodex(project, id, archived = false, follow, run = app
         cursor,
       })
       const latest = recent.data[0]
-      const page = visibleTurns(recent.data.reverse())
+      const page = recent.data.reverse().flatMap((turn) => {
+        const rows = visibleTurns([turn])
+        if (saved) for (const row of rows) turns.set(row, turn.id)
+        return rows
+      })
       if (follow && !cursor && page.length && latest) {
         native = {
           title: title(t),
@@ -132,7 +188,7 @@ export async function readCodex(project, id, archived = false, follow, run = app
           model: t.model,
           ended: !!latest.completedAt && ['interrupted', 'failed'].includes(latest.status),
         }
-        head = hash(JSON.stringify([latest.id, page, t.model, t.reasoningEffort]))
+        head = hash(JSON.stringify([latest.id, latest.status, page, t.model, t.reasoningEffort]))
         const last = page.at(-1)
         const pending = last.author === 'me'
         if (
@@ -151,6 +207,7 @@ export async function readCodex(project, id, archived = false, follow, run = app
       if (seen.has(cursor)) break
       seen.add(cursor)
     } while (cursor && messages.length < 2000 && seen.size < 40)
+    if (saved && !cursor) await recoverFinals(call, t.id, messages, turns, saved())
     return {
       ...(follow ? { file, head, activity, native } : {}),
       title: title(t),

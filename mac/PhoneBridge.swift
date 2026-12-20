@@ -2,6 +2,7 @@
 // global keystrokes: focus may move to another application during a request.
 import AppKit
 import ApplicationServices
+import Security
 
 typealias Element = AXUIElement
 let input = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [String:Any] ?? [:]
@@ -12,6 +13,41 @@ let anchors = input["anchors"] as? [String] ?? []
 let uuid = input["uuid"] as? String ?? ""
 let text = input["text"] as? String ?? ""
 let pending = input["pending"] as? Bool == true
+func folded(_ s: String) -> String {
+    s.lowercased().filter { $0.isLetter || $0.isNumber }
+}
+let choice = input["choice"] as? [String:Any]
+let desired = choice?["model"] as? String ?? ""
+let effort = choice?["effort"] as? String ?? ""
+let baseModels = Set([folded(desired), folded(desired.replacingOccurrences(of: "gemini-4-",with:"gemini-"))])
+let effortNames: [String:[String]] = [
+    "low":["low","低"], "medium":["medium","中","中等"], "high":["high","高"],
+    "xhigh":["xhigh","extra","extrahigh","超高","极高"], "max":["max","maximum","最大"],
+    "ultra":["ultra","超级"], "persistent":["persistent","持续"], "none":["none","无"]
+]
+func allowedEffort(_ value: String, _ any: Bool) -> Bool {
+    if any {return value.isEmpty || effortNames.values.joined().contains(value)}
+    return effort.isEmpty ? (value.isEmpty || effortNames.values.joined().contains(value)) : effortNames[effort]?.contains(value) == true
+}
+func matchesModel(_ label: String, _ any: Bool) -> Bool {
+    let key = folded(label)
+    for m in baseModels where !m.isEmpty && key.hasPrefix(m) {
+        if allowedEffort(String(key.dropFirst(m.count)),any) {return true}
+    }
+    return false
+}
+func selection(_ label: String) -> String {
+    var value = label.lowercased()
+    for prefix in ["select model, current: ", "选择模型，当前：", "选择模型，当前为", "model: "] where value.hasPrefix(prefix) {
+        value = String(value.dropFirst(prefix.count))
+        break
+    }
+    return value.components(separatedBy: ". applies to ").first ?? value
+}
+#if OKH_MODEL_LABEL_TEST
+print(matchesModel(selection(text),false) ? "matches" : "different")
+exit(0)
+#endif
 let previous = NSWorkspace.shared.frontmostApplication
 var activated: NSRunningApplication?
 func finish(_ result: String) -> Never {
@@ -54,16 +90,71 @@ if command == "access" {
 }
 guard AXIsProcessTrusted() else {finish("access")}
 let bundle = codex ? "com.openai.codex" : "com.google.antigravity"
+if command == "new", NSRunningApplication.runningApplications(withBundleIdentifier:bundle).isEmpty,
+   let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundle),
+   installed.deletingLastPathComponent().path == "/Applications" {
+    NSWorkspace.shared.openApplication(at:installed,configuration:.init(),completionHandler:nil)
+    for _ in 0..<25 {
+        if !NSRunningApplication.runningApplications(withBundleIdentifier:bundle).isEmpty {break}
+        RunLoop.current.run(until: Date(timeIntervalSinceNow:0.2))
+    }
+}
 let apps = NSRunningApplication.runningApplications(withBundleIdentifier:bundle)
 guard apps.count == 1,let app=apps.first,
       let url=app.bundleURL, url.deletingLastPathComponent().path == "/Applications" else {finish("closed")}
+let team = codex ? "2DC432GLL2" : "EQHXZ8M8AV"
+let rule = "identifier \"\(bundle)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+var code: SecCode?
+var requirement: SecRequirement?
+guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: app.processIdentifier] as CFDictionary, [], &code) == errSecSuccess,
+      let code, SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess,
+      let requirement, SecCodeCheckValidity(code, [], requirement) == errSecSuccess else {finish("identity")}
 activated = app
 _ = app.activate(options: [])
 let root=AXUIElementCreateApplication(app.processIdentifier)
 AXUIElementSetMessagingTimeout(root,2)
 _ = AXUIElementSetAttributeValue(root,"AXManualAccessibility" as CFString,kCFBooleanTrue)
 Thread.sleep(forTimeInterval:0.5)
+let creating = command == "new"
+let folder = input["folder"] as? String ?? ""
+func webPages() -> [Element] {
+    let windows = attr(root,"AXWindows") as? [Element] ?? []
+    return windows.flatMap {find($0,"AXWebArea",16)}.filter {
+        guard let url=attr($0,"AXURL") as? URL else {return false}
+        return codex ? url.scheme == "app" : url.host == "127.0.0.1"
+    }
+}
+let newTitles = ["新聊天","新建聊天","新对话","新建对话","新会话","新建会话","new chat","new conversation","new thread"]
+func newPage(_ el: Element) -> Bool {
+    guard let url = attr(el,"AXURL") as? URL else {return false}
+    if codex {
+        let heading = normalized(str(el,"AXTitle")).lowercased()
+        return url.scheme == "app" && (newTitles.contains(heading) || ["new","/new"].contains(url.path))
+    }
+    return url.host=="127.0.0.1" && ["","/","/new","/c/new"].contains(url.path)
+}
+if creating {
+    guard !text.isEmpty else {finish("editor")}
+    for _ in 0..<18 {
+        if !webPages().isEmpty {break}
+        Thread.sleep(forTimeInterval:0.25)
+    }
+    let pages = webPages()
+    guard pages.count==1, let current = pages.first else {finish("window")}
+    if !newPage(current) {
+        let currentEditors = find(current,"AXTextArea")
+        if currentEditors.contains(where:{!normalized(str($0,"AXValue")).isEmpty}) {finish("draft")}
+        let buttons = find(current,"AXButton",20).filter { b in
+            let label = name(b)
+            return newTitles.contains(where:{label == $0 || label.hasPrefix($0+" (") || label.hasPrefix($0+"⌘")})
+        }
+        guard buttons.count==1, let button=buttons.first, app.isActive,
+              AXUIElementPerformAction(button,kAXPressAction as CFString) == .success else {finish("new")}
+        Thread.sleep(forTimeInterval:0.6)
+    }
+}
 func currentPage(_ page:Element) -> Bool {
+    if creating {return newPage(page)}
     guard let url=attr(page,"AXURL") as? URL else {return false}
     if codex {
         return url.scheme == "app" && !title.isEmpty && normalized(str(page,"AXTitle")) == normalized(title)
@@ -72,7 +163,7 @@ func currentPage(_ page:Element) -> Bool {
 }
 func verified(_ page:Element) -> Bool {
     guard currentPage(page) else {return false}
-    if !codex {return true}
+    if creating || !codex {return true}
     // Codex can use the same app:// URL for every thread. Also require
     // the visible message text of the selected thread, never a title alone.
     guard !anchors.isEmpty else {return false}
@@ -94,7 +185,18 @@ let editors=find(page,"AXTextArea").filter { e in
 guard editors.count == 1,let box=editors.first else {finish("editor")}
 func container() -> Element? {
     var p=parent(box)
-    if codex {return p}
+    if codex {
+        for _ in 0..<6 {
+            guard let current = p, str(current,"AXRole") != "AXWebArea" else { return nil }
+            let controls = find(current,"AXButton",12)
+            if controls.contains(where: {
+                let label = name($0)
+                return ["send","queue","stop","发送","排队","停止","引导"].contains(where: {label.hasPrefix($0)})
+            }) {return current}
+            p = parent(current)
+        }
+        return parent(box)
+    }
     for _ in 0..<10 {
         guard let current=p else {return nil}
         if (attr(current,"AXDOMClassList") as? [String] ?? []).contains("surface-composer-card") {return current}
@@ -112,7 +214,7 @@ func buttons(_ labels:[String])->[Element] {
             labels.contains {value == $0 || value.hasPrefix($0+" (") || value.hasPrefix($0+"（")}
     }
 }
-let active=buttons(stops)
+let active=buttons(stops + (codex ? [] : ["cancel"]))
 if command=="probe" {finish(active.count==1 ? "running":"ready")}
 func press(_ button:Element) {
     guard verified(page), let current=container(), CFEqual(area,current),
@@ -128,10 +230,178 @@ if command=="stop" {
     }
     finish("uncertain")
 }
-guard command=="send", !text.isEmpty else {finish("editor")}
+// Only use the verified composer and its native menu. Never type a prompt until
+// the requested model and effort are both visible on the composer control.
+func visibleLabel(_ item: Element) -> String {
+    let value = name(item)
+    if !value.isEmpty { return value }
+    return find(item,"AXStaticText",5).map {str($0,"AXValue")}.joined(separator:" ")
+}
+func selectedLabel(_ item: Element) -> String { selection(visibleLabel(item)) }
+func modelButton() -> Element? {
+    var p: Element? = area
+    for _ in 0..<(codex ? 6 : 1) {
+        guard let scope = p, str(scope,"AXRole") != "AXWebArea" else {break}
+        let matches = ["AXPopUpButton","AXButton","AXMenuButton"].flatMap { find(scope,$0,12) }.filter {
+            let label = folded(selectedLabel($0))
+            return label.count <= 90 && (codex ? label.hasPrefix("gpt") : label.hasPrefix("gemini"))
+        }
+        if matches.count == 1 {return matches.first}
+        if matches.count > 1 {break}
+        p = parent(scope)
+    }
+    return nil
+}
+func modelReady() -> Bool {
+    if choice == nil {return true}
+    guard let b = modelButton() else {return false}
+    return matchesModel(selectedLabel(b),false)
+}
+func chooseModel() {
+    guard choice != nil, !modelReady() else {return}
+    guard !pending, active.isEmpty else {finish("active")}
+    guard !desired.isEmpty, let trigger = modelButton() else {finish("selector")}
+    func click(_ node: Element) {
+        guard verified(page), app.isActive, normalized(str(box,"AXValue")).isEmpty,
+              attr(node,"AXEnabled") as? Bool != false,
+              AXUIElementPerformAction(node,kAXPressAction as CFString) == .success else {finish("model")}
+        Thread.sleep(forTimeInterval:0.32)
+    }
+    func actions(_ root: Element) -> [Element] {
+        var rows = [Element]()
+        func visit(_ e: Element, _ n: Int) {
+            let role = str(e,"AXRole")
+            if ["AXMenuItem","AXButton","AXRadioButton","AXCheckBox","AXListBoxOption","AXMenuItemRadio","AXMenuItemCheckbox"].contains(role) {
+                rows.append(e)
+                return
+            }
+            if n==0 || ["AXWebArea","AXStaticText","AXTextArea"].contains(role) {return}
+            for c in attr(e,"AXChildren") as? [Element] ?? [] {visit(c,n-1)}
+        }
+        visit(root,12)
+        return rows
+    }
+    func option(_ match: (String) -> Bool) -> Element? {
+        var groups = [Element]()
+        func search(_ e: Element, _ n: Int) {
+            if n <= 0 || CFEqual(e,area) {return}
+            let role = str(e,"AXRole")
+            let css = (attr(e,"AXDOMClassList") as? [String] ?? []).joined(separator:" ").lowercased()
+            if ["AXMenu","AXListBox","AXPopover","AXDialog"].contains(role) ||
+                ["popover-content","model-selector","menu-content","dropdown-menu","model-picker","floating-ui"].contains(where:{css.contains($0)}) {
+                groups.append(e)
+                return
+            }
+            if ["AXWebArea","AXStaticText","AXTextArea","AXButton","AXArticle","AXScrollArea"].contains(role) {return}
+            for c in attr(e,"AXChildren") as? [Element] ?? [] {search(c,n-1)}
+        }
+        for el in attr(page,"AXChildren") as? [Element] ?? [] {search(el,14)}
+        let choices = groups.flatMap(actions).filter {match(visibleLabel($0))}
+        return choices.count==1 ? choices.first : nil
+    }
+    click(trigger)
+    // Antigravity exposes a pop-up button and a nested menu. Pressing the
+    // parent model directly would select its old effort and close the menu.
+    if !codex {
+        let selectorLabel = name(trigger)
+        func popup() -> Element? {
+            let candidates = ["AXGroup", "AXMenu", "AXDialog"].flatMap { role -> [Element] in
+                var hits = [Element]()
+                func walk(_ el: Element, _ depth: Int) {
+                    let kind = str(el,"AXRole")
+                    if kind == role && name(el) == selectorLabel { hits.append(el); return }
+                    if depth == 0 || ["AXStaticText","AXButton","AXLink","AXTextArea","AXArticle"].contains(kind) {return}
+                    for child in attr(el,"AXChildren") as? [Element] ?? [] {walk(child,depth-1)}
+                }
+                walk(area,12)
+                if hits.isEmpty {
+                    for node in attr(page,"AXChildren") as? [Element] ?? [] where name(node) == selectorLabel && str(node,"AXRole") == role {
+                        hits.append(node)
+                    }
+                }
+                return hits
+            }
+            return candidates.count == 1 ? candidates[0] : nil
+        }
+        guard let menu = popup() else {finish("picker")}
+        func dismiss(_ code: String) -> Never {
+            if app.isActive && verified(page) { _ = AXUIElementPerformAction(menu,"AXCancel" as CFString) }
+            finish(code)
+        }
+        let rows = actions(menu).filter { row in
+            let parts = find(row,"AXStaticText",4).map {str($0,"AXValue")}
+            return parts.first.map {baseModels.contains(folded($0))} ?? matchesModel(name(row),true)
+        }
+        guard rows.count == 1, let row = rows.first else {dismiss("row")}
+        let parts = find(row,"AXStaticText",4).map {str($0,"AXValue")}
+        if effort.isEmpty || (parts.count > 1 && allowedEffort(folded(parts[1]),false)) {
+            click(row)
+        } else {
+            guard app.isActive, verified(page), normalized(str(box,"AXValue")).isEmpty else {dismiss("wrong")}
+            _ = AXUIElementSetAttributeValue(row, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            Thread.sleep(forTimeInterval:0.1)
+            func submenu() -> Element? {
+                let menus = find(menu,"AXMenu",10).filter { name($0) == name(row) }
+                return menus.count == 1 ? menus.first : nil
+            }
+            if submenu() == nil {
+                // Only an arrow, addressed to the verified app and focused
+                // model item. Never send Enter, prompt text or global events.
+                guard let focused = attr(root,"AXFocusedUIElement"), CFEqual(row,focused),
+                      app.isActive, verified(page) else {dismiss("strength")}
+                for down in [true,false] {
+                    let event = CGEvent(keyboardEventSource:nil, virtualKey:124, keyDown:down)
+                    event?.flags = []
+                    event?.postToPid(app.processIdentifier)
+                }
+                Thread.sleep(forTimeInterval:0.32)
+            }
+            guard let sub = submenu() else {dismiss("strength")}
+            let levels = actions(sub).filter {allowedEffort(folded(visibleLabel($0)),false)}
+            guard levels.count == 1, let level = levels.first else {dismiss("strength")}
+            click(level)
+        }
+        guard verified(page), modelReady() else {dismiss("model")}
+        return
+    }
+    if let exact = option({matchesModel($0,false)}) {click(exact)}
+    else if let row = option({matchesModel($0,true)}) {click(row)}
+    if !modelReady(), !effort.isEmpty {
+        // Some pickers close after a model change and keep a separate strength menu.
+        if let row = option({allowedEffort(folded($0),false)}) {click(row)}
+        else if let same = modelButton(), matchesModel(selectedLabel(same),true), !modelReady() {
+            click(same)
+            if let row = option({allowedEffort(folded($0),false)}) {click(row)}
+        }
+    }
+    guard verified(page), modelReady() else {finish("model")}
+}
+
+guard (command=="applyModel" && choice != nil && text.isEmpty) || ((command=="send" || creating) && !text.isEmpty) else {finish("editor")}
+func correctProject() -> Bool {
+    if !creating {return true}
+    let none = ["选择项目","不在项目中工作","select project","no project","work outside a project"]
+    var region = area
+    for _ in 0..<3 {
+        guard let p = parent(region), str(p,"AXRole") != "AXWebArea",
+              find(p,"AXTextArea",12).count == 1, find(p,"AXButton",12).count < 22 else { break }
+        region = p
+    }
+    let controls = find(region,"AXButton",12) + find(region,"AXPopUpButton",12)
+    let matches = controls.filter { e in
+        if folder.isEmpty {return none.contains(name(e))}
+        let label = name(e)
+        let path = str(e,"AXHelp")
+        return (label == folder.lowercased() || path == folder) && !label.isEmpty
+    }
+    return matches.count == 1 && (folder.isEmpty || name(matches[0]) == URL(fileURLWithPath:folder).lastPathComponent.lowercased() || name(matches[0]) == folder.lowercased())
+}
 guard let draft=attr(box,"AXValue") as? String, normalized(draft).isEmpty,
       !find(area,"AXButton").contains(where:{name($0).contains("remove attachment") || name($0).contains("移除附件")}) else {finish("draft")}
 guard verified(page), normalized(str(box,"AXValue")).isEmpty else {finish("wrong")}
+chooseModel()
+guard verified(page),modelReady() else {finish("model")}
+if command == "applyModel" { finish("ready") }
 let focus = AXUIElementSetAttributeValue(box,kAXFocusedAttribute as CFString,kCFBooleanTrue)
 guard focus == .success else {finish("editor")}
 // Changing focus can cause the editor to remount. Only use the verified,
@@ -141,13 +411,20 @@ if AXUIElementSetAttributeValue(box,kAXSelectedTextAttribute as CFString,text as
     guard verified(page), let value=attr(box,"AXValue") as? String, value.isEmpty,
           AXUIElementSetAttributeValue(box,kAXValueAttribute as CFString,text as CFString) == .success else {finish("write")}
 }
+if creating && !correctProject() {
+    guard normalized(str(box,"AXValue")) == normalized(text) else {finish("write")}
+    activated = nil
+    finish("review")
+}
 for _ in 0..<16 {
     Thread.sleep(forTimeInterval:0.12)
     let actions=buttons(sends)
     if actions.count != 1 {continue}
     guard normalized(str(box,"AXValue")) == normalized(text),let button=actions.first else {finish("write")}
     let queued=name(button).hasPrefix("queue") || name(button).contains("队")
+    guard modelReady(),correctProject() else {finish("write")}
     press(button)
+    if creating {finish("sent")}
     for _ in 0..<15 {
         Thread.sleep(forTimeInterval:0.12)
         if currentPage(page), let now=attr(box,"AXValue") as? String, normalized(now).isEmpty {finish(queued ? "queued" : "sent")}

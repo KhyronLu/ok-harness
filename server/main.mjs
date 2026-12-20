@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { resolve, dirname } from 'node:path'
+import { windows, windowsPath } from './windows.mjs'
+import { resolve, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { database, secret, hash, check } from './store.mjs'
 import { web, ticket, proof } from './web.mjs'
@@ -28,7 +29,11 @@ async function pair(browser = false) {
   if (!(await ready())) throw new Error('受信服务未启动，或端口被占用')
   const token = ticket(s)
   if (browser) {
-    spawn('/usr/bin/open', [url + '/#' + token], { stdio: 'ignore', detached: true }).unref()
+    const opener = windows ? join(windowsPath(process.env.SystemRoot), 'explorer.exe') : '/usr/bin/open'
+    if (windows && !windowsPath(opener)) throw Error('Windows 系统目录不可用')
+    const browser = spawn(opener, [url + '/#' + token], { stdio: 'ignore', detached: true, windowsHide: true })
+    browser.on('error', () => console.error('请在本机浏览器中打开 ' + url + ' 并用 npm run pair 配对'))
+    browser.unref()
     return
   }
   if (args.includes('--desktop') || process.stdout.isTTY) console.log(token)
@@ -85,6 +90,7 @@ async function main() {
     if (!(await ready())) {
       spawn(process.execPath, [file, '--background'], {
         detached: true,
+        windowsHide: true,
         stdio: 'ignore',
         cwd: dirname(file),
         env: process.env,
@@ -96,18 +102,18 @@ async function main() {
   if (await ready()) {
     if (!args.includes('--background')) {
       console.log('OK Harness 已运行', url)
-      await pair(true)
+      if (!process.env.OKH_NO_OPEN && (windows || process.platform === 'darwin')) await pair(true)
     }
     return
   }
   disableOrca(s.get('disable-orca') === true)
   const app = web(s, resolve(dirname(file), '../dist'), {
     configureOrca: disableOrca,
-    shutdown: () => process.kill(process.pid, 'SIGTERM'),
+    shutdown: stop,
   })
   await new Promise((resolve, reject) => app.server.once('error', reject).listen(port, '127.0.0.1', resolve))
   app.engine.recover()
-  const child = spawn(process.execPath, [file, '--relay'], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+  const child = spawn(process.execPath, [file, '--relay'], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
   child.on('message', (msg) => {
     if (msg === 'ready') app.setRelay(true)
   })
@@ -115,17 +121,19 @@ async function main() {
     app.setRelay(false)
     console.error('MCP 中转已停止，请检查本机中转端口')
   })
-  for (const signal of ['SIGTERM', 'SIGINT'])
-    process.on(signal, () => {
-      child.kill()
-      app.server.close()
-      process.exit()
-    })
+  // On Windows killing our own PID can terminate immediately, skipping
+  // signal handlers. API shutdown and console interrupts share this cleanup.
+  function stop() {
+    child.kill()
+    app.server.close()
+    process.exit()
+  }
+  for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, stop)
   await app.refresh()
   app.jobs.resume()
   if (!args.includes('--background')) {
     console.log('OK Harness', url, '· 配对请用 npm run pair')
-    if (process.platform === 'darwin' && !process.env.OKH_NO_OPEN) await pair(true)
+    if ((windows || process.platform === 'darwin') && !process.env.OKH_NO_OPEN) await pair(true)
   }
 }
 main().catch((e) => {

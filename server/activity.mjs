@@ -17,6 +17,7 @@ const safeFile =
   /^(?:[\w-]{1,32}\/){0,6}[\w.-]{1,60}\.(?:md|py|sh|js|mjs|cjs|jsx|json|ts|tsx|html|css|txt|rs|go|swift|c|cpp|h|jpg|png|webp|yaml|toml|csv|log|lock)$/i
 function fileLabel(name) {
   if (typeof name !== 'string' || sensitive.test(name) || name.length > 1024) return
+  name = name.replaceAll('\\', '/').replace(/^[a-z]:\//i, '/')
   const f = name.startsWith('/') || name.includes('..') ? name.split('/').at(-1) : name.replace(/^\.\//, '')
   if (safeFile.test(f)) return f
 }
@@ -93,7 +94,7 @@ function simpleLabel(part) {
   while (/^(?:do|then|else|elif|time|command|exec|nohup|sudo|!|\{|\()$/.test(words[0])) words.shift()
   while (/^[A-Za-z_]\w*=/.test(words[0] || '')) words.shift()
   if (!words.length || /^(?:done|fi|esac|\}|\)|cd|export|umask|set|true|:|wait)$/.test(words[0])) return null
-  const program = words.shift().split('/').at(-1)
+  const program = words.shift().split('/').at(-1).replace(/\.(exe|cmd)$/i, '')
   if (shellWords.has(program)) return program + ' …'
   // Program names come from a fixed list: an unknown word may be anything.
   if (!executables.has(program)) return '…'
@@ -147,8 +148,12 @@ function shellWord(src) {
 export function commandLabel(raw) {
   if (typeof raw !== 'string') return
   let src = raw.slice(0, 4096).trim()
-  const shell = src.match(/^(?:\/\S+\/)?(?:ba|z|fi)?sh\s+-[il]*c\s+/)
-  const wrapped = shell && shellWord(src.slice(shell[0].length))
+  // Only unwrap a plain Windows command. Encoded scripts, environment
+  // values and free-form command arguments are never decoded for display.
+  const win = src.match(/^"?(?:[A-Z]:[\\/][^"\r\n]*[\\/])?(?:(?:powershell|pwsh)(?:\.exe)?"?(?:\s+-(?:NoProfile|NonInteractive|NoLogo))*\s+-(?:Command|c)|cmd(?:\.exe)?"?(?:\s+\/[ds])*\s+\/c)\s+/i)
+  const shell = win || src.match(/^(?:\/\S+\/)?(?:ba|z|fi)?sh\s+-[il]*c\s+/)
+  const body = shell && src.slice(shell[0].length)
+  const wrapped = shell && (win && !/^['"]/.test(body) ? body : shellWord(body))
   if (wrapped != null) src = wrapped
   const { parts, more } = simpleCommands(src)
   const labels = []

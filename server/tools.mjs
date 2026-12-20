@@ -1,6 +1,6 @@
 import { activityLog } from './activity.mjs'
 import { opendir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 const types = {
   read: 'read',
@@ -133,8 +133,8 @@ export async function projectHint(cwd, question) {
         complete = false
         continue
       }
-      if (f.isDirectory() && path.split('/').length > 4) complete = false
-      if (f.isDirectory() && path.split('/').length <= 4) folders.push(path)
+      if (f.isDirectory() && path.split(sep).length > 4) complete = false
+      if (f.isDirectory() && path.split(sep).length <= 4) folders.push(path)
       if (
         f.isFile() &&
         (/\.(?:[cm]?[tj]sx?|py|rb|java|go|rs|kt|swift|sh|html?|css|mdx?|txt|csv|tsv|jsonl?|toml|ya?ml|xml|cpp|c|cc|h|hpp|ini|sql|vue|svelte|dart|cs|scala|tex|rst)$/i.test(

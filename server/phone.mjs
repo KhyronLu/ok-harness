@@ -64,7 +64,7 @@ export function phones(
       !r.queue.length
     check(!original || !r.origin.archived, '归档对话无法实时跟随')
     check(!original || !r.independent, '已选择独立续写，请先在 Mac 发出第一条消息或切回原会话')
-    const viewOnly = original && r.origin.client === 'cli'
+    const viewOnly = original && (r.origin.client === 'cli' || !!r.nativeChoice)
     // Lock each grant to the reviewed route. A desktop handoff or local
     // continuation invalidates a grant rather than redirecting a phone message.
     const route = team ? 'harness' : original ? 'native' : r.project && !project.localOnly ? 'orca' : 'harness'

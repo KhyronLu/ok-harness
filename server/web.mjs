@@ -1,7 +1,9 @@
+import { windows, samePath, pathKey } from './windows.mjs'
 import { projectDiscovery } from './discovery.mjs'
 import { continuations } from './continuation.mjs'
 import { phones } from './phone.mjs'
 import { historyFollower, nativeSnapshot } from './follow.mjs'
+import { installedClients, desktopNew, observedModels } from './desktop-new.mjs'
 import { desktopActivity } from './desktop-history.mjs'
 import { codexActivity } from './codex-history.mjs'
 import { localMemory, memoryInstalled } from './memory.mjs'
@@ -23,11 +25,15 @@ import { collaboration } from './collaboration.mjs'
 import { canCoordinate, engine } from './engine.mjs'
 import * as orca from './orca.mjs'
 import { probeDesktop, desktopAgent, openDesktop, isDesktop } from './grok.mjs'
+import { geminiDesktop, geminiId } from './gemini.mjs'
+import { officialLogin } from './official-login.mjs'
 import {
   pickFolder,
   registerProject,
   rememberLocal,
   projectCatalog,
+  cachedProjectIndex,
+  protectedProject,
   projectKey,
   verifyProject,
   threads,
@@ -54,8 +60,10 @@ export function web(
     load = orca.inventory,
     ask,
     shutdown,
-    probe = load === orca.inventory ? probeDesktop : async () => null,
+    probe = !windows && load === orca.inventory ? probeDesktop : async () => null,
     sendDesktop,
+    gemini = process.platform === 'darwin' && load === orca.inventory ? geminiDesktop(s) : null,
+    accounts = load === orca.inventory ? officialLogin() : null,
     historyList = threads,
     scanHistory,
     readHistory,
@@ -64,6 +72,8 @@ export function web(
     measurements,
     mobile,
     continuation,
+    clients = process.platform === 'darwin' && load === orca.inventory ? installedClients() : [],
+    clientOps,
     configureOrca,
     checkCode = probeCode,
     memory = localMemory(),
@@ -107,15 +117,26 @@ export function web(
     epoch = uid()
   }
   const refresh = async () => {
-    const [data, status] = await Promise.all([load(), probe()])
-    inv = { ...data, projects: await projectCatalog(s, data) }
+    const [data, status, geminiState, loginState] = await Promise.all([
+      load(), probe(), gemini?.availability(), accounts?.list(),
+    ])
+    const defer = loading && process.platform === 'darwin' ? protectedProject : undefined
+    inv = { ...data, gemini: !!gemini, geminiState, loginState, projects: await projectCatalog(s, data, defer) }
     updateDesktop(status)
     loading = false
     epoch = uid()
   }
-  const e = engine(s, () => inv, ask, sendDesktop, inspectChanges)
+  function inventory() {
+    if (!clients.some((id) => inv.agents.some((a) => a.id === id && !a.models?.length))) return inv
+    return { ...inv, agents: inv.agents.map((a) => {
+      if (!clients.includes(a.id) || a.models?.length) return a
+      return { ...a, observed: true, models: observedModels(s.rooms(),a.id) }
+    }) }
+  }
+  const e = engine(s, inventory, ask, sendDesktop, inspectChanges, gemini)
   const phone = phones(s, dist, e, follow, mobile)
   const original = continuations(s, e, follow, phone.busy, continuation)
+  const startClient = desktopNew(s, e, clients, clientOps)
   const jobs = collaboration(s, e)
   const usageApi = dashboard(s, measurements)
   const busy = new Set(),
@@ -219,7 +240,7 @@ export function web(
     })
   }
   function idleAt(p) {
-    const rooms = s.rooms().filter((r) => e.project(r.project)?.path === p.path)
+    const rooms = s.rooms().filter((r) => samePath(e.project(r.project)?.path, p.path))
     if (
       rooms.some(
         (r) =>
@@ -250,6 +271,8 @@ export function web(
   let pendingApi = 0
   const modeLocked = process.env.OKH_ORCA === 'off' || !configureOrca
   async function api(op, a, session, local) {
+    if (windows && (op === 'phone' || op === 'desktop' || op === 'gemini'))
+      check(false, '此连接目前只支持 macOS', 403)
     if (op === 'phone') {
       check(local, '手机授权仅限本机', 403)
       return phone.admin(a)
@@ -348,16 +371,16 @@ export function web(
       const p = e.project(a.project)
       check(p?.path, '请刷新本机项目')
       if (op === 'branches') return branches(s, p)
-      return exclusive('switch:' + p.path, async () => {
+      return exclusive('switch:' + pathKey(p.path), async () => {
         const result = await switchBranch(s, p, a, () => idleAt(p))
         for (const item of inv.projects)
-          if (item.path === p.path) {
+          if (samePath(item.path, p.path)) {
             item.branchVersion = uid()
             if (!item.localOnly && item.branch) item.branch = result.current
           }
         s.tx(() => {
           for (const room of s.rooms()) {
-            if (e.project(room.project)?.path !== p.path) continue
+            if (!samePath(e.project(room.project)?.path, p.path)) continue
             // An existing Orca run/session may have been created against
             // the old base. Never silently resume it on a different branch.
             if (s.get('run:' + room.id)) s.set('run:' + room.id, null)
@@ -393,7 +416,33 @@ export function web(
     ) {
       const roomId = op === 'create' ? null : a.id || (a.taskId && s.get('task:' + a.taskId)?.meetingId)
       const p = e.project(op === 'create' ? a.project : roomId && s.get('room:' + roomId)?.project)
-      check(!p?.path || !busy.has('switch:' + p.path), '此项目正在切换 Git 分支，请稍后重试', 409)
+      check(!p?.path || !busy.has('switch:' + pathKey(p.path)), '此项目正在切换 Git 分支，请稍后重试', 409)
+    }
+    if (op === 'desktopNew') {
+      check(local && clients.includes(a.source), '请在本机安装并登录对应客户端', 403)
+      const p = e.project(a.project)
+      const lock = p?.path ? 'switch:' + pathKey(p.path) : 'desktopNew'
+      return exclusive(lock, async () => {
+        check(!phone.busy.has('native'), '原窗口正在操作，请稍后再试', 409)
+        phone.busy.add('native')
+        try {
+          return await startClient(a)
+        } finally {
+          phone.busy.delete('native')
+        }
+      })
+    }
+    if (op === 'officialLogin') {
+      check(local && accounts, '仅限本机登录', 403)
+      return exclusive('officialLogin', async () => {
+        await accounts.login(a.provider, a.reauthorize === true)
+        await refresh()
+        return { ok: true }
+      })
+    }
+    if (op === 'gemini') {
+      check(local && gemini, 'Gemini 仅限本机 Mac', 403)
+      return exclusive('gemini', () => gemini.connect(a))
     }
     if (op === 'desktop') {
       check(local, '仅限本机', 403)
@@ -458,7 +507,7 @@ export function web(
         const standalone = !inv.online || a.localOnly === true
         const path = await registerProject(a, standalone ? null : orca.orca)
         if (standalone) {
-          const existing = inv.projects.find((p) => p.path === path)
+          const existing = inv.projects.find((p) => samePath(p.path, path))
           if (existing) {
             check(existing.localOnly, '此目录已由 Orca 管理，可在对话中选择直连权限')
             await verifyProject(s, existing)
@@ -471,7 +520,7 @@ export function web(
         }
         inv.projects = await projectCatalog(s, { online: true, projects: await orca.projectList() })
         epoch = uid()
-        const p = inv.projects.find((p) => p.path === path)
+        const p = inv.projects.find((p) => samePath(p.path, path))
         check(p, '已添加到 Orca，请稍后刷新项目列表')
         return p
       })
@@ -516,7 +565,8 @@ export function web(
       check(local, '导入本机历史仅限本机使用', 403)
       const p = e.project(a.project)
       check(p?.path, '请刷新项目列表')
-      if (p.localOnly || a.bulk === true) await verifyProject(s, p)
+      const indexOnly = op === 'projectThreads' && process.platform === 'darwin' && cachedProjectIndex(s, p)
+      if (!indexOnly && (p.localOnly || a.bulk === true)) await verifyProject(s, p)
       check(!(op === 'importHistory' && p.localOnly && a.source === 'orca'), '此项目未连接 Orca')
       if (op === 'projectThreads') return listProject(p, a.cursor, a.archived === true, a.recent === true)
       return exclusive('import:' + a.source + ':' + a.thread, async () => {
@@ -549,7 +599,7 @@ export function web(
                 !r.origin?.detached &&
                 r.origin?.id === a.thread &&
                 r.origin.source === a.source &&
-                e.project(r.project)?.path === p.path,
+                samePath(e.project(r.project)?.path, p.path),
             )
           if (old) {
             if (
@@ -641,7 +691,7 @@ export function web(
       // Both filesystem operations yield to other clients. Recheck the room
       // and catalog before accepting the result or entering the engine.
       check(s.room(a.id).project === r.project && projectKey(s, e.project(r.project)) === binding, changed, 409)
-      check(!busy.has('switch:' + p.path), '此项目正在切换 Git 分支，请稍后重试', 409)
+      check(!busy.has('switch:' + pathKey(p.path)), '此项目正在切换 Git 分支，请稍后重试', 409)
       if (op === 'teamCheck') return { ...state, projectKey: binding }
       check(state.git || a.allowDirty === true, '这个项目不是 Git 仓库，改动无法用 git 检查或撤销。请确认后再开工', 409)
       check(
@@ -686,7 +736,8 @@ export function web(
             usage: r.usage || preview(r),
             collaboration: r.batch ? jobs.group(r.batch) : undefined,
             checkingOrca: Boolean(s.get('orca-pending:' + r.id)),
-            checkingDesktop: Boolean(s.get('grok-pending:' + r.id)),
+            checkingDesktop: Boolean(s.get('grok-pending:' + r.id) || s.get('gemini-pending:' + r.id)),
+            geminiTitle: local && r.members.includes(geminiId) ? s.get('gemini-link:' + r.id)?.title : undefined,
             partial: e.partials.get(r.id),
             liveUsage: e.meters.get(r.id),
             liveActivity: local && r.active ? e.activities.get(r.id)?.members : undefined,
@@ -716,14 +767,21 @@ export function web(
         relayOnline,
         revision: selected?.messages.length === 2000 ? null : revision,
         local,
-        projects: inv.projects,
+        projects: inv.projects.map((p) =>
+          process.platform === 'darwin' && protectedProject(p.path) ? { ...p, deferGit: true } : p,
+        ),
+        windows,
         suggestProjectSync: local && !s.get('project-sync-seen'),
         projectRevision,
         desktop: local ? inv.desktop : null,
+        gemini: local && !!gemini,
+        geminiState: local ? inv.geminiState : undefined,
+        loginState: local ? inv.loginState : undefined,
         agents: e
           .roster()
           .map((a) => ({
             ...a,
+            ...(local && clients.includes(a.id) ? { client: true, clientOnly: !!a.disabled } : {}),
             canCoordinate: canCoordinate(a),
             ...(!local && (a.desktop || a.id === codeId) ? { disabled: true } : {}),
           })),

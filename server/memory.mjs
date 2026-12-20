@@ -1,6 +1,7 @@
 import pkg from '../package.json' with { type: 'json' }
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { windows, windowsCommand, windowsPath } from './windows.mjs'
 import { homedir } from 'node:os'
 import { join, isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -22,15 +23,21 @@ async function current(home) {
       project?.mode === 'local' &&
       typeof project.path === 'string' &&
       isAbsolute(project.path) &&
+      (!windows || windowsPath(project.path)) &&
       (!doc.database_backend || doc.database_backend === 'sqlite'),
     '请先在 Basic Memory 设置本机默认项目。此入口不连接云端项目。',
     409,
   )
   const root = await realpath(project.path).catch(() => null)
-  check(root && (await stat(root)).isDirectory(), '找不到本机记忆目录', 409)
+  check(root && (!windows || windowsPath(root)) && (await stat(root)).isDirectory(), '找不到本机记忆目录', 409)
   return { name, root }
 }
 async function binary(home) {
+  if (windows) {
+    const found = windowsCommand('basic-memory', { home })
+    check(found, '未检测到 Basic Memory。请先在本机安装 CLI。', 409)
+    return found[0]
+  }
   let command
   for (const file of [
     join(home, '.local/bin/basic-memory'),
@@ -69,6 +76,7 @@ async function connect(home, project) {
     stderr: 'ignore',
     env: {
       HOME: home,
+      ...(windows ? { USERPROFILE: home, PYTHONUTF8: '1' } : {}),
       BASIC_MEMORY_MCP_PROJECT: project.name,
       BASIC_MEMORY_LOGFIRE_ENABLED: 'false',
       BASIC_MEMORY_AUTO_UPDATE: 'false',
@@ -107,6 +115,7 @@ const safePath = (p) =>
 async function version(root, path) {
   check(safePath(path), '请选择有效的笔记')
   const file = join(root, path)
+  if (windows) check(windowsPath(file), '请选择有效的笔记')
   const meta = await stat(file).catch(() => null)
   check(
     meta?.isFile() &&

@@ -1,6 +1,7 @@
 import { existsSync, accessSync, constants, statSync } from 'node:fs'
 import { join, isAbsolute, delimiter } from 'node:path'
 import { homedir } from 'node:os'
+import { windows, windowsCommand } from './windows.mjs'
 const candidates = {
   codex: [
     '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex',
@@ -11,10 +12,22 @@ const candidates = {
   dsh: ['/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'],
   orca: ['/opt/homebrew/bin/orca', '/Applications/Orca.app/Contents/Resources/bin/orca'],
 }
-export const bin = (id) => candidates[id]?.find(existsSync) || (id === 'antigravity' ? 'agy' : id)
+const commandName = (id) => (id === 'antigravity' ? 'agy' : id)
+export const bin = (id) => windows
+  ? windowsCommand(commandName(id))?.[0]
+  : candidates[id]?.find(existsSync) || commandName(id)
+
+// Never let Windows resolve an executable relative to the active project.
+export function command(id, args) {
+  if (!windows) return [bin(id), args]
+  const found = windowsCommand(commandName(id))
+  if (!found) throw Error('未检测到 ' + id + '，请安装官方 CLI 并检查 PATH')
+  return [found[0], [...found[1], ...args]]
+}
 
 export function installed(id) {
   const tool = bin(id)
+  if (!tool) return false
   const paths = isAbsolute(tool)
     ? [tool]
     : (process.env.PATH || '')

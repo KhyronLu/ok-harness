@@ -1,0 +1,79 @@
+name: Windows desktop
+
+on:
+  push:
+    branches: [main, 'codex/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      OKH_NO_OPEN: '1'
+      OKH_ORCA: 'off'
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Require native Node for this architecture
+        run: node -e "if (process.arch !== process.env.TARGET_ARCH) process.exit(1)"
+      - run: npm ci
+      - name: Test Windows CLI discovery and offline conversations
+        run: >-
+          node --test test/windows-runtime.test.mjs test/standalone.test.mjs
+          test/official-login.test.mjs test/context.test.mjs
+      - run: npm run package:windows
+      - name: Skip, reopen, and import local projects in Chrome
+        if: matrix.arch == 'x64'
+        run: node test/discovery.mjs
+      - name: Check new conversation project picker
+        if: matrix.arch == 'x64'
+        run: node test/new-chat.mjs
+      - name: Test the extracted launcher and bundled server
+        shell: pwsh
+        run: |
+          $packages = @(Get-ChildItem -File -Path "build/OK-Harness-*-win-$($env:TARGET_ARCH).zip")
+          if ($packages.Count -ne 1) { throw 'Expected one native Windows build.' }
+          $zip = $packages[0]
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip.FullName).Hash.ToLowerInvariant()
+          $record = (Get-Content -Raw -LiteralPath "$($zip.FullName).sha256").Trim()
+          if ($record -ne "$hash  $($zip.Name)") { throw 'Portable archive checksum mismatch.' }
+          $testDir = Join-Path $env:RUNNER_TEMP 'OK Harness 安装测试'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $testDir
+          node test/windows-smoke.mjs (Join-Path $testDir 'OK Harness')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Keep only the verified portable archive and checksum
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: OK-Harness-windows-${{ matrix.arch }}
+          path: |
+            build/OK-Harness-*-win-${{ matrix.arch }}.zip
+            build/OK-Harness-*-win-${{ matrix.arch }}.zip.sha256
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error

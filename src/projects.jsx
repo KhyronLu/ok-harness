@@ -318,7 +318,7 @@ export function ProjectTree(props) {
       {data.suggestProjectSync && (
         <div className="sync-intro">
           <b>导入本机项目和会话？</b>
-          <small>从 Codex、Claude 等客户端查找，确认后再添加。</small>
+          <small>从 Codex、Claude 等客户端查找。跳过后可在「设置 → 导入项目和会话」中同步。</small>
           <div className="row">
             <Button onClick={() => open('projectSync')}>查看可导入项</Button>
             <Button
@@ -467,7 +467,11 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
             required={mode === 'import'}
             value={path}
             onChange={(e) => setPath(e.target.value)}
-            placeholder={mode === 'create' ? '~/Documents/Codex' : '粘贴路径，或选择文件夹'}
+            placeholder={
+              mode === 'create'
+                ? data.windows ? '个人文件夹下的 Documents\\Codex' : '~/Documents/Codex'
+                : '粘贴路径，或选择文件夹'
+            }
           />
           <Button
             className="outline"
@@ -507,7 +511,7 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
   )
 }
 
-export function ProjectSync({ run, data, close, toast }) {
+export function ProjectSync({ run, data, close, cancel = close, toast }) {
   const [index, setIndex] = useState()
   const [selected, select] = useState(new Set())
   const [search, filter] = useState('')
@@ -619,7 +623,7 @@ export function ProjectSync({ run, data, close, toast }) {
               event?.preventDefault()
               stop.current = true
             }
-          : close
+          : cancel
       }
     >
       <form className="project-sync" onSubmit={submit}>
@@ -762,7 +766,7 @@ export function ProjectSync({ run, data, close, toast }) {
               </>
             )}
             <footer>
-              <Button onClick={close}>取消</Button>
+              <Button onClick={cancel}>取消</Button>
               <button type="submit" className="primary" disabled={!index || !chosen.length || !!error}>
                 同步所选项目
               </button>

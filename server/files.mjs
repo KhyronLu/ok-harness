@@ -5,22 +5,23 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { imageSize } from 'image-size'
 import { check, uid } from './store.mjs'
-import { cleanEnv } from './runtime.mjs'
+import { cleanEnv, bin } from './runtime.mjs'
 
 const dev = fileURLToPath(new URL('../mac/ReadPDF.swift', import.meta.url))
 const native = fileURLToPath(new URL('../../MacOS/ReadPDF', import.meta.url))
 function pdfText(bytes) {
   const cmd =
     process.platform !== 'darwin'
-      ? ['pdftotext', '-', '-']
+      ? [bin('pdftotext'), '-', '-']
       : existsSync(dev)
         ? ['/usr/bin/swift', dev]
         : [native]
+  check(cmd[0], '请安装 Poppler 并将 pdftotext.exe 加入 PATH，或粘贴 PDF 文字')
   return new Promise((resolve, reject) => {
     const p = execFile(
       cmd[0],
       cmd.slice(1),
-      { timeout: 16000, maxBuffer: 512000, env: cleanEnv() },
+      { timeout: 16000, maxBuffer: 512000, windowsHide: true, env: cleanEnv() },
       (err, text) => {
         if (err) reject(err)
         else resolve(text.trim())

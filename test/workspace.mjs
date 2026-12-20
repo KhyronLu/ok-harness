@@ -37,6 +37,9 @@ git('commit', '-m', 'test')
 git('branch', 'review/mobile')
 const s = database(dir)
 const project = await rememberLocal(s, folder)
+const registration = s.get('registered:' + project.id)
+registration.linked.deferGit = true
+s.set('registered:' + project.id, registration)
 const agents = ['codex', 'antigravity'].map((id, i) => ({
   id,
   name: i ? 'Antigravity' : 'Codex',
@@ -87,6 +90,10 @@ const engine = process.env.OKH_WEBKIT
   : await chromium.launch({ channel: process.env.OKH_BROWSER || 'chrome' })
 const p = await engine.newPage({ viewport: { width: 1440, height: 890 } })
 p.setDefaultTimeout(7000)
+let branchReads = 0
+p.on('request', (r) => {
+  if (r.url().endsWith('/api/branches')) branchReads++
+})
 p.on('pageerror', (e) => errors.push(e.message))
 const shots = process.env.OKH_SHOTS
 if (shots) mkdirSync(shots, { recursive: true })
@@ -167,7 +174,10 @@ try {
     await handle.press('Enter')
     assert(Math.abs((await size(selector)) - defaults[n]) < 1)
   }
+  assert.equal(branchReads, 0)
   await click('选择 Git 分支')
+  await p.getByLabel('搜索分支').waitFor()
+  assert.equal(branchReads, 1)
   await snap('branches')
   await p.getByLabel('搜索分支').fill('mobile')
   await click('切换到 review/mobile')

@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { database } from '../server/store.mjs'
 import { web, ticket } from '../server/web.mjs'
+import { geminiDesktop } from '../server/gemini.mjs'
 import { rememberLocal, importHistory } from '../server/projects.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'okh-follow-'))
@@ -52,7 +53,16 @@ const errors = [],
   deliveries = [],
   local = []
 let localPhase = false
+const geminiCalls = []
 const app = web(s, resolve('dist'), {
+  gemini: geminiDesktop(s, async (req) => {
+    if (req.action === 'availability') return { state: 'running' }
+    geminiCalls.push(req)
+    if (req.action === 'models') return { model: req.choice ? 'Neon' : '自动', options: ['自动、根据需求调整回答', '更深入的分析、Neon'] }
+    return req.action === 'inspect'
+      ? { title: '草稿保存测试', anchor: 'a'.repeat(64), temporary: true }
+      : { answer: 'Gemini 已收到草稿。', anchor: 'b'.repeat(64) }
+  }),
   load: async () => ({ online: false, orcaDisabled: true, projects: [], agents }),
   historyList: async () => ({ items: [] }),
   readSnapshot: async (p, origin) => {
@@ -65,9 +75,14 @@ const app = web(s, resolve('dist'), {
   readActivity: async () => ({ steps: [] }),
   readHistory: async () => turn,
   continuation: {
-    control: async ({ agent, title, text }) => {
+    control: async ({ command, choice, agent, title, text }) => {
       assert.equal(agent, 'codex')
       assert.equal(title, turn.title)
+      if (command === 'applyModel') {
+        assert.deepEqual(choice, { model:'standard', effort:'medium' })
+        assert.equal(text, '')
+        return 'ready'
+      }
       if (text === '原窗口有草稿') throw Object.assign(Error('原窗口已有草稿'), { status: 409 })
       deliveries.push(text)
       messages.push({ author: 'me', body: text }, { author: 'codex', body: '原窗口确认了第二版。' })
@@ -188,17 +203,17 @@ try {
   await trigger.click()
   await click('Codex · GPT-6.3 Astra')
   await click('Medium')
-  await click('保留原会话')
-  assert.equal(s.room(id).independent, undefined)
-  await trigger.click()
-  await click('Codex · GPT-6.3 Astra')
-  await click('Medium')
-  await click('使用此模型独立续写')
-  await page.locator('.access-trigger').waitFor()
-  assert.equal(s.room(id).efforts.codex, 'medium')
+  await button('跟随原端模型').waitFor()
+  assert.deepEqual(s.room(id).nativeChoice, { model: 'standard', effort: 'medium' })
+  assert.equal(await button('原会话').getAttribute('aria-pressed'), 'true')
+  assert.match(await trigger.innerText(), /Medium/)
+  assert.equal(await button('使用此模型独立续写').count(), 0)
   assert.equal(await draft.inputValue(), '仅在这里讨论这个方案')
-  await click('原会话')
-  await page.locator('.access-trigger').waitFor({ state: 'hidden' })
+  await click('应用到原窗口')
+  await page.getByText('原窗口已确认模型与推理强度', { exact: true }).waitFor()
+  assert.equal(await draft.inputValue(), '仅在这里讨论这个方案')
+  await click('跟随原端模型')
+  await button('跟随原端模型').waitFor({ state: 'hidden' })
   assert.match(await trigger.innerText(), /High/)
   async function handoff() {
     await click('选择模型与推理强度')
@@ -258,6 +273,23 @@ try {
   assert(s.room(current.id).origin.detached)
   assert.equal(s.read(current.id).at(-1).body, '原窗口确认了第二版。')
   assert.equal(deliveries.length, 1)
+  await click('连接 Gemini')
+  await click('检测当前对话')
+  await page.getByText('草稿保存测试', { exact: true }).waitFor()
+  await page.getByText(/临时对话。连接后收发的消息会保存在本机/).waitFor()
+  await click('连接此对话')
+  await page.locator('.origin').filter({ hasText: '草稿保存测试' }).waitFor()
+  assert.equal(await page.locator('.box input[type=file]').count(), 0)
+  await click('选择 Gemini 模型')
+  await click('更深入的分析、Neon')
+  await page.getByText('Gemini · Neon', { exact: true }).waitFor()
+  await draft.fill('请核对草稿')
+  await draft.press('Enter')
+  await output.getByText('Gemini 已收到草稿。').waitFor()
+  assert.deepEqual(geminiCalls.map((c) => c.action), ['inspect', 'inspect', 'models', 'models', 'send'])
+  assert.equal(geminiCalls.at(-1).model, 'Neon')
+  assert.equal(geminiCalls.at(-1).text, '请核对草稿')
+  assert.equal(geminiCalls.at(-1).temporary, true)
   assert.deepEqual(errors, [])
   console.log(
     'Live activity, pause, deduplication, five offline model icons, original sends, handoff and isolated groups passed',

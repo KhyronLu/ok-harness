@@ -67,7 +67,11 @@ export function Avatar({ id }) {
   const Icon = name === 'me' ? UserRound : ['grok', 'grok-local'].includes(name) ? Orbit : Bot
   return (
     <span className={'avatar ' + name}>
-      {mark ? <img alt="" draggable={false} src={mark} /> : <Icon size={23} strokeWidth={1.65} />}
+      {name === 'gemini-mac' ? (
+        <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4e86f7" d="M12 0Q13 11 24 12Q13 13 12 24Q11 13 0 12Q11 11 12 0Z" />
+        </svg>
+      ) : mark ? <img alt="" draggable={false} src={mark} /> : <Icon size={23} strokeWidth={1.65} />}
     </span>
   )
 }
@@ -275,6 +279,6 @@ export function Project({ data, value, change }) {
   )
 }
 export const directIds = ['codex', 'antigravity', 'dsh', 'workbuddy', 'claude-code']
-export const shown = (a) => !a.disabled
+export const shown = (a) => !a.disabled && !a.linkedChat
 export const kind = (a) =>
   a?.desktop ? '本机直连' : a?.bot ? 'Orca Bot' : a?.persona ? '本地 Bot' : a?.external ? '外部成员' : 'Agent'

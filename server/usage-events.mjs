@@ -53,6 +53,7 @@ const providers = {
   workbuddy: 'WorkBuddy',
   dsh: 'DeepSeek',
   grok: 'Grok',
+  'gemini-mac': 'Gemini',
 }
 const choose = (obj, key, fallback) => (Object.hasOwn(obj, key) ? obj[key] : fallback)
 export function usageEvent(

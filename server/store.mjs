@@ -1,9 +1,12 @@
 import { DatabaseSync } from 'node:sqlite'
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
+import { windows, windowsPath } from './windows.mjs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-export const home = process.env.OKH_HOME || join(homedir(), 'Library', 'Application Support', 'OK Harness')
+export const home = process.env.OKH_HOME || (windows
+  ? join(windowsPath(process.env.LOCALAPPDATA) || join(homedir(), 'AppData', 'Local'), 'OK Harness')
+  : join(homedir(), 'Library', 'Application Support', 'OK Harness'))
 export const uid = randomUUID,
   secret = () => randomBytes(32).toString('base64url'),
   hash = (s) => createHash('sha256').update(s).digest('hex')

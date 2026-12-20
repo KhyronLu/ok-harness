@@ -13,19 +13,33 @@ export function Branches({ project, toast }) {
     [busy, wait] = useState(false)
   const last = useRef(0),
     serial = useRef(0)
-  async function refresh() {
+  async function refresh(onOpen = false) {
     const n = ++serial.current
     try {
       const next = await api('branches', { project: project.id })
       if (n === serial.current) {
         update(next)
+        if (!next.git) {
+          setEl(null)
+          if (onOpen) toast('此项目没有可选择的 Git 分支')
+        }
         last.current = Date.now()
       }
     } catch (err) {
-      if (n === serial.current && el) toast(err.message)
+      if (n === serial.current && (el || onOpen)) {
+        if (onOpen && !data) setEl(null)
+        toast(err.message)
+      }
     }
   }
   useEffect(() => {
+    if (project.deferGit) {
+      // After a deliberate branch switch, keep showing the new branch.
+      if (last.current) refresh()
+      return () => {
+        serial.current++
+      }
+    }
     refresh()
     const focus = () => {
       if (Date.now() - last.current > 5000) refresh()
@@ -35,10 +49,10 @@ export function Branches({ project, toast }) {
       serial.current++
       window.removeEventListener('focus', focus)
     }
-  }, [project.id, project.branch, project.branchVersion])
-  if (!data?.git) return null
-  const { current, local, revision } = data
-  const all = remote ? data.remote.map((name) => ({ name })) : local
+  }, [project.id, project.branch, project.branchVersion, project.deferGit])
+  if (!data?.git && (!project.deferGit || data)) return null
+  const { current, local, revision } = data || { current: project.branch || '查看分支', local: [] }
+  const all = remote && data ? data.remote.map((name) => ({ name })) : local
   const shown = all.filter((b) => b.name.toLowerCase().includes(filter.trim().toLowerCase()))
   const close = () => setEl(null)
   const copy = async (text) => {
@@ -79,14 +93,14 @@ export function Branches({ project, toast }) {
           setRemote(false)
           setFilter('')
           setEl(el ? null : e.currentTarget)
-          if (!el) refresh()
+          if (!el) refresh(true)
         }}
       >
         <span className="cut">{current || 'HEAD · ' + revision.slice(0, 7)}</span>
-        <small>{local.length}</small>
+        {data && <small>{local.length}</small>}
         <ChevronDown size={12} />
       </Button>
-      {el && (
+      {el && data?.git && (
         <Menu anchor={el} close={close} align="left" label="项目分支" className="branch-menu">
           <div className="cap">
             <Search />
@@ -99,7 +113,7 @@ export function Branches({ project, toast }) {
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
-            <Button title="刷新分支" icon={RefreshCw} onClick={refresh} />
+            <Button title="刷新分支" icon={RefreshCw} onClick={() => refresh()} />
           </div>
           <div className="branch-tabs">
             <Button aria-pressed={!remote} onClick={() => setRemote(false)}>

@@ -3,13 +3,14 @@ import { claudeCode, codeId } from './claude-code.mjs'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { cliGenerations } from './powertools.mjs'
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk'
 import { check } from './store.mjs'
-import { bin, cleanEnv } from './runtime.mjs'
+import { bin, cleanEnv, command } from './runtime.mjs'
 import { codexChat } from './codex.mjs'
 export { bin, cleanEnv }
 const configValues = (opt) => (opt?.options || []).flatMap((o) => o.options || [o])
@@ -20,6 +21,8 @@ export const workBuddyModel = (id) =>
 // ACP agents often spend several minutes reading a project before replying.
 // Keep the caller's abort signal authoritative while allowing a longer single turn.
 export const ACP_TIMEOUT_MS = 10 * 60 * 1000
+// A terminating Windows CLI may still hold its working directory briefly.
+const cleanup = (dir) => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 })
 function effortInfo(config) {
   const option = thoughtOption(config)
   return {
@@ -68,7 +71,7 @@ export async function answer(
         meter,
       })
     } finally {
-      rmSync(temp, { force: true, recursive: true })
+      await cleanup(temp)
     }
   }
   const args =
@@ -90,7 +93,13 @@ export async function answer(
       : id === 'antigravity'
         ? ['acp', '--sandbox', '--include-default-customizations=false']
         : ['--profile', 'acp']
-  const p = spawn(bin(id), args, { cwd, env: cleanEnv(id), stdio: ['pipe', 'pipe', 'ignore'] })
+  let p
+  try {
+    p = spawn(...command(id, args), { cwd, env: cleanEnv(id), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+  } catch (err) {
+    await cleanup(temp)
+    throw err
+  }
   p.stdin.on('error', () => {})
   let response = '',
     refused = 0
@@ -276,6 +285,6 @@ export async function answer(
     setTimeout(() => {
       if (p.exitCode === null && !p.signalCode) p.kill('SIGKILL')
     }, 1500).unref()
-    rmSync(temp, { force: true, recursive: true })
+    await cleanup(temp)
   }
 }

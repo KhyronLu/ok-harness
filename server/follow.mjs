@@ -44,8 +44,8 @@ export function historyFollower(s, read = nativeSnapshot, now = Date.now) {
       }
     }
     let record
-    const { added } = await syncHistory(s, project, id, async () => {
-      record = await read(project, origin, { last, head: prior?.head })
+    const { added } = await syncHistory(s, project, id, async (_project, _id, _archived, sync) => {
+      record = await read(project, origin, { last, head: prior?.head, saved: sync?.saved })
       return record
     })
     const through = s.room(id).origin.through

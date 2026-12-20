@@ -3,12 +3,14 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { realpathSync } from 'node:fs'
 import { check } from './store.mjs'
-import { bin, cleanEnv } from './runtime.mjs'
+import { samePath } from './windows.mjs'
+import { command, cleanEnv } from './runtime.mjs'
 
 // Dedicated stdio child, with one outstanding request at a time. Never attach
 // to the user's running Desktop thread. Discard unrelated account events.
 export async function appServer(read, { signal, timeout = 22000, cwd } = {}) {
-  const proc = spawn(bin('codex'), ['app-server'], {
+  const proc = spawn(...command('codex', ['app-server']), {
+    windowsHide: true,
     cwd,
     env: cleanEnv('codex'),
     stdio: ['pipe', 'pipe', 'ignore'],
@@ -82,7 +84,7 @@ export function verifySandbox(session, requested, cwd) {
     policy && policies[requested] === policy.type && session.approvalPolicy === 'never',
     'Codex 没有采用所选权限，未发送消息',
   )
-  check(realpathSync(session.cwd) === realpathSync(cwd), '项目路径已变化，未发送消息')
+  check(samePath(realpathSync(session.cwd), realpathSync(cwd)), '项目路径已变化，未发送消息')
   if (requested !== 'danger-full-access') {
     check(policy.networkAccess === false, '当前配置允许网络访问，请核对权限')
   }
@@ -96,6 +98,8 @@ export async function codexChat({
   delta,
   images = [],
   resume,
+  resumeClient = 'cli',
+  resumeTurn,
   sandbox = 'read-only',
   meter,
 }) {
@@ -112,7 +116,7 @@ export async function codexChat({
         ]),
       )
       const session = await call(resume ? 'thread/resume' : 'thread/start', {
-        ...(resume ? { threadId: resume } : { ephemeral: true }),
+        ...(resume ? { threadId: resume, excludeTurns: true } : { ephemeral: true }),
         cwd,
         approvalPolicy: 'never',
         sandbox,
@@ -120,9 +124,22 @@ export async function codexChat({
         config: overrides,
       })
       verifySandbox(session, sandbox, cwd)
-      if (resume)
-        check(session.thread.id === resume && session.thread.source === 'cli' && sandbox === 'read-only',
-          '无法确认原 Codex CLI 会话，未发送消息', 409)
+      if (resume) {
+        check(
+          session.thread.id === resume && session.thread.source === resumeClient &&
+            ['cli', 'vscode', 'appServer'].includes(resumeClient) &&
+            !session.thread.parentThreadId && !session.thread.ephemeral && sandbox === 'read-only',
+          '无法确认原 Codex 会话，未发送消息', 409,
+        )
+        if (resumeTurn || resumeClient !== 'cli') {
+          const { data } = await call('thread/turns/list', {
+            threadId: resume, limit: 1, itemsView: 'summary', deferImages: true, sortDirection: 'desc',
+          })
+          check(resumeTurn && data[0]?.id === resumeTurn &&
+            ['completed', 'interrupted', 'failed'].includes(data[0].status),
+            '原会话仍在运行或已有新消息，请同步后再发送', 409)
+        }
+      }
       check(
         !/claude|anthropic/i.test(session.model) && (!model || model === session.model),
         '模型未生效，请刷新模型列表',
@@ -133,7 +150,9 @@ export async function codexChat({
         { type: 'text', text: prompt, text_elements: [] },
         ...images.map((path) => ({ type: 'localImage', path })),
       ]
-      const { turn } = await call('turn/start', { threadId, input, effort: effort || undefined })
+      const { turn } = await call('turn/start', {
+        threadId, input, ...(resume && model ? { model } : {}), effort: effort || undefined,
+      })
       const messages = new Map()
       let final = ''
       while (true) {

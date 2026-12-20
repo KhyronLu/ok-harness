@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
 import assert from 'node:assert/strict'
 import { database } from '../server/store.mjs'
@@ -44,6 +44,21 @@ const fixture = createServer((req, res) => {
 })
 const listen = (server) => new Promise((ok) => server.listen(0, '127.0.0.1', ok))
 try {
+  const matcher = join(folder, 'ModelLabelTest')
+  await run('swiftc', ['-D', 'OKH_MODEL_LABEL_TEST', 'mac/PhoneBridge.swift', '-o', matcher])
+  for (const [model, effort, text, expected] of [
+    ['gemini-helium', 'xhigh', 'Select model, current: Gemini Helium Extra High. Applies to /btw and messages sent after this turn', true],
+    ['gemini-helium', 'high', 'Select model, current: Gemini Helium Extra High', false],
+    ['gemini-4-neon', 'medium', 'Select model, current: Gemini Neon Medium', true],
+    ['gemini-4-neon', 'medium', 'Select model, current: Gemini Carbon Medium', false],
+    ['gpt-6.3-astra', 'persistent', 'GPT-6.3 Astra Persistent', true],
+    ['gpt-6.3-astra', 'max', 'GPT-6.3 Astra Persistent', false],
+    ['gpt-6', '', 'GPT-6.3 Astra Max', false],
+  ]) {
+    const input = JSON.stringify({ choice: { model, effort }, text })
+    assert.equal(execFileSync(matcher, { input, encoding: 'utf8' }).trim(), expected ? 'matches' : 'different')
+  }
+  console.log('Native model and effort labels verified')
   await run('swiftc', [
     '-parse-as-library',
     'mac/PreviewTabs.swift',

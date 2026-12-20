@@ -1,9 +1,11 @@
-import { installed } from './runtime.mjs'
+import { installed, command } from './runtime.mjs'
+import { windows, localPath, samePath } from './windows.mjs'
+import { parse } from 'node:path'
 import { homedir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { bin, cleanEnv, answer, workBuddyModel } from './local.mjs'
+import { cleanEnv, answer, workBuddyModel } from './local.mjs'
 import { codexModels } from './codex-history.mjs'
 import { check, line } from './store.mjs'
 const exec = promisify(execFile)
@@ -18,9 +20,9 @@ const disabled = () => standalone || process.env.OKH_ORCA === 'off'
 export async function orca(...args) {
   check(!disabled(), '已关闭 Orca，请使用本地项目或直连对话', 503)
   const { stdout } = await exec(
-    bin('orca'),
-    [...args, ...(args[0] === 'open' ? [] : ['--environment', 'local']), '--json'],
+    ...command('orca', [...args, ...(args[0] === 'open' ? [] : ['--environment', 'local']), '--json']),
     {
+      windowsHide: true,
       timeout: 90000,
       maxBuffer: 8e6,
       env: {
@@ -43,6 +45,7 @@ export async function projectList() {
 export function projectsFrom(w, p) {
   return (w?.worktrees || []).flatMap((t) => {
     const repo = p?.repos.find((r) => r.id === t.repoId)
+    const path = localPath(t.path)
     if (
       !repo ||
       repo.hiddenAt ||
@@ -50,7 +53,7 @@ export function projectsFrom(w, p) {
       t.hostId !== 'local' ||
       t.isBare ||
       t.isArchived ||
-      [homedir(), '/'].includes(t.path)
+      (windows ? !path || path === parse(path).root || samePath(path, homedir()) : [homedir(), '/'].includes(path))
     )
       return []
     return [
@@ -58,7 +61,7 @@ export function projectsFrom(w, p) {
         id: t.id,
         repo: t.repoId,
         name: repo.displayName,
-        path: t.path,
+        path,
         branch: t.branch?.replace('refs/heads/', '') || '',
         main: t.isMainWorktree,
         folder: repo.kind === 'folder',

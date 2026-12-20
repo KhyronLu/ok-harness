@@ -984,6 +984,14 @@ form footer {
 .desktop-connection .row button {
   padding: 5px 6px;
 }
+.desktop-connection .settings-import {
+  justify-content: flex-start;
+  font-weight: 600;
+  padding: 6px 0;
+}
+.settings-import svg:last-child {
+  margin-left: auto;
+}
 .avatar.grok-local {
   background: var(--text);
   color: var(--paper);
@@ -1147,4 +1155,27 @@ select:disabled {
   .origin.row small {
     font-size: 11px;
   }
+}
+
+.oauth-settings .row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.oauth-settings .row > :last-child {
+  margin-left: auto;
+}
+.oauth-settings .row > button {
+  padding: 6px 10px;
+  white-space: nowrap;
+}
+.oauth-settings .row > button:not(.primary) {
+  color: var(--accent);
+}
+.oauth-confirm {
+  background: var(--paper);
+  border-radius: 8px;
+  padding: 10px;
+}
+.oauth-confirm .row {
+  margin-top: 8px;
 }

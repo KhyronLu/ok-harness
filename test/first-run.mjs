@@ -13,10 +13,22 @@ mkdirSync(folder)
 const store = database(root)
 let native = 0
 let desktop = null
+let authenticated = false
+let authRequests = 0
 const grokActions = []
 const tools = new Set(),
   sent = []
 const app = web(store, resolve('dist'), {
+  gemini: { availability: async () => 'missing' },
+  accounts: {
+    list: async () => ({ codex: 'missing', antigravity: authenticated ? 'connected' : 'unconfirmed' }),
+    login: async (id, reauthorize) => {
+      assert.equal(id, 'antigravity')
+      assert.equal(reauthorize, authenticated)
+      authRequests++
+      authenticated = true
+    },
+  },
   probe: async (action = 'probe') => {
     grokActions.push(action)
     if (action === 'returnToChat') desktop = { code: 'ready', bot: 'Example' }
@@ -58,8 +70,26 @@ try {
     mkdirSync(process.env.OKH_SHOTS, { recursive: true })
     await p.screenshot({ path: join(process.env.OKH_SHOTS, 'first-run.png') })
   }
+  await click('连接 Gemini')
+  await p.getByText(/未找到 Gemini Mac 客户端/).waitFor()
+  assert.equal(await p.getByText('前往 Google 下载').getAttribute('href'), 'https://gemini.google/mac')
+  await p.keyboard.press('Escape')
   await click('管理连接')
+  await p.getByText('OAuth 登录', { exact: true }).waitFor()
   await p.getByText('本机直连', { exact: true }).waitFor()
+  assert(!authenticated)
+  await click('使用 Google 登录')
+  await p.locator('.desktop-connection .row').filter({ hasText: 'Antigravity CLI' }).getByText('已登录').waitFor()
+  assert(authenticated)
+  await click('重新授权')
+  await p.getByText(/将启动 Antigravity CLI 官方登录/).waitFor()
+  await click('取消授权操作')
+  assert.equal(authRequests, 1)
+  await click('重新授权')
+  await click('继续官方登录')
+  await p.getByRole('button', { name: '继续官方登录' }).waitFor({ state: 'hidden' })
+  await p.locator('.oauth-settings button:enabled', { hasText: '重新授权' }).waitFor()
+  assert.equal(authRequests, 2)
   assert.equal(await p.getByText('启动 Orca').count(), 0)
   await p.keyboard.press('Escape')
   tools.add('antigravity')

@@ -3,7 +3,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { realpath } from 'node:fs/promises'
-import { dir, regular, openFile, jsonLines } from './history-files.mjs'
+import { dir, regular, openFile, jsonLines, claudeSessions } from './history-files.mjs'
 import { codeUsage } from './claude-code.mjs'
 import { hash } from './store.mjs'
 import { alias, label, count, numbers } from './usage-events.mjs'
@@ -12,7 +12,7 @@ const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i
 const match = (buf) => buf.includes('"usage"') && buf.includes('"assistant"')
 async function desktopIds(home) {
   const known = new Set()
-  const root = join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions')
+  const root = claudeSessions(home)
   for (const org of await dir(root)) {
     if (!org.isDirectory() || !uuid.test(org.name)) continue
     for (const acct of await dir(join(root, org.name))) {

@@ -7,7 +7,8 @@ import { check, hash, line } from './store.mjs'
 import { mirror, verifyProject } from './projects.mjs'
 import { bridge, target } from './phone-bridge.mjs'
 import { readQuotes, quotedRequest } from './quotes.mjs'
-import { bin, cleanEnv } from './runtime.mjs'
+import { windows, pathKey, samePath } from './windows.mjs'
+import { command, cleanEnv } from './runtime.mjs'
 import { claudeCode } from './claude-code.mjs'
 import { codexChat } from './codex.mjs'
 
@@ -17,7 +18,8 @@ const sources = ['codex', 'antigravity', 'claude', 'dsh']
 // No prompt in argv, no shell, inherited terminal or auto-approval. The transcript,
 // not the child's stdout, is authoritative for both sides of the conversation.
 async function printTurn(agent, args, cwd, prompt, signal, expected) {
-  const child = spawn(bin(agent), args, {
+  const child = spawn(...command(agent, args), {
+    windowsHide: true,
     cwd,
     signal,
     env: cleanEnv(agent),
@@ -48,9 +50,9 @@ async function printTurn(agent, args, cwd, prompt, signal, expected) {
 
 async function idle(uuid, cwd) {
   const { stdout } = await promisify(execFile)(
-    bin('antigravity'),
-    ['conversations', 'list', '--limit', '0'],
+    ...command('antigravity', ['conversations', 'list', '--limit', '0']),
     {
+      windowsHide: true,
       cwd,
       env: cleanEnv('antigravity'),
       timeout: 8000,
@@ -72,7 +74,12 @@ export async function resumeCLI(
   const signal = AbortSignal.timeout(600000)
   const invalid = '无法确认原会话，请刷新后再试'
   if (source === 'codex') {
-    check(native?.client === 'cli' && uuid.test(id), invalid, 409)
+    const desktop = ['vscode', 'appServer'].includes(native?.client)
+    check(
+      uuid.test(id) && !native?.running &&
+        (native?.client === 'cli' || (desktop && windows && native.turn)),
+      invalid, 409,
+    )
     await codex({
       cwd,
       prompt,
@@ -81,15 +88,17 @@ export async function resumeCLI(
       effort: choice?.effort,
       sandbox: 'read-only',
       resume: id,
+      resumeClient: native.client,
+      resumeTurn: native.turn,
       delta: () => {},
     })
   } else if (source === 'claude') {
     check(
-      codeMethod && uuid.test(native?.session) && (native.cwd === cwd || native.cwd.startsWith(cwd + sep)),
+      codeMethod && uuid.test(native?.session) && (samePath(native.cwd, cwd) || pathKey(native.cwd).startsWith(pathKey(cwd) + sep)),
       invalid,
       409,
     )
-    check((await realpath(native.cwd)) === native.cwd, '原会话目录已变化', 409)
+    check(samePath(await realpath(native.cwd), native.cwd), '原会话目录已变化', 409)
     await claude({
       prompt,
       signal,
@@ -161,8 +170,8 @@ export async function resumeCLI(
 }
 
 export function continuations(s, engine, follow, busy, { control = bridge, resume = resumeCLI } = {}) {
-  function validateChoice(agent, model, effort) {
-    const selected = engine.select([agent], { [agent]: model })[agent]
+  function validateChoice(agent, model, effort, forWindow = false) {
+    const selected = engine.select([agent], { [agent]: model }, forWindow)[agent]
     check(selected && selected === model, '请选择可用的模型')
     return { model, effort: engine.reasoning(agent, model, effort) }
   }
@@ -180,14 +189,14 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
     const followable = linked && !!o.id && !!follow && sources.includes(o.source)
     const channel = orca
       ? 'orca'
-      : ['claude', 'dsh'].includes(o.source) || o.client === 'cli'
+      : ['claude', 'dsh'].includes(o.source) || o.client === 'cli' || (o.source === 'codex' && windows)
         ? 'cli'
         : 'window'
     const available = orca
       ? linked && !project.localOnly && r.sessions[r.members[0]] === o.id
-      : followable && r.members[0] === (o.source === 'claude' ? 'claude-history' : o.source)
+      : followable && !(windows && channel === 'window') && r.members[0] === (o.source === 'claude' ? 'claude-history' : o.source)
     const mode = available && !r.independent ? 'original' : 'independent'
-    const tunable = channel === 'cli' && ['codex', 'antigravity', 'claude'].includes(o.source)
+    const tunable = ['codex', 'antigravity', 'claude'].includes(o.source)
     return {
       mode,
       available,
@@ -216,10 +225,14 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
         409,
       )
       check(['original', 'independent'].includes(a.mode))
+      if (a.inherit === true) {
+        check(a.mode === 'original' && info.tunable && a.model === undefined)
+        delete r.nativeChoice
+      }
       if (a.model !== undefined) {
         check(info.mode === 'original' && info.followable, '续写方式已变化，请重新选择', 409)
         const agent = r.origin.source === 'claude' ? 'claude-code' : r.members[0]
-        const choice = validateChoice(agent, a.model, a.effort)
+        const choice = validateChoice(agent, a.model, a.effort, a.mode === 'original' && info.channel === 'window')
         if (a.mode === 'original') {
           check(info.tunable && !info.needsCode, '当前原端不支持指定模型，请独立续写', 409)
           r.nativeChoice = choice
@@ -238,7 +251,7 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
   async function submit(a) {
     const { id, command } = a
     check(
-      uuid.test(a.key) && ['send', 'stop'].includes(command) && !a.files?.length && !a.access,
+      uuid.test(a.key) && ['send', 'stop', 'applyModel'].includes(command) && !a.files?.length && !a.access,
       '原会话只接收文字和引用',
     )
     const receipt = 'original-action:' + hash(JSON.stringify([id, a.key]))
@@ -264,6 +277,9 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       return r
     }
     const r = current()
+    const originalChannel = describe(r).channel
+    if (command === 'applyModel')
+      check(originalChannel === 'window' && r.nativeChoice, '请先选择原窗口的模型', 409)
     const project = engine.project(r.project)
     const text =
       command === 'send'
@@ -285,7 +301,8 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       const now = current()
       const origin = mirror(s, project, id)
       check(origin.id === r.origin.id && snap.through === a.through, '原项目或会话已变化，请刷新', 409)
-      window = describe(now).channel === 'window'
+      check(describe(now).channel === originalChannel, '原会话的发送方式已变，请核对后重新操作', 409)
+      window = originalChannel === 'window'
       if (window)
         check(snap.native?.client !== 'cli' && snap.native?.app !== 'antigravity-cli', '请刷新 CLI 会话', 409)
       const dest = window && target(s, now, snap)
@@ -298,7 +315,15 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       s.set(receipt, { at, intent })
       let outcome
       if (window) {
-        outcome = await control({ ...dest, command, text })
+        const choice = command !== 'stop' && describe(now).choice
+        if (choice) validateChoice(origin.source, choice.model, choice.effort, true)
+        outcome = await control({ ...dest, command, text, ...(choice ? { choice } : {}) })
+        if (command === 'applyModel') {
+          check(outcome === 'ready', '原窗口未确认选中的模型和强度', 409)
+          const result = { id, outcome }
+          s.set(receipt, { at, intent, result })
+          return result
+        }
         check(
           command === 'stop' ? outcome === 'stopped' : ['sent', 'queued'].includes(outcome),
           '请核对原窗口，未自动重发',

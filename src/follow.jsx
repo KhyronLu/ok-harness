@@ -138,7 +138,8 @@ export function Continuation({ room, label, follow, act, toast, settings }) {
     hint = room.members[0] === 'claude-history' ? '请在下方选择接续成员' : '发送后独立保存，原会话不变'
   else if (source === 'orca') hint = '由 Orca 管理原会话'
   else if (info.needsCode) hint = '启用 Claude Code 后可发回原会话'
-  else if (window) hint = '发到原窗口 · 沿用窗口权限'
+  else if (window && info.choice) hint = '发送时在原窗口切换并核对模型'
+  else if (window) hint = '发到原窗口 · 请保持此对话可见'
   else hint = (source === 'claude' ? 'Claude Code' : 'CLI') + ' 接续 · 请勿同时在原端输入'
   return (
     <div className="origin row continuation">
@@ -162,6 +163,20 @@ export function Continuation({ room, label, follow, act, toast, settings }) {
         {origin.limited ? ' · 仅显示最近记录' : ''}
       </small>
       {original && info.needsCode && <Button onClick={settings}>成员与连接</Button>}
+      {original && window && info.choice && (
+        <Button disabled={info.busy} aria-label="应用到原窗口" title="只切换模型与推理强度，不发送消息"
+          onClick={async () => {
+            const result = await act('original', { ...target, command: 'applyModel' })
+            if (result?.outcome === 'ready') toast('原窗口已确认模型与推理强度')
+          }}>
+          应用到原窗口
+        </Button>
+      )}
+      {original && info.choice && (
+        <Button disabled={info.busy} onClick={() => act('continuation', { ...target, mode: 'original', inherit: true })}>
+          跟随原端模型
+        </Button>
+      )}
       {original && follow?.conflict && (
         <Button
           disabled={info.busy}

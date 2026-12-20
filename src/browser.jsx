@@ -135,6 +135,10 @@ function NativeSite({ tab, blocked, update }) {
       childList: true,
       subtree: true,
     })
+    // WebKit may defer ResizeObserver while a window is hidden. A divider
+    // reset changes only the inline width variable, with no resize event.
+    const pane = node.closest('.browser-pane')
+    if (pane) mutate.observe(pane, { attributes: true, attributeFilter: ['style', 'class'] })
     native('show', { id: tab.key, url: tab.url })
     place()
     return () => {

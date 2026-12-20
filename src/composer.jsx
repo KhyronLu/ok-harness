@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { GeminiModel } from './gemini-model'
 import { MemorySheet } from './memory'
 import {
   BookOpen,
@@ -19,6 +20,16 @@ import { DraftQuotes, wireQuotes } from './quotes'
 const ended = '团队执行已经结束，这段补充没有发出。要发给全体成员开始新一轮讨论，请再按一次发送'
 
 const drafts = new Map()
+// Changing the destination while composing carries only text and files.
+// Opening a separate draft from the sidebar keeps each project's own draft.
+export function moveNewDraft(from, to) {
+  const pending = (item) => Boolean(item?.text || item?.files?.length)
+  if (from === to || !pending(drafts.get(from))) return true
+  if (pending(drafts.get(to))) return false
+  drafts.set(to, drafts.get(from))
+  drafts.delete(from)
+  return true
+}
 const preferences = new Map()
 // Keep permission choices tab-local. Never grant a second full-access turn.
 export function rememberAccess(id, mode, member) {
@@ -142,7 +153,7 @@ export function Composer({
     // Set while the draft was started as a note. If the team stops before it
     // is sent, the first press says so instead of opening a new round.
     noteDraft = useRef(false),
-    restricted = original || !!r?.members?.some((m) => agent(m).external) || a?.external
+    restricted = tune?.client || original || a?.linkedChat || !!r?.members?.some((m) => agent(m).external) || a?.external
   React.useImperativeHandle(memoryOpen, () => (data.local && !restricted ? () => showMemory(true) : null), [
     data.local,
     restricted,
@@ -211,6 +222,7 @@ export function Composer({
   const ready =
     !(team && team.members.length < 2) &&
     !(a?.id === 'claude-code' && a.disabled && !meeting) &&
+    !(a?.linkedChat && (!data.local || r.active || r.queue.length || r.checkingDesktop)) &&
     !r?.continuation?.busy &&
     (original ? !r.continuation.needsCode : !a?.historyOnly) &&
     (!!text.trim() || !!files.length || quotes.some((q) => q.comment))
@@ -224,6 +236,7 @@ export function Composer({
       noteDraft.current = false
       return toast(ended)
     }
+    if (tune?.client && files.length) return toast('客户端首条消息仅支持文字，请移除附件或切换到独立新建')
     if (original && files.length) return toast('请移除附件或切换到独立续写')
     if (images && !canImage) return toast('请切回支持图片的模型或移除图片')
     if (noting && files.length) return toast('团队执行中只能补充文字说明，请先移除附件')
@@ -283,7 +296,9 @@ export function Composer({
           aria-label="消息"
           ref={ref}
           placeholder={
-            original
+            a?.linkedChat
+              ? data.local ? '发送到 Gemini 当前对话…' : '请在 Mac 上继续对话'
+              : original
               ? r.continuation.needsCode ? '请先启用 Claude Code，或选择独立续写' : '发送到原会话…'
               : team
               ? team.members.length < 2
@@ -370,7 +385,7 @@ export function Composer({
                 )}
               </>
             )}
-            {team || original ? null : meeting ? (
+            {team || tune?.client || original || a?.linkedChat ? null : meeting ? (
               <Button icon={AtSign} title="点名成员" onClick={() => set(!open)} />
             ) : (
               <Access
@@ -432,7 +447,10 @@ export function Composer({
             </>
           )}
           {(!r?.group || !!r.active || !discuss) && controls}
-          {!team && (!meeting || (r.group && data.local)) && (
+          {a?.linkedChat && r && data.local && (
+            <GeminiModel room={r} act={act} lock={lock} disabled={busy || !!r.active || !!r.queue.length} />
+          )}
+          {!a?.linkedChat && !team && (!meeting || (r.group && data.local)) && (
             <ModelTools
               {...tune}
               native={original && r.continuation}

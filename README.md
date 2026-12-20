@@ -31,7 +31,9 @@
 
 ## 快速开始
 
-需要 macOS 14+、Node.js 24、npm，以及至少一个已经安装并登录的 CLI（Codex、Antigravity 或 DeepSeek Harness；Claude Code 可在设置里启用）。
+Mac 客户端需要 macOS 14+。Windows 11 提供 [x64 和 ARM64 桌面版构建说明](docs/windows.md)。从源码运行需要 Node.js 24 和 npm。桌面窗口和本机网页共用本机服务与记录。克隆仓库不会带上其他人的登录、签名证书或聊天记录。
+
+首次启动可以先不装 CLI。在「设置 → OAuth 登录」检查 Codex、Antigravity CLI 的安装和登录状态，或打开官方浏览器授权。DeepSeek Harness 通过自己的 CLI 登录，Claude Code 在设置里单独启用。只需 [Gemini 单聊](docs/connections.md#gemini-本机单聊实验) 时，可以直接连接已登录的 Mac 客户端，无需 CLI。用源码网页调用桌面桥接还需安装 Xcode 命令行工具。
 
 ```sh
 git clone https://github.com/KhyronLu/ok-harness.git
@@ -42,9 +44,11 @@ npm run dev
 
 首次运行会构建界面并在浏览器打开 [127.0.0.1:43127](http://127.0.0.1:43127)。之后用 `npm start` 启动，改了界面先 `npm run build`。找不到可用成员时，首页会引导你重新检测或管理连接。
 
-**导入本机项目和会话。** 首次打开时，左栏「项目」下会提示导入。点「查看可导入项」预览，在列表中按路径或来源筛选，确认勾选范围后点「同步所选项目」。跳过后随时可用「项目」旁的同步图标重新扫描。换电脑后只会发现那台电脑上已有的项目和本地记录。
+**导入本机项目和会话。** 首次打开时，左栏「项目」下会提示导入。点「查看可导入项」预览，在列表中按路径或来源筛选，确认勾选范围后点「同步所选项目」。跳过后可在「设置 → 导入项目和会话」或「项目」旁的同步图标重新扫描。换电脑后只会发现那台电脑上已有的项目和本地记录。
 
 默认只添加项目，展开目录时读取会话列表，点开后才保存正文。可勾选「含归档」和「同时保存会话正文到本机」。再次同步会补充新消息，保留已在此处续写的对话。扫描和导入无需调用模型。详见[可读取的记录及限制](docs/connections.md#同步本机项目和会话)。
+
+**新对话建在哪里。** 在「选择项目」中搜索已有项目、新建项目或选「不在项目中工作」。在 Mac 上检测到 Codex 或 Antigravity 客户端时，单聊默认在对应客户端新建。向原窗口发送前会核对项目和模型。如提示核对项目，请在原窗口确认并发送。只有回读到唯一匹配的会话后才会在 Harness 中打开。也可以显式选择在 Harness 独立新建。其他来源的支持情况见[各客户端的会话入口](docs/connections.md#新对话与客户端)。
 
 **继续原会话，或独立续写。** 在本机打开支持的未归档对话，顶部默认选中「原会话」。发送会使用原客户端窗口或原 CLI 会话，也可能消耗该账号的额度。原窗口权限以客户端设置为准。想分开讨论时，选「独立续写」、换成员或从当前对话建群即可。可以随时回到原记录。各来源的适用范围见[续写方式](docs/connections.md#续写方式)。
 
@@ -55,7 +59,11 @@ npm run app
 open "build/OK Harness.app"
 ```
 
-应用使用本机临时签名，未经 Apple 公证。**⌘B** 在浏览器打开，**⌘R** 重连，关闭窗口不会停止后台服务（用 `npm run stop` 停止）。
+默认使用本机临时签名，未经 Apple 公证。**⌘B** 在浏览器打开，**⌘R** 重连，关闭窗口不会停止后台服务（用 `npm run stop` 停止）。
+
+自己构建不需要购买开发者证书。临时签名会随构建变化，升级时 macOS 可能再次询问文稿或辅助功能权限。要固定签名，可用 `security find-identity -v -p codesigning` 查看本机身份，执行 `git config --local okh.signingIdentity "40位证书指纹"`，再运行 `npm run app`。可选 `git config --local okh.requireSigning true` 禁止缺少配置时使用临时签名。配置只在本地生效。首次换签仍可能需要重新授权。
+
+指定身份时，构建脚本会在编译前核验证书信任和吊销状态。吊销、缺少私钥、无法确认状态都会停止构建。遇到系统安全警告时，保留拦截，检查证书和来源。对外提供客户端需要单独的 [Developer ID 签名和 Apple 公证流程](docs/macos-release.md)。
 
 ## 让 AI 小队把事做完
 
@@ -127,7 +135,7 @@ open "build/OK Harness.app"
 
 ```sh
 npm test          # 单元测试覆盖权限边界、群聊与团队执行、用量去重和历史导入
-npm run test:ui   # 10 组 Playwright 界面脚本（需要 Chrome）
+npm run test:ui   # 11 组 Playwright 界面脚本（需要 Chrome）
 npm run build     # 构建界面到 dist/
 ```
 

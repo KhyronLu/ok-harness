@@ -46,7 +46,6 @@ import {
   Rich,
   PreviewContext,
   Clipboard,
-  Project,
   Model,
   kind,
   shown,
@@ -58,7 +57,9 @@ import { Changes, MemberPicker, TeamBar, TeamPlan, TeamTasks } from './team'
 import { Forms } from './forms'
 import { Collaboration, Planning } from './collaboration'
 import { ProjectTree, ProjectDialog, ProjectSync, sources } from './projects'
-import { Composer, rememberAccess } from './composer'
+import { Composer, rememberAccess, moveNewDraft } from './composer'
+import { Connection, canStart, useClientStart } from './client-start'
+import { NewChatProject } from './new-chat-project'
 import { usePins, ExtensionLinks, Plugins, Routines } from './extensions'
 import { Files } from './files'
 import { ConfirmAccess } from './choices'
@@ -258,8 +259,10 @@ function App() {
     document.documentElement.dataset.theme = theme
     localStorage.theme = theme
   }, [theme])
-  const available = data?.agents?.filter((a) => directIds.includes(a.id) && shown(a))
-  const initial = available?.find((a) => a.models?.length)?.id || available?.[0]?.id
+  const [independent, setIndependent] = useState('')
+  const clientStart = useClientStart()
+  const available = data?.agents?.filter((a) => directIds.includes(a.id) && canStart(a))
+  const initial = available?.find((a) => a.client || a.models?.length)?.id || available?.[0]?.id
   // A refresh must not silently redirect a draft to a different provider.
   useEffect(() => {
     if (!choice && initial && !data?.loading) setWho(initial)
@@ -274,7 +277,7 @@ function App() {
       if (params.archives) for (const repo of v.repos) localStorage.setItem('archives:' + repo, 'yes')
     }
     if (op === 'handoff' || op === 'undoHandoff') rememberAccess(v.id, '')
-    if (op === 'create' || op === 'importHistory') {
+    if (op === 'create' || op === 'importHistory' || (op === 'gemini' && params.action === 'connect')) {
       show(null)
       select(v.id)
     }
@@ -311,6 +314,7 @@ function App() {
   }
   const fresh = (m = '', p = '', together = false) => {
     setWho(m)
+    setIndependent('')
     if (together) setTeam(true)
     else setTeamMode(false)
     setProject(p)
@@ -319,6 +323,13 @@ function App() {
   }
   const compose = (p) => {
     fresh(agent(who).models?.length && shown(agent(who)) ? who : '', p.id)
+    requestAnimationFrame(() => document.querySelector('.welcome textarea')?.focus())
+  }
+  const newDraft = (id) => 'new:' + (team ? 'team' : directIds.includes(who) ? 'models' : who) + ':' + id
+  const chooseProject = (id) => {
+    if (!moveNewDraft(newDraft(project), newDraft(id)))
+      toast('已恢复目标项目的草稿，原草稿仍保留在之前的位置。')
+    setProject(id)
     requestAnimationFrame(() => document.querySelector('.welcome textarea')?.focus())
   }
   const rooms = data.rooms.filter(
@@ -363,8 +374,9 @@ function App() {
   }
   const pick = (id) => {
     if (!team) {
+      setIndependent('')
       setWho(id)
-      if (!agent(id).models && !agent(id).bot) setProject('')
+      if (!agent(id).models && !agent(id).bot && !agent(id).client) setProject('')
       return
     }
     const next = members.includes(id) ? members.filter((m) => m !== id) : [...members, id].slice(-4)
@@ -400,7 +412,13 @@ function App() {
         lead: members.includes(lead) ? lead : members[0],
       })
     }
-    if (!data.agents.some((a) => a.id === who && shown(a))) throw new Error('当前成员暂不可用，请重新选择')
+    if (!data.agents.some((a) => a.id === who && canStart(a))) throw new Error('当前成员暂不可用，请重新选择')
+    if (useDesktop) {
+      const result = await clientStart.start({ source: who, project, body, model: models[who], effort: efforts[who] })
+      if (!ref.current) select(result.id)
+      await load()
+      return result
+    }
     return run('create', {
       topic: body.slice(0, 54),
       kind: 'chat',
@@ -413,6 +431,7 @@ function App() {
     })
   }
   const selected = agent(who)
+  const useDesktop = !team && selected.client && (selected.clientOnly || independent !== who)
   const providers = data.agents.filter(
     (x) => directIds.includes(x.id) && shown(x) && !x.bot && !x.persona && !x.external && x.models?.length,
   )
@@ -499,7 +518,7 @@ function App() {
                   Agent 与 Bot
                   <Button icon={Plus} title="新建本地 Bot" onClick={() => open('persona')} />
                 </h4>
-                {data.agents.filter(shown).map((a) => (
+                {data.agents.filter(canStart).map((a) => (
                   <Button
                     key={a.id}
                     onClick={() => {
@@ -513,6 +532,13 @@ function App() {
                     <span className="cut">{a.name}</span>
                   </Button>
                 ))}
+                {data.gemini && (
+                  <Button title="连接 Gemini" onClick={() => open('gemini')}>
+                    <Avatar id="gemini-mac" />
+                    <span className="cut">Gemini</span>
+                    <small>{data.geminiState === 'missing' ? '未安装' : '连接'}</small>
+                  </Button>
+                )}
                 {data.desktop?.code === 'ready' && (
                   <Button onClick={() => open('settings', 'grok')}>
                     <RefreshCw size={16} />
@@ -596,7 +622,7 @@ function App() {
                     <span>{runningTeam ? '协作进度' : '协同执行'}</span>
                   </Button>
                 )}
-                {data.local && !meeting && ['codex', 'antigravity'].includes(r.members[0]) && (
+                {data.local && !data.windows && !meeting && ['codex', 'antigravity'].includes(r.members[0]) && (
                   <Button icon={Smartphone} title="手机连接" onClick={() => open('phone')} />
                 )}
                 <Button icon={Pencil} className="minor" title="重命名" onClick={() => open('rename')} />
@@ -651,13 +677,13 @@ function App() {
           </header>
           {newChat ? (
             <div className="welcome">
-              {!initial && !data.agents.some((a) => a.id === who && shown(a)) ? (
+              {!initial && !data.agents.some((a) => a.id === who && canStart(a)) ? (
                 <div className="hero welcome-connect">
                   <Avatar id="codex" />
                   <h3>连接第一个 Agent</h3>
                   <p>
-                    先在本机安装并登录 Codex、Antigravity 或 DeepSeek Harness 的 CLI，再重新检测。Claude Code
-                    可以在设置中启用。
+                    在本机安装并登录 Codex、Antigravity 或 DeepSeek Harness 的 CLI，再重新检测。Claude Code
+                    可以在设置中启用。{data.gemini && '只用 Gemini 时，连接 Mac 客户端即可。'}
                   </p>
                   <div>
                     <Button icon={RefreshCw} className="primary" onClick={() => act('refresh')}>
@@ -666,6 +692,7 @@ function App() {
                     <Button icon={Settings} onClick={() => open('settings')}>
                       管理连接
                     </Button>
+                    {data.gemini && <Button onClick={() => open('gemini')}>Gemini</Button>}
                   </div>
                 </div>
               ) : (
@@ -682,14 +709,21 @@ function App() {
                   <MemberPicker
                     agent={agent}
                     options={data.agents
-                      .filter(shown)
+                      .filter(canStart)
                       .map((a) => ({ a, disabled: team && !groupable(a) }))}
                     picked={team ? members : [who]}
                     {...{ team, setTeam, pick, lead, setLead, discuss, setDiscuss }}
                   />
                   {(team || !(selected.external || selected.persona || selected.desktop)) && (
                     <div className="start-pickers">
-                      <Project data={data} value={project} change={setProject} />
+                      <NewChatProject
+                        data={data}
+                        value={project}
+                        change={chooseProject}
+                        create={() => show({ type: 'projectAdd', fromPicker: true })}
+                      />
+                      {!team && <Connection agent={selected} client={useDesktop} pending={clientStart.pending}
+                        setClient={(on) => setIndependent(on ? '' : who)} />}
                       {team && (
                         <Button className="meetlink" onClick={() => open('group')}>
                           更多群聊选项
@@ -699,15 +733,17 @@ function App() {
                   )}
                   <Composer
                     key={'new:' + (team ? 'team' : who) + ':' + project}
-                    draftKey={'new:' + (team ? 'team' : directIds.includes(who) ? 'models' : who) + ':' + project}
+                    draftKey={newDraft(project)}
                     {...{ send, toast, agent, data, act, memoryOpen }}
                     team={team ? { members, discuss, lead } : null}
                     a={team ? agent(members[0] || who) : selected}
                     project={data.projects.find((p) => p.id === project)}
                     tune={{
+                      client: useDesktop,
                       dashboard: data.local ? () => open('usage') : null,
                       providers: directIds.includes(who) ? providers : undefined,
                       handoff: (to, model, level) => {
+                        setIndependent('')
                         setWho(to)
                         setModels({ ...models, [to]: model })
                         setEfforts({ ...efforts, [to]: level })
@@ -731,6 +767,14 @@ function App() {
                     <small>
                       {meeting ? '本机项目 · 仅讨论，不读取项目文件' : '本机项目 · 直连本机 Agent'}
                     </small>
+                  </div>
+                )}
+                {r.geminiTitle && (
+                  <div className="origin row">
+                    <small className="cut" title={r.geminiTitle}>
+                      Gemini · 文字将发送到「{r.geminiTitle}」
+                    </small>
+                    <Button onClick={() => open('gemini')}>重新连接</Button>
                   </div>
                 )}
                 {r.contextSource && (
@@ -1160,9 +1204,14 @@ function App() {
               showDetails={details}
             />
           ) : modal.type === 'projectSync' ? (
-            <ProjectSync {...{ run, data, toast }} close={() => show(null)} />
+            <ProjectSync {...{ run, data, toast }} close={() => show(null)}
+              cancel={() => show(modal.fromSettings ? { type: 'settings' } : null)} />
           ) : ['project', 'projectAdd'].includes(modal.type) ? (
-            <ProjectDialog item={modal.item} {...{ data, show, run, compose, toast }} />
+            <ProjectDialog
+              item={modal.item}
+              {...{ data, show, run, toast }}
+              compose={modal.fromPicker ? (p) => chooseProject(p.id) : compose}
+            />
           ) : (
             <Forms
               key={modal.type}
