@@ -23,7 +23,7 @@ import WebKit
         Task {
             do {
                 try await test()
-                print("Verified native preview, resizing, history, isolation and closing")
+                print("Verified native project discovery, preview, resizing, history, isolation and closing")
                 exit(0)
             } catch {
                 print("Native preview test failed", (error as NSError).domain)
@@ -65,6 +65,11 @@ import WebKit
           Array.from(document.querySelectorAll('nav button')).find(x=>x.textContent.includes('Fixture'))?.click()
           return false})()
         """) }
+        _ = try await script("document.querySelector('.sync-intro button').click();true")
+        try await until("project-preview") { try await self.script("document.querySelectorAll('.sync-project-row').length === 1") }
+        try ensure(try await script("!document.querySelector('.sync-storage input').checked"), "unexpected-bulk-save")
+        _ = try await script("document.querySelector('.project-sync button[type=submit]').click();true")
+        try await until("project-list") { try await self.script("!document.querySelector('dialog[open]') && !!document.querySelector('.project-row')") }
         _ = try await script("document.querySelector('.rich a').click();true")
         do { try await until("separate-webview") { self.site?.title == "Isolated" } } catch {
             let state = try await main.evaluateJavaScript("JSON.stringify([!!window.webkit?.messageHandlers?.okhPreview,!!document.querySelector('.browser-pane'),document.querySelector('.native-browser')?.getBoundingClientRect(),document.querySelector('.browser-page')?.textContent.slice(0,80)])")

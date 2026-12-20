@@ -1,3 +1,4 @@
+import { projectDiscovery } from './discovery.mjs'
 import { phones } from './phone.mjs'
 import { historyFollower, nativeSnapshot } from './follow.mjs'
 import { desktopActivity } from './desktop-history.mjs'
@@ -55,6 +56,7 @@ export function web(
     probe = load === orca.inventory ? probeDesktop : async () => null,
     sendDesktop,
     historyList = threads,
+    scanHistory,
     readHistory,
     readSnapshot = load === orca.inventory ? nativeSnapshot : null,
     readActivity = (p, o, t) => (o.source === 'codex' ? codexActivity(p, o, t) : desktopActivity(p, o, t)),
@@ -73,6 +75,22 @@ export function web(
   const changes = s.db.prepare('SELECT total_changes() AS n')
   const externalChanges = s.db.prepare('PRAGMA data_version')
   let inv = { online: false, projects: [], agents: [] }
+  const discovery = projectDiscovery(s, () => inv, scanHistory)
+  let projectRevision = 0
+  // Sidebar searches may expand every project at once. Bound simultaneous
+  // CLI processes and database reads across all windows.
+  const waiting = []
+  let listing = 0
+  async function listProject(...args) {
+    if (listing >= 3) await new Promise((resolve) => waiting.push(resolve))
+    else listing++
+    try {
+      return await historyList(...args)
+    } finally {
+      if (waiting.length) waiting.shift()()
+      else listing--
+    }
+  }
   function updateDesktop(status) {
     inv.desktop = status
     if (status?.bot) {
@@ -116,9 +134,14 @@ export function web(
       seq: r.origin.through,
       preview: true,
       via:
-        { codex: 'Codex', claude: 'Claude Desktop', antigravity: 'Antigravity', orca: 'Orca' }[
-          r.origin.source
-        ] + ' 历史',
+        {
+          codex: 'Codex',
+          claude: r.origin.client === 'cli' ? 'Claude Code' : 'Claude Desktop',
+          antigravity: 'Antigravity',
+          orca: 'Orca',
+          dsh: 'DeepSeek',
+          workbuddy: 'WorkBuddy',
+        }[r.origin.source] + ' 历史',
       used: estimate(text),
       estimatedUsed: true,
       history: { total: h.total, partial: h.partial, included: h.included },
@@ -405,6 +428,23 @@ export function web(
       check(local, '仅限本机', 403)
       return exclusive('pick', pickFolder)
     }
+    if (op === 'projectSync') {
+      check(local, '同步项目仅限本机', 403)
+      check(!loading, '请等待本机项目加载完成')
+      if (a.action === 'skip') {
+        s.set('project-sync-seen', true)
+        return { ok: true }
+      }
+      if (a.action === 'preview')
+        return exclusive('discovery:' + session, () => discovery.preview(session, a.archives === true))
+      check(a.action === 'apply')
+      return exclusive('register', async () => {
+        const result = await discovery.apply(session, a.keys, a.save === true)
+        epoch = uid()
+        projectRevision++
+        return result
+      })
+    }
     if (op === 'projectAdd') {
       check(local, '仅限本机', 403)
       return exclusive('register', async () => {
@@ -466,21 +506,45 @@ export function web(
       check(local, '导入本机历史仅限本机使用', 403)
       const p = e.project(a.project)
       check(p?.path, '请刷新项目列表')
-      if (p.localOnly) await verifyProject(s, p)
+      if (p.localOnly || a.bulk === true) await verifyProject(s, p)
       check(!(op === 'importHistory' && p.localOnly && a.source === 'orca'), '此项目未连接 Orca')
-      return op === 'projectThreads'
-        ? historyList(p, a.cursor, a.archived === true, a.recent === true)
-        : exclusive('import:' + a.source + ':' + a.thread, () =>
-            importHistory(
-              s,
-              p,
-              a.source,
-              a.thread,
-              readHistory,
-              a.archived === true,
-              inv.agents.find((x) => x.id === a.source),
-            ),
-          )
+      if (op === 'projectThreads') return listProject(p, a.cursor, a.archived === true, a.recent === true)
+      return exclusive('import:' + a.source + ':' + a.thread, async () => {
+        if (a.bulk === true && a.source !== 'orca') {
+          const old = s
+            .rooms()
+            .find(
+              (r) =>
+                r.origin?.id === a.thread &&
+                r.origin.source === a.source &&
+                e.project(r.project)?.path === p.path,
+            )
+          if (old) {
+            if (
+              old.active ||
+              old.queue.length ||
+              Object.keys(old.sessions).length ||
+              (s.recent(old.id, 1)[0]?.seq || 0) !== old.origin.through ||
+              old.origin.archived !== !!a.archived
+            )
+              return { id: old.id, preserved: true }
+            if (old.project !== p.id) await verifyProject(s, e.project(old.project))
+            await exclusive('sync:' + old.id, () =>
+              syncHistory(s, e.project(old.project), old.id, readHistory),
+            )
+            return { id: old.id }
+          }
+        }
+        return importHistory(
+          s,
+          p,
+          a.source,
+          a.thread,
+          readHistory,
+          a.archived === true,
+          inv.agents.find((x) => x.id === a.source),
+        )
+      })
     }
     if (op === 'logout') {
       s.set('auth:' + session, null)
@@ -625,6 +689,8 @@ export function web(
         revision: selected?.messages.length === 2000 ? null : revision,
         local,
         projects: inv.projects,
+        suggestProjectSync: local && !s.get('project-sync-seen'),
+        projectRevision,
         desktop: local ? inv.desktop : null,
         agents: e
           .roster()

@@ -8,7 +8,10 @@ import { cleanEnv } from './local.mjs'
 import { check, line, hash } from './store.mjs'
 import { codexThreads, readCodex } from './codex-history.mjs'
 import { listDesktop, readDesktop } from './desktop-history.mjs'
+import { agentThreads, readAgent } from './agent-history.mjs'
 const readers = {
+  workbuddy: (...args) => readAgent('workbuddy', ...args),
+  dsh: (...args) => readAgent('dsh', ...args),
   codex: readCodex,
   orca: readOrca,
   antigravity: (...args) => readDesktop('antigravity', ...args),
@@ -99,7 +102,7 @@ export async function registerProject(input, register = orca) {
 }
 // Only keep explicitly registered folders and Orca's last successful catalog.
 // A missing or replaced root must never silently point an agent at another folder.
-async function identity(path) {
+export async function identity(path) {
   const full = await realpath(path)
   const info = await stat(full, { bigint: true })
   check(info.isDirectory() && full !== homedir() && full !== parse(full).root, '项目目录不可用')
@@ -124,11 +127,15 @@ export async function verifyProject(s, p) {
   )
   return current[0]
 }
-export async function rememberLocal(s, path) {
+export function localRecord(path, identity) {
   const id = 'folder:' + hash(path).slice(0, 24)
   const linked = { id, repo: id, path, name: basename(path), folder: true, main: true, localOnly: true }
-  s.set('registered:' + id, { linked, identity: await identity(path) })
-  return linked
+  return { linked, identity }
+}
+export async function rememberLocal(s, path) {
+  const record = localRecord(path, await identity(path))
+  s.set('registered:' + record.linked.id, record)
+  return record.linked
 }
 export async function projectCatalog(s, data) {
   if (data.online) {
@@ -181,11 +188,13 @@ async function orcaThreads(project) {
 }
 export async function threads(project, cursor, archived = false, recent = false) {
   if (cursor) line(cursor, 2048)
-  const [desktop, native, agy, claude] = await Promise.allSettled([
+  const [desktop, native, agy, claude, dsh, buddy] = await Promise.allSettled([
     codexThreads(project, cursor, archived),
     recent || cursor || archived || project.localOnly ? [] : orcaThreads(project),
     cursor || archived ? [] : listDesktop('antigravity', project),
     recent || cursor ? [] : listDesktop('claude', project, archived),
+    recent || cursor ? [] : agentThreads('dsh', project, archived),
+    recent || cursor ? [] : agentThreads('workbuddy', project, archived),
   ])
   return {
     items: [
@@ -193,13 +202,17 @@ export async function threads(project, cursor, archived = false, recent = false)
       ...(native.value || []),
       ...(agy.value || []),
       ...(claude.value || []),
+      ...(dsh.value || []),
+      ...(buddy.value || []),
     ].sort((a, b) => b.updated - a.updated),
     cursor: desktop.value?.cursor,
     unavailable: [
       ...(desktop.status === 'rejected' ? ['Codex'] : []),
       ...(native.status === 'rejected' ? ['Orca'] : []),
       ...(agy.status === 'rejected' ? ['Antigravity'] : []),
-      ...(claude.status === 'rejected' ? ['Claude Desktop'] : []),
+      ...(claude.status === 'rejected' ? ['Claude'] : []),
+      ...(dsh.status === 'rejected' ? ['DeepSeek'] : []),
+      ...(buddy.status === 'rejected' ? ['WorkBuddy'] : []),
     ],
   }
 }
@@ -244,6 +257,7 @@ export async function importHistory(s, project, source, id, read, archived = fal
   const existing = find()
   if (existing) return { id: existing.id }
   const record = await (read || readers[source])(project, id, archived)
+  if (source !== 'orca') check(record.messages.length, '没有可保存的消息', 404)
   return s.tx(() => {
     const old = find()
     if (old) return { id: old.id }
@@ -254,7 +268,14 @@ export async function importHistory(s, project, source, id, read, archived = fal
       r.models[record.agent] = record.model
       if (supported.efforts?.some((e) => e.value === record.effort)) r.efforts[record.agent] = record.effort
     }
-    r.origin = { source, id, archived: !!record.archived, limited: !!record.limited, updated: record.updated }
+    r.origin = {
+      source,
+      id,
+      client: record.client,
+      archived: !!record.archived,
+      limited: !!record.limited,
+      updated: record.updated,
+    }
     if (record.messages[0]?.at) r.created = record.messages[0].at
     for (const m of record.messages) r.delivered = s.append(r.id, m.author, m.body, [], m.at).seq
     r.origin.through = r.delivered || 0
@@ -272,7 +293,7 @@ export function mirror(s, project, id) {
   check(
     project?.id === source.project &&
       project?.path &&
-      ['codex', 'antigravity', 'claude'].includes(origin?.source),
+      ['codex', 'antigravity', 'claude', 'dsh', 'workbuddy'].includes(origin?.source),
     '请选择已连接的本机历史',
   )
   check(

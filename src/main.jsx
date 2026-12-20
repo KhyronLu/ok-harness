@@ -57,7 +57,7 @@ import { BrandMark } from './brand'
 import { Changes, MemberPicker, TeamBar, TeamPlan, TeamTasks } from './team'
 import { Forms } from './forms'
 import { Collaboration, Planning } from './collaboration'
-import { ProjectTree, ProjectDialog } from './projects'
+import { ProjectTree, ProjectDialog, ProjectSync, sources } from './projects'
 import { Composer, rememberAccess } from './composer'
 import { usePins, ExtensionLinks, Plugins, Routines } from './extensions'
 import { Files } from './files'
@@ -269,6 +269,10 @@ function App() {
     const v = await api(op, { id: ref.current, key: key(), ...params })
     if ((op === 'create' || op === 'post') && 'access' in params)
       rememberAccess(v.id, params.access, params.expectedMember || params.members?.[0])
+    if (op === 'projectSync' && params.action === 'apply') {
+      localStorage.projects = 'open'
+      if (params.archives) for (const repo of v.repos) localStorage.setItem('archives:' + repo, 'yes')
+    }
     if (op === 'handoff' || op === 'undoHandoff') rememberAccess(v.id, '')
     if (op === 'create' || op === 'importHistory') {
       show(null)
@@ -292,7 +296,7 @@ function App() {
     m === 'me'
       ? { id: 'me', name: '你' }
       : m === 'claude-history'
-        ? { id: m, name: 'Claude Desktop', historyOnly: true }
+        ? { id: m, name: r?.origin?.client === 'cli' ? 'Claude Code' : 'Claude Desktop', historyOnly: true }
         : data.agents.find((a) => a.id === m) || { id: m, name: m }
   const open = (type, item) => {
     if (type === 'basic') {
@@ -412,9 +416,7 @@ function App() {
       : undefined
   const newChat = !id
   const projectName = data.projects.find((p) => p.id === r?.project)
-  const originLabel = { codex: 'Codex', antigravity: 'Antigravity', claude: 'Claude Desktop', orca: 'Orca' }[
-    r?.origin?.source
-  ]
+  const originLabel = r?.origin?.client === 'cli' ? 'Claude Code' : sources[r?.origin?.source]
   const status = r?.reason === 'limit' ? '已达上限' : labels[r?.status]
   const showRight = right && !!r && !pane
   const canTeam =
@@ -1172,6 +1174,8 @@ function App() {
               close={() => show(null)}
               showDetails={details}
             />
+          ) : modal.type === 'projectSync' ? (
+            <ProjectSync {...{ run, data, toast }} close={() => show(null)} />
           ) : ['project', 'projectAdd'].includes(modal.type) ? (
             <ProjectDialog item={modal.item} {...{ data, show, run, compose, toast }} />
           ) : (

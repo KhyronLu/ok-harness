@@ -339,7 +339,7 @@ test('history controls bound selected context without altering the stored text o
   assert.equal(s.read(r.id).length, 50)
   await assert.rejects(read('usagePreferences', { chat: 300, group: 700 }))
 })
-test('monitoring APIs require pairing and deny remote clients even with a valid session', async (t) => {
+test('monitoring and project discovery require pairing and deny remote clients even with a valid session', async (t) => {
   const { root, s } = setup(t)
   let probes = 0
   const app = web(s, resolve('dist'), {
@@ -388,9 +388,13 @@ test('monitoring APIs require pairing and deny remote clients even with a valid 
     })
   }
   assert.equal((await post('usageQuotas')).status, 401)
+  assert.equal((await post('projectSync')).status, 401)
   const auth = await post('pair', true, '', { token: ticket(s) })
   assert.equal(auth.status, 200)
   for (const op of [
+    'projectSync',
+    'importHistory',
+    'projectThreads',
     'usageDashboard',
     'usageQuotas',
     'usageRate',

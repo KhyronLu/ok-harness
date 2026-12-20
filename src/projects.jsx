@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react'
 import {
+  FolderSync,
   ChevronDown,
   ChevronRight,
   Ellipsis,
@@ -17,10 +18,12 @@ import {
 } from 'lucide-react'
 import { Button, Sheet, api, Clipboard } from './common'
 
-const sources = {
+export const sources = {
   codex: 'Codex',
   antigravity: 'Antigravity',
-  claude: 'Claude Desktop',
+  claude: 'Claude',
+  dsh: 'DeepSeek',
+  workbuddy: 'WorkBuddy',
   orca: 'Orca',
   local: 'OK Harness',
 }
@@ -33,7 +36,11 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
   const [pending, set] = useState('')
   const [limit, more] = useState(12)
   const [filter, filterBy] = useState('')
-  const [archived, includeArchive] = useState(false)
+  const archiveKey = 'archives:' + p.repo
+  const [archived, includeArchive] = useState(() => localStorage.getItem(archiveKey) === 'yes')
+  useEffect(() => {
+    includeArchive(localStorage.getItem(archiveKey) === 'yes')
+  }, [data.projectRevision, archiveKey])
   const [reload, setReload] = useState(0)
   const searching = !!query.trim(),
     visible = expanded || searching
@@ -121,7 +128,7 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
       clearInterval(timer)
       window.removeEventListener('focus', recent)
     }
-  }, [visible, active, expanded, p.id, signature, archived, reload, data.local])
+  }, [visible, active, expanded, p.id, signature, archived, reload, data.local, data.projectRevision])
   const local = data.rooms.filter((r) => data.projects.some((w) => w.id === r.project && w.repo === p.repo))
   const find = (t) =>
     local.some(
@@ -198,7 +205,11 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
           {matches.slice(0, showCount).map((t) => {
             const type = t.source || t.origin?.source
             const from =
-              t.archived || t.origin?.archived ? '已归档' : type === 'claude' ? 'Claude' : sources[type] || ''
+              t.archived || t.origin?.archived
+                ? '已归档'
+                : type === 'claude' && (t.client || t.origin?.client) === 'cli'
+                  ? 'Claude Code'
+                  : sources[type] || ''
             return (
               <Button
                 key={(t.source || 'local') + t.id}
@@ -235,6 +246,7 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
               <Button
                 className="more-chats"
                 onClick={() => {
+                  localStorage.setItem(archiveKey, archived ? 'no' : 'yes')
                   includeArchive(!archived)
                   more(12)
                 }}
@@ -268,6 +280,9 @@ export function ProjectTree(props) {
       localStorage.projects = 'open'
     }
   }, [activeProject])
+  useEffect(() => {
+    if (data.projectRevision && localStorage.projects === 'open') set(true)
+  }, [data.projectRevision])
   const roots = data.projects.filter((p) => p.main)
   return (
     <section className="projects">
@@ -283,6 +298,14 @@ export function ProjectTree(props) {
         </Button>
         {data.local && (
           <Button
+            icon={FolderSync}
+            title="同步项目和会话"
+            className="sync-project"
+            onClick={() => open('projectSync')}
+          />
+        )}
+        {data.local && (
+          <Button
             icon={FolderPlus}
             title="新建项目"
             className="add-project"
@@ -292,6 +315,22 @@ export function ProjectTree(props) {
           </Button>
         )}
       </h4>
+      {data.suggestProjectSync && (
+        <div className="sync-intro">
+          <b>导入本机项目和会话？</b>
+          <small>从 Codex、Claude 等客户端查找，确认后再添加。</small>
+          <div className="row">
+            <Button onClick={() => open('projectSync')}>查看可导入项</Button>
+            <Button
+              onClick={() =>
+                props.run('projectSync', { action: 'skip' }).catch((e) => props.toast(e.message))
+              }
+            >
+              暂时跳过
+            </Button>
+          </div>
+        </div>
+      )}
       {expanded &&
         roots.map((p) => (
           <ProjectRow
@@ -410,6 +449,11 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
             </Button>
           ))}
         </div>
+        {mode === 'import' && (
+          <Button icon={FolderSync} className="outline" onClick={() => show({ type: 'projectSync' })}>
+            批量同步本机项目和会话
+          </Button>
+        )}
         {mode === 'create' && (
           <label>
             项目名称
@@ -458,6 +502,273 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
             {busy ? '处理中…' : mode === 'create' ? '创建项目' : '添加项目'}
           </button>
         </footer>
+      </form>
+    </Sheet>
+  )
+}
+
+export function ProjectSync({ run, data, close, toast }) {
+  const [index, setIndex] = useState()
+  const [selected, select] = useState(new Set())
+  const [search, filter] = useState('')
+  const [archives, archive] = useState(false)
+  const [save, setSave] = useState(false)
+  const [error, fail] = useState('')
+  const [progress, report] = useState()
+  const [attempt, retry] = useState(0)
+  const stop = useRef(false)
+  const excluded = useRef(new Set())
+  useEffect(() => {
+    const controller = new AbortController()
+    setIndex(null)
+    fail('')
+    api('projectSync', { action: 'preview', archives }, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return
+        result.projects.sort(
+          (a, b) =>
+            Number(a.existing) - Number(b.existing) || b.count - a.count || a.name.localeCompare(b.name),
+        )
+        setIndex(result)
+        select(new Set(result.projects.filter((p) => !excluded.current.has(p.path)).map((p) => p.key)))
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(e.message)
+      })
+    return () => controller.abort()
+  }, [archives, attempt])
+  const projects = index?.projects || []
+  const visible = projects.filter((p) =>
+    (
+      p.path +
+      ' ' +
+      Object.keys(p.counts)
+        .map((k) => sources[k])
+        .join(' ')
+    )
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
+  )
+  const chosen = projects.filter((p) => selected.has(p.key))
+  const count = chosen.reduce((sum, p) => sum + p.count, 0)
+  const all = visible.length > 0 && visible.every((p) => selected.has(p.key))
+  function choose(rows, value) {
+    const next = new Set(selected)
+    for (const p of rows) {
+      if (value) {
+        next.add(p.key)
+        excluded.current.delete(p.path)
+      } else {
+        next.delete(p.key)
+        excluded.current.add(p.path)
+      }
+    }
+    select(next)
+  }
+  async function submit(event) {
+    event.preventDefault()
+    if (progress || !selected.size) return
+    fail('')
+    report({ done: 0, total: 0 })
+    stop.current = false
+    try {
+      const { added, history, failed, count } = await run('projectSync', {
+        action: 'apply',
+        keys: [...selected],
+        save,
+        archives,
+      })
+      let done = 0,
+        errors = 0,
+        preserved = 0
+      for (const item of history) {
+        if (stop.current) break
+        report({ done, total: history.length })
+        try {
+          const result = await api('importHistory', { ...item, bulk: true })
+          if (result.preserved) preserved++
+        } catch {
+          errors++
+        }
+        done++
+      }
+      const problems = chosen.filter((p) => failed.includes(p.key)).map((p) => p.name)
+      const result = ['新增 ' + added + ' 个项目', '索引 ' + count + ' 条会话']
+      if (save) result.push('已保存或同步 ' + (done - errors - preserved) + ' 条正文')
+      if (preserved) result.push('保留 ' + preserved + ' 条已续写或状态变化的会话')
+      if (errors) result.push(errors + ' 条原记录读取失败')
+      if (done < history.length) result.push('已停止，剩余 ' + (history.length - done) + ' 条可稍后同步')
+      if (problems.length) result.push('目录已变化，跳过 ' + problems.join('、'))
+      if (errors || problems.length || done < history.length) report({ result: result.join('。') })
+      else {
+        close()
+        toast(result.join(' · '))
+      }
+    } catch (e) {
+      report(null)
+      fail(e.message)
+    }
+  }
+  const running = progress && !progress.result
+  return (
+    <Sheet
+      title="同步项目和会话"
+      close={
+        running
+          ? (event) => {
+              event?.preventDefault()
+              stop.current = true
+            }
+          : close
+      }
+    >
+      <form className="project-sync" onSubmit={submit}>
+        <p>
+          从本机 Codex、Antigravity、Claude Desktop / Code、DeepSeek 和 WorkBuddy
+          查找项目。相同目录自动合并，原文件和对话保持不变。{data.online && 'Orca 项目已单独接入。'}
+        </p>
+        {running ? (
+          <div role="status">
+            {progress.total ? (
+              <>
+                正在保存会话正文 · {progress.done} / {progress.total}
+                <progress value={progress.done} max={progress.total} />
+                <Button
+                  className="outline"
+                  onClick={() => {
+                    stop.current = true
+                  }}
+                >
+                  保存完当前会话后停止
+                </Button>
+              </>
+            ) : (
+              '正在添加项目…'
+            )}
+          </div>
+        ) : progress?.result ? (
+          <>
+            <p role="status">{progress.result}</p>
+            <footer>
+              <Button onClick={close}>关闭结果</Button>
+              <Button
+                className="primary"
+                onClick={() => {
+                  report(null)
+                  retry((x) => x + 1)
+                }}
+              >
+                重新扫描
+              </Button>
+            </footer>
+          </>
+        ) : (
+          <>
+            <div className="row sync-controls">
+              <input
+                type="search"
+                aria-label="搜索项目或来源"
+                placeholder="搜索项目、路径或来源"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.preventDefault()
+                }}
+                value={search}
+                onChange={(e) => filter(e.target.value)}
+              />
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={archives}
+                  disabled={!index && !error}
+                  onChange={(e) => archive(e.target.checked)}
+                />
+                含归档
+              </label>
+              <Button
+                icon={RefreshCw}
+                title="重新扫描"
+                disabled={!index && !error}
+                onClick={() => retry((x) => x + 1)}
+              />
+            </div>
+            {error && <p role="alert">{error}</p>}
+            {!index && !error && <small role="status">正在读取本机会话索引…</small>}
+            {index && (
+              <>
+                {projects.length > 0 && (
+                  <div className="row">
+                    <Button onClick={() => choose(visible, !all)} disabled={!visible.length}>
+                      {all ? '取消全选' : '全部选择'}
+                      {search.trim() ? '匹配项' : ''}
+                    </Button>
+                    <small className="spacer">
+                      已选 {chosen.length} / {projects.length} 个项目 · {count} 条会话
+                    </small>
+                  </div>
+                )}
+                <div className="sync-results">
+                  {!visible.length && (
+                    <small>
+                      {projects.length
+                        ? '没有匹配的项目'
+                        : '暂未找到可用项目。可在「新建项目」中手动添加已有文件夹。'}
+                    </small>
+                  )}
+                  {visible.map((p) => (
+                    <label className="check sync-project-row" key={p.key}>
+                      <input
+                        type="checkbox"
+                        aria-label={p.path}
+                        checked={selected.has(p.key)}
+                        onChange={(e) => choose([p], e.target.checked)}
+                      />
+                      <span className="sync-description">
+                        <span className="row">
+                          <b className="cut">{p.name}</b>
+                          {p.existing && <small>已添加</small>}
+                        </span>
+                        <small className="cut" title={p.path}>
+                          {p.path}
+                        </small>
+                        <small className="sync-sources">
+                          {Object.entries(p.counts)
+                            .map(([k, n]) => sources[k] + ' ' + n)
+                            .join('  ·  ')}
+                        </small>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                {(!!index.skipped || !!index.unavailable.length) && (
+                  <small role="status">
+                    {index.skipped > 0 && '跳过 ' + index.skipped + ' 个不可用或路径已变化的目录。'}
+                    {index.unavailable.length > 0 &&
+                      index.unavailable.map((k) => sources[k]).join('、') + ' 索引不完整，可稍后重试。'}
+                  </small>
+                )}
+                {!!projects.length && (
+                  <div className="sync-storage">
+                    <label className="check">
+                      <input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />
+                      同时保存会话正文到本机
+                    </label>
+                    <small>
+                      {save
+                        ? '逐条保存可读消息，已在这里续写的会话保持原样。已配对的完整界面可阅读保存的内容。'
+                        : '默认同步列表，打开会话时再保存正文。无需调用模型。'}
+                    </small>
+                  </div>
+                )}
+              </>
+            )}
+            <footer>
+              <Button onClick={close}>取消</Button>
+              <button type="submit" className="primary" disabled={!index || !chosen.length || !!error}>
+                同步所选项目
+              </button>
+            </footer>
+          </>
+        )}
       </form>
     </Sheet>
   )

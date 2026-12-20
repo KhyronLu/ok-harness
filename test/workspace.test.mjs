@@ -21,7 +21,7 @@ import { database } from '../server/store.mjs'
 import { rememberLocal, importHistory, syncHistory } from '../server/projects.mjs'
 import { historyFollower } from '../server/follow.mjs'
 import { readCodex } from '../server/codex-history.mjs'
-import { listDesktop, readDesktop, desktopActivity } from '../server/desktop-history.mjs'
+import { desktopIndex, listDesktop, readDesktop, desktopActivity } from '../server/desktop-history.mjs'
 import { branches, switchBranch } from '../server/branches.mjs'
 import { projectPreview } from '../server/preview.mjs'
 import { engine } from '../server/engine.mjs'
@@ -102,6 +102,14 @@ test('Antigravity matches encoded workspace URIs exactly, skips metadata, intern
     ])
   }
   const records = await listDesktop('antigravity', p, false, home)
+  const scan = await desktopIndex('antigravity', false, home)
+  assert.deepEqual(
+    scan.rows
+      .filter((t) => t.path === p.path)
+      .map((t) => t.id)
+      .sort(),
+    records.map((t) => t.id).sort(),
+  )
   assert.equal(records.length, 2)
   assert.equal((await listDesktop('antigravity', p, true, home)).length, 0)
   assert.equal(records[0].title, 'First question')
@@ -209,6 +217,9 @@ test('Claude Desktop Code index resolves copied ancestors and compaction without
   const list = await listDesktop('claude', p, false, home)
   assert.equal(list.length, 1)
   assert(!JSON.stringify(list).includes(cli))
+  assert.deepEqual((await desktopIndex('claude', false, home)).rows, [
+    { source: 'claude', id: list[0].id, path: root, archived: false },
+  ])
   const { id } = await importHistory(s, p, 'claude', list[0].id, read)
   assert.deepEqual(
     s.read(id).map((m) => m.body),

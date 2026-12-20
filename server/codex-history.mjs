@@ -15,7 +15,7 @@ function textOnly(text = '') {
 }
 // The same Mac user may sign into multiple Codex accounts. The project
 // directory, not the currently selected login, is the boundary for this
-// local-only browser. Never scan rollouts or ask for unrelated projects.
+// local-only browser. Individual reads remain scoped to the selected project.
 function list(call, cwd, ids, cursor, archived = false) {
   return call('thread/list', {
     currentAccountOnly: false,
@@ -276,4 +276,43 @@ async function turnSteps(call, threadId, found, latest = false, pending = false)
   } while (next)
   for (const page of pages.reverse()) for (const record of page.reverse()) consume(record.item)
   return { ...(log.timeline(!pending) || { steps: [] }), limited }
+}
+
+// Explicit discovery only. One read-only app-server session for the entire
+// index. No rollout files, turn requests, titles or previews leave this step.
+export async function codexIndex(archives, run = appServer) {
+  return run(async (call) => {
+    const rows = []
+    async function pages(fetch, visit) {
+      let cursor
+      const seen = new Set()
+      do {
+        const page = await fetch(cursor)
+        for (const item of page.data) visit(item)
+        cursor = page.nextCursor
+        if (cursor && (seen.has(cursor) || seen.size >= 499)) return false
+        seen.add(cursor)
+      } while (cursor)
+      return true
+    }
+    // Older CLIs only implement thread/list. They still expose projects
+    // with conversations, but not empty pinned folders.
+    await pages(
+      (cursor) => call('project/list', { cursor }),
+      (p) => {
+        for (const root of p.roots || []) rows.push({ path: root.path, source: 'codex' })
+      },
+    ).catch(() => {})
+    let partial = false
+    for (const archived of archives ? [false, true] : [false]) {
+      const ok = await pages(
+        (cursor) => list(call, undefined, undefined, cursor, archived),
+        (t) => {
+          if (visibleThread(t, t.cwd)) rows.push({ path: t.cwd, source: 'codex', id: t.id, archived })
+        },
+      ).catch(() => false)
+      if (!ok) partial = true
+    }
+    return { rows, partial }
+  })
 }

@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -15,8 +15,14 @@ if (process.platform !== 'darwin') {
 const run = promisify(execFile)
 const folder = mkdtempSync(join(tmpdir(), 'okh-test-webkit-'))
 const program = join(folder, 'PreviewTest')
+const project = realpathSync(mkdtempSync(join(homedir(), '.okh-mac-project-')))
 const s = database(folder)
 const app = web(s, resolve('dist'), {
+  scanHistory: async () => ({
+    rows: [{ path: project, source: 'codex', id: 'fixture-thread' }],
+    unavailable: [],
+  }),
+  historyList: async () => ({ items: [] }),
   load: async () => ({ online: false, projects: [], agents: [{ id: 'codex', name: 'Codex' }] }),
 })
 let requests = 0,
@@ -72,5 +78,6 @@ try {
   app.server.close()
   fixture.close()
   s.db.close()
+  rmSync(project, { recursive: true, force: true })
   rmSync(folder, { recursive: true, force: true })
 }

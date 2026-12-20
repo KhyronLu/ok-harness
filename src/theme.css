@@ -847,3 +847,111 @@ small.team-changes {
   color: var(--accent);
   font-size: 12px;
 }
+
+/* Local project discovery */
+.projects h4 .sync-project {
+  margin-left: auto;
+  padding: 4px;
+}
+.sync-intro {
+  margin: 8px 2px;
+  padding: 12px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+}
+.sync-intro small,
+.sync-storage small {
+  display: block;
+  margin: 5px 0 0;
+  line-height: 1.5;
+  font-size: 12px;
+}
+.sync-intro .row {
+  margin-top: 8px;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.sync-intro button {
+  font-size: 12px;
+  padding: 5px 6px;
+  color: var(--muted);
+}
+.sync-intro button:first-child {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+dialog:has(.project-sync) {
+  width: min(590px, 94vw);
+}
+.project-sync {
+  gap: 12px;
+  padding-top: 14px;
+}
+.project-sync p {
+  line-height: 1.6;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.project-sync .sync-controls input[type='search'] {
+  flex: 1;
+}
+.project-sync .check {
+  cursor: pointer;
+}
+.project-sync .row > button {
+  padding: 4px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.project-sync .spacer {
+  text-align: right;
+}
+.sync-results {
+  max-height: min(42dvh, 420px);
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  overscroll-behavior: contain;
+}
+.sync-results > small {
+  display: block;
+  padding: 18px;
+}
+.sync-project-row {
+  padding: 11px 14px;
+  gap: 13px;
+}
+.sync-project-row:hover {
+  background: var(--hover);
+}
+.sync-project-row + .sync-project-row {
+  border-top: 1px solid var(--line);
+}
+.sync-description {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+.sync-description .row {
+  justify-content: space-between;
+  min-width: 0;
+}
+.sync-description .row small {
+  flex: none;
+  color: var(--green);
+}
+.sync-description small {
+  font-size: 12px;
+}
+.sync-description .sync-sources {
+  color: var(--secondary);
+}
+.project-sync progress {
+  display: block;
+  width: 100%;
+  margin: 12px 0;
+  accent-color: var(--accent);
+}

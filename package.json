@@ -1,6 +1,6 @@
 {
   "name": "ok-harness",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -17,7 +17,7 @@
     "relay": "node server/main.mjs --relay",
     "revoke": "node server/main.mjs --revoke",
     "access": "node server/main.mjs --access",
-    "test:ui": "node test/ui.mjs && node test/composer.mjs && node test/discussion.mjs && node test/workspace.mjs && node test/usage-ui.mjs && node test/first-run.mjs && node test/activity.mjs && node test/follow.mjs && node test/team.mjs",
+    "test:ui": "node test/ui.mjs && node test/composer.mjs && node test/discussion.mjs && node test/workspace.mjs && node test/usage-ui.mjs && node test/first-run.mjs && node test/discovery.mjs && node test/activity.mjs && node test/follow.mjs && node test/team.mjs",
     "test:phone": "node test/phone.mjs",
     "test:mac": "node test/mac.mjs",
     "stop": "node server/main.mjs --stop",
