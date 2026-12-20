@@ -136,7 +136,7 @@ npm run build     # 构建界面到 dist/
 | `server/` | 本机 HTTP 服务。`engine.mjs` 调度单聊、群聊、会议和团队执行；`local.mjs`、`codex.mjs`、`claude-code.mjs` 连接各客户端；`store.mjs` 是 SQLite 存储 |
 | `src/` | React 界面。`main.jsx` 主框架，`team.jsx` 组队与开工，`composer.jsx` 输入框，`theme.css` 视觉层 |
 | `mac/` | Swift 写的 macOS 外壳（WebKit 窗口、预览、手机桥接） |
-| `design/` | 图标源文件（`icon.svg`），`npm run app` 用 `mac/Icon.png` 生成 `.icns` |
+| `design/` | 图标源文件：`icon.svg`（App 图标）、`icon-full.svg`（手机和网页图标，满版）、`mark.svg`（界面标志，对勾跟随文字颜色）。导出的 PNG 在 `mac/Icon.png`、`public/phone/icon.png` 和 `docs/icon.png`，`npm run app` 用 `mac/Icon.png` 生成 `.icns` |
 | `test/` | `*.test.mjs` 为单元测试，其余为界面脚本 |
 
 想贡献代码？先跑通 `npm test` 和 `npm run test:ui`，界面截图请用隔离数据（脚本支持 `OKH_SHOTS=<仓库外目录>`）。
@@ -159,4 +159,4 @@ npm run build     # 构建界面到 dist/
 
 ### English summary
 
-OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step. While they work you can add notes, skip a task or redo the current one. Only Codex may write files, only inside the project, never commits, and only after you confirm. Everything runs on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.
+OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step. While they work you can add notes, skip a task or redo the current one. Only Codex may write files, only inside the project, never commits, and only after you confirm. It can also import your local Codex, Antigravity, Claude and DeepSeek projects and conversations, and continue a conversation in its original client or as a separate thread. Everything runs on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.

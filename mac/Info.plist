@@ -6,8 +6,8 @@
 <key>CFBundleName</key><string>OK Harness</string>
 <key>CFBundleIconFile</key><string>Icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.7.8</string>
-<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleShortVersionString</key><string>0.7.9</string>
+<key>CFBundleVersion</key><string>13</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSLocalNetworkUsageDescription</key><string>开启手机连接后，允许已配对的手机在同一局域网查看和操作你选定的对话。</string>
 <key>NSMicrophoneUsageDescription</key><string>仅在你点按语音输入时，用麦克风将语音转成草稿。</string>
