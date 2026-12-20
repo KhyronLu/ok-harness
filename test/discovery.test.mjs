@@ -130,6 +130,10 @@ test('standalone Claude Code uses the verified working directory and never reint
   const { rows } = await desktopIndex('claude', false, home)
   assert.equal(rows.length, 1)
   const r = await readDesktop('claude', project, rows[0].id, false, home)
+  const live = await readDesktop('claude', project, rows[0].id, false, home, {})
+  assert.equal(live.native.session, sessionId)
+  assert.equal(live.native.cwd, path)
+  assert(!r.native)
   assert.equal(r.client, 'cli')
   assert.equal(r.messages[0].body, 'hello')
   const metadata = folder(
@@ -189,6 +193,9 @@ test('DeepSeek reads public text from concatenated frames, excluding worker sess
   assert.equal(rows[0].path, path)
   const [chat] = await agentThreads('dsh', project, false, home)
   assert.equal(chat.id, rows[0].id)
+  const live = await readAgent('dsh', project, chat.id, false, home, {})
+  assert.match(live.native.session, /^session-/)
+  assert(live.file.version)
   assert.deepEqual(
     (await readAgent('dsh', project, chat.id, false, home)).messages.map((m) => m.body),
     ['你好', 'hello'],

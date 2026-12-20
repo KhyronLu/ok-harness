@@ -657,3 +657,25 @@ dialog:has(.group-form, .persona-form) header {
   width: 13px;
   height: 13px;
 }
+
+.origin.row.continuation {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+.continuation-options {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.origin.row .continuation-options button {
+  padding: 3px 8px;
+  color: var(--muted);
+  border-radius: 6px;
+}
+.origin.row .continuation-options [aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}

@@ -65,7 +65,7 @@ import { ConfirmAccess } from './choices'
 import './style.css'
 import './chat.css'
 import './discussion.css'
-import { useHistoryFollow } from './follow'
+import { Continuation, useHistoryFollow } from './follow'
 import { HistoryActivity, ToolActivity } from './activity'
 import { Divider } from './panes'
 import './panes.css'
@@ -372,7 +372,17 @@ function App() {
     if (!next.includes(lead)) setLead(next[0] || '')
   }
   const send = async (body, options) => {
-    if (r) return run('post', { body, ...options })
+    if (r?.continuation?.mode === 'original' && r.continuation.followable) {
+      toast('')
+      const result = await run('original', {
+        id: r.id, command: 'send', through: r.origin.through,
+        expectedMember: options.expectedMember ?? r.members[0], body, quotes: options.quotes,
+      })
+      if (!result.echoed)
+        toast(result.outcome === 'queued' ? '已在原窗口排队，等待回读' : '已提交，等待原会话回读，请勿重复发送')
+      return result
+    }
+    if (r) return run('post', { id: r.id, body, continuation: r.continuation?.mode, ...options })
     if (team) {
       if (members.length < 2) throw new Error('群聊请至少选择两位成员')
       const { access, confirmFull, ...rest } = options
@@ -416,7 +426,9 @@ function App() {
       : undefined
   const newChat = !id
   const projectName = data.projects.find((p) => p.id === r?.project)
-  const originLabel = r?.origin?.client === 'cli' ? 'Claude Code' : sources[r?.origin?.source]
+  const originLabel = r?.origin?.client === 'cli'
+    ? r.origin.source === 'claude' ? 'Claude Code' : sources[r.origin.source] + ' CLI'
+    : sources[r?.origin?.source]
   const status = r?.reason === 'limit' ? '已达上限' : labels[r?.status]
   const showRight = right && !!r && !pane
   const canTeam =
@@ -737,7 +749,7 @@ function App() {
                 )}
                 {r.handoff ? (
                   <div className="origin row">
-                    <small>由 {agent(r.members[0]).name} 接着答 · 发送时共享可用历史，访问权限已重置</small>
+                    <small>由 {agent(r.members[0]).name} 接着答 · {r.origin ? '独立续写，原会话不变' : '发送时共享可用历史，访问权限已重置'}</small>
                     <Button onClick={() => act('undoHandoff')}>撤销切换</Button>
                   </div>
                 ) : r.switchFrom && !projectName?.localOnly ? (
@@ -745,48 +757,9 @@ function App() {
                     <small>已切换模型设置。下次使用 Orca 时将带上最近对话，开启新会话。</small>
                     <Button onClick={() => act('keepSession')}>撤销切换</Button>
                   </div>
-                ) : (
-                  r.origin && (
-                    <div className="origin row">
-                      <small>
-                        {follow?.error ||
-                          (r.origin.source !== 'orca'
-                            ? originLabel +
-                              ' 历史 · ' +
-                              (r.members[0] === 'claude-history'
-                                ? '只读，选择下方成员可在这里接着聊'
-                                : follow
-                                  ? '在这里续写会停止同步，原会话保持不变'
-                                  : r.followable && r.messages.at(-1)?.seq > r.origin.through
-                                    ? '已在这里续写，已停止同步原会话'
-                                    : '续写保存在这里，原会话保持不变')
-                            : r.mixed
-                              ? 'Orca 历史 · 已由 ' + agent(r.members[0]).name + ' 接续，原会话保留'
-                              : projectName?.localOnly
-                                ? 'Orca 历史 · 续写保存在这里'
-                                : 'Orca 项目会话 · 由 Orca 管理时在原会话续写')}
-                        {r.origin.limited ? ' · 仅显示最近记录' : ''}
-                      </small>
-                      {follow?.action}
-                      {!follow &&
-                        r.origin.source !== 'orca' &&
-                        data.local &&
-                        !r.active &&
-                        !Object.keys(r.sessions).length &&
-                        (r.messages.at(-1)?.seq || 0) === r.origin.through && (
-                          <Button
-                            title={'同步 ' + originLabel + ' 原会话'}
-                            icon={RefreshCw}
-                            onClick={async () => {
-                              const v = await act('syncHistory')
-                              if (v) toast(v.added ? '已同步 ' + v.added + ' 条消息' : '已是最新记录')
-                            }}
-                          >
-                            同步
-                          </Button>
-                        )}
-                    </div>
-                  )
+                ) : r.origin && (
+                  <Continuation room={r} label={originLabel} {...{ follow, act, toast }}
+                    settings={() => open('settings')} />
                 )}
                 <Timeline
                   key={id}
@@ -804,7 +777,7 @@ function App() {
                     hidden:
                       !!modal || !!retryAccess || (narrow() && (showRight || !!pane)) || (short() && left),
                     canPost: r.state !== 'closed' && !r.readOnly,
-                    canQuick: !r.active && r.state === 'open' && !r.readOnly && !r.requestAccess && !r.group,
+                    canQuick: !r.continuation?.busy && !r.active && r.state === 'open' && !r.readOnly && !r.requestAccess && !r.group,
                     who: meeting ? '会议' : agent(r.members[0]).name,
                   }}
                 />

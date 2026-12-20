@@ -22,7 +22,7 @@
 
 2026-12-19 UTC 核对。Power Tools 的 [dashboard.mjs](https://github.com/WhiteBr1ck/agy-powertools/blob/7a8e1981038e1a15d61df84f68b3bd1fff7d4231/lib/dashboard.mjs) 仅截取两个纯函数，另保留同一提交的 model-context.mjs。窗口大小只采信本次服务实际报告的值。保留 [Power Tools 许可](../vendor/agy-powertools/LICENSE) 和 [Grok 连接参考许可](../vendor/grok-bot-mcp/LICENSE)。两份许可随本地 App 构建打包。使用 [gpt-tokenizer](https://github.com/niieani/gpt-tokenizer) 离线估算文字，使用 [image-size](https://github.com/image-size/image-size) 核验图片类型和像素上限。
 
-Codex 使用[本机 App Server](https://developers.openai.com/codex/app-server/) 的模型列表、历史列表、逐轮读取与流式事件。会话只读导入，续写不会接管用户正在运行的桌面线程。已实测的能力和限制见[本版记录](verification.md)。
+Codex 使用[本机 App Server](https://developers.openai.com/codex/app-server/) 的模型列表、历史列表、逐轮读取与流式事件。导入只读取历史。桌面原会话通过经核对的窗口操作，CLI 原会话按线程标识恢复，独立续写不向原会话发言。已实测的能力和限制见[本版记录](verification.md)。
 
 ## 初版 Orca 能力核对
 

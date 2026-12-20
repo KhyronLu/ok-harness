@@ -95,13 +95,14 @@ export async function codexChat({
   signal,
   delta,
   images = [],
+  resume,
   sandbox = 'read-only',
   meter,
 }) {
   check(Object.hasOwn(policies, sandbox), '未知权限')
   return appServer(
     async (call, next) => {
-      // Disable optional MCP and plugin tools on this ephemeral turn. Their
+      // Disable optional MCP and plugin tools on this turn. Their
       // permissions are independent of the command execution sandbox.
       const { config } = await call('config/read', { includeLayers: false, cwd })
       const overrides = Object.fromEntries(
@@ -110,8 +111,8 @@ export async function codexChat({
           Object.fromEntries(Object.keys(config[k] || {}).map((id) => [id, { enabled: false }])),
         ]),
       )
-      const session = await call('thread/start', {
-        ephemeral: true,
+      const session = await call(resume ? 'thread/resume' : 'thread/start', {
+        ...(resume ? { threadId: resume } : { ephemeral: true }),
         cwd,
         approvalPolicy: 'never',
         sandbox,
@@ -119,6 +120,9 @@ export async function codexChat({
         config: overrides,
       })
       verifySandbox(session, sandbox, cwd)
+      if (resume)
+        check(session.thread.id === resume && session.thread.source === 'cli' && sandbox === 'read-only',
+          '无法确认原 Codex CLI 会话，未发送消息', 409)
       check(
         !/claude|anthropic/i.test(session.model) && (!model || model === session.model),
         '模型未生效，请刷新模型列表',

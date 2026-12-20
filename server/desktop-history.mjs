@@ -180,6 +180,7 @@ async function* antigravityRecords(project, home, want, target, follow) {
           yield {
             source: 'antigravity',
             agent: 'antigravity',
+            client: name === 'antigravity-cli' ? 'cli' : undefined,
             id,
             project: project.id,
             title: titleOf(first.body, 'Antigravity 对话'),
@@ -268,13 +269,17 @@ function claudeSteps(o) {
   }
   return steps
 }
-async function claudeTranscript(path, session, root, target) {
+async function claudeTranscript(path, session, root, target, cwd) {
   const nodes = new Map()
-  let leaf, lastVisible
+  let leaf, lastVisible, verified = false, running = false
   for await (const o of jsonLines(path)) {
     if (!identifier.test(o.uuid) || o.isSidechain || !identifier.test(o.sessionId)) continue
     const valid = inProject(root, canonical(o.cwd))
     const message = valid ? claudeText(o) : undefined
+    if (cwd && o.sessionId === session && canonical(o.cwd) === cwd) {
+      if (message?.author === 'me') verified = true
+      if (o.type === 'assistant') running = o.message?.stop_reason === 'tool_use'
+    }
     // A resumed desktop branch can carry ancestor records under older
     // session ids. Only follow the ancestors of this session's own leaf.
     nodes.set(o.uuid, {
@@ -324,10 +329,14 @@ async function claudeTranscript(path, session, root, target) {
       }
     }
   }
-  return { messages, ...(target ? { activity: pending ? log.read(true) : activity } : {}) }
+  return {
+    messages,
+    ...(target ? { activity: pending ? log.read(true) : activity } : {}),
+    ...(cwd ? { file: await fileVersion(path), native: verified ? { session, cwd, running } : undefined } : {}),
+  }
 }
 const claudeFolder = (cwd) => cwd.replace(/[^a-zA-Z0-9-]/g, '-')
-async function* claudeRecords(project, home, want, archived, target) {
+async function* claudeRecords(project, home, want, archived, target, follow) {
   const desktop = new Set()
   const root = canonical(project?.path)
   const sessions = join(home, 'Library', 'Application Support', 'Claude', 'claude-code-sessions')
@@ -383,7 +392,7 @@ async function* claudeRecords(project, home, want, archived, target) {
             updated: Number(o.lastActivityAt) || Math.floor(transcript.mtimeMs),
             archived,
           }
-          if (want) Object.assign(record, await claudeTranscript(file, o.cliSessionId, root, target))
+          if (want) Object.assign(record, await claudeTranscript(file, o.cliSessionId, root, target, follow && cwd))
           yield record
         } catch {
           continue
@@ -426,7 +435,7 @@ async function* claudeRecords(project, home, want, archived, target) {
               updated: Math.floor(st.mtimeMs),
               archived: false,
             }
-            if (want) Object.assign(record, await claudeTranscript(path, session, root, target))
+            if (want) Object.assign(record, await claudeTranscript(path, session, root, target, follow && cwd))
             yield record
           }
           break
@@ -452,7 +461,7 @@ async function* desktopRecords(source, project, archived, want, home, target, fo
   const root = canonical(project?.path)
   if (!root || root === sep) return
   const base = await realpath(home)
-  if (source === 'claude') yield* claudeRecords(project, base, want, archived, target)
+  if (source === 'claude') yield* claudeRecords(project, base, want, archived, target, follow)
   if (source === 'antigravity' && !archived) yield* antigravityRecords(project, base, want, target, follow)
 }
 export async function listDesktop(source, project, archived = false, home = homedir()) {

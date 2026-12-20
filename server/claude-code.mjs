@@ -269,7 +269,9 @@ export function codeStream({ meter, delta = () => {}, limit, now = Date.now }) {
     },
   }
 }
-export function codeArgs(model, effort, read) {
+export function codeArgs(model, effort, read, resume) {
+  if (resume !== undefined)
+    check(read && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(resume), '无法确认原 Claude Code 会话')
   check(
     aliases.includes(model) &&
       (!effort ||
@@ -285,7 +287,7 @@ export function codeArgs(model, effort, read) {
     'stream-json',
     '--verbose',
     '--include-partial-messages',
-    '--no-session-persistence',
+    ...(resume ? ['--resume', resume] : ['--no-session-persistence']),
     '--disable-slash-commands',
     '--permission-mode',
     'dontAsk',
@@ -303,7 +305,7 @@ export async function claudeCode({ prompt, model, signal, delta, effort, options
   check(codeMethod && !images?.length && sandbox === 'read-only', 'Claude Code 仅支持本机只读访问', 403)
   check(!occupied, 'Claude Code 正在回复，请等本轮结束', 409)
   const read = !!(cwd && chat)
-  const args = codeArgs(model, effort, read)
+  const args = codeArgs(model, effort, read, options.resume)
   occupied = true
   let temp, p
   try {
@@ -340,6 +342,8 @@ export async function claudeCode({ prompt, model, signal, delta, effort, options
       } catch {
         continue
       }
+      if (options.resume && packet.session_id)
+        check(packet.session_id === options.resume, 'Claude Code 返回了其他会话，请核对原记录', 409)
       stream.push(packet)
     }
     const ok = await closed

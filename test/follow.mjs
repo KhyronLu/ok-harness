@@ -26,7 +26,7 @@ const agents = ['codex', 'antigravity', 'dsh', 'workbuddy', 'claude-code'].map((
   ],
 }))
 const messages = [{ author: 'me', body: '帮我检查离线保存，尤其是两扇窗口同时编辑的情况。' }]
-const turn = { agent: 'codex', title: '离线草稿同步', messages }
+const turn = { agent: 'codex', title: '离线草稿同步', messages, native: { title: '离线草稿同步' } }
 const { id } = await importHistory(s, project, 'codex', 'example-codex', async () => turn)
 const alt = {
   agent: 'antigravity',
@@ -48,7 +48,10 @@ const steps = [
   { index: 3, type: 'tool', kind: 'execute', label: 'npm test', state: 'running' },
 ]
 let reads = 0
-const errors = []
+const errors = [],
+  deliveries = [],
+  local = []
+let localPhase = false
 const app = web(s, resolve('dist'), {
   load: async () => ({ online: false, orcaDisabled: true, projects: [], agents }),
   historyList: async () => ({ items: [] }),
@@ -60,8 +63,20 @@ const app = web(s, resolve('dist'), {
     return { ...turn, activity: { steps } }
   },
   readActivity: async () => ({ steps: [] }),
-  ask: async () => {
-    throw Error('No model calls expected')
+  readHistory: async () => turn,
+  continuation: {
+    control: async ({ agent, title, text }) => {
+      assert.equal(agent, 'codex')
+      assert.equal(title, turn.title)
+      if (text === '原窗口有草稿') throw Object.assign(Error('原窗口已有草稿'), { status: 409 })
+      deliveries.push(text)
+      messages.push({ author: 'me', body: text }, { author: 'codex', body: '原窗口确认了第二版。' })
+      return 'sent'
+    },
+  },
+  ask: async (id, prompt) => {
+    local.push({ id, prompt })
+    return '单独保留两份修改。'
   },
 })
 await app.refresh()
@@ -72,12 +87,12 @@ const browser = process.env.OKH_WEBKIT
 const page = await browser.newPage({ viewport: { width: 1440, height: 880 } })
 page.on('pageerror', (e) => errors.push(e.message))
 page.on('request', (r) => {
-  if (r.url().endsWith('/api/syncHistory') || r.url().endsWith('/api/post'))
+  if (r.url().endsWith('/api/syncHistory') || (!localPhase && r.url().endsWith('/api/post')))
     errors.push('unexpected API call')
 })
 page.setDefaultTimeout(9000)
 await page.addInitScript((id) => {
-  localStorage.room = id
+  localStorage.room ||= id
   localStorage.theme = 'dark'
 }, id)
 const shot = async (name, locator = page) => {
@@ -147,10 +162,87 @@ try {
   await output.getByText('重连提示检查完毕。').waitFor()
   assert.equal(reads, before)
   assert.equal(await output.locator('.stage-note').count(), 1)
+  const button = (name) => page.getByRole('button', { name, exact: true }).first()
+  const click = (name) => button(name).click()
+  const draft = page.locator('.box textarea')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await click(turn.title)
+  await output.getByText('两份草稿均已保留。').waitFor()
+  assert.equal(await button('原会话').getAttribute('aria-pressed'), 'true')
+  await draft.fill('原窗口有草稿')
+  await draft.press('Enter')
+  await page.getByText('原窗口已有草稿').waitFor()
+  assert.equal(await draft.inputValue(), '原窗口有草稿')
+  assert.equal(s.read(id).length, 2)
+  await draft.fill('请确认第二版是否也能保留。')
+  await draft.press('Enter')
+  await output.getByText('原窗口确认了第二版。').waitFor()
+  assert.equal(await output.getByText('请确认第二版是否也能保留。').count(), 1)
+  assert.equal(s.read(id).length, 4)
+  assert.deepEqual(deliveries, ['请确认第二版是否也能保留。'])
+  assert.equal(local.length, 0)
+  await shot('original')
+  await draft.fill('仅在这里讨论这个方案')
+  await click('独立续写')
+  await page.locator('.access-trigger').waitFor()
+  assert.equal(await draft.inputValue(), '仅在这里讨论这个方案')
+  await click('原会话')
+  await page.locator('.access-trigger').waitFor({ state: 'hidden' })
+  async function handoff() {
+    await click('选择模型与推理强度')
+    await click('Antigravity 的模型')
+    await click('Antigravity · Gemini Neon')
+    await click('High')
+    await button('撤销切换').waitFor()
+  }
+  await handoff()
+  await click('撤销切换')
+  await button('原会话').waitFor()
+  assert.equal(await button('原会话').getAttribute('aria-pressed'), 'true')
+  await handoff()
+  assert.equal(await draft.inputValue(), '仅在这里讨论这个方案')
+  localPhase = true
+  await draft.press('Enter')
+  await output.getByText('单独保留两份修改。').waitFor()
+  assert.equal(local[0].id, 'antigravity')
+  assert.match(local[0].prompt, /原窗口确认了第二版/)
+  assert.equal(s.room(id).origin.detached, true)
+  await click('打开原会话')
+  await button('原会话').waitFor()
+  assert.equal(await output.getByText('单独保留两份修改。').count(), 0)
+  const original = s.rooms().find((r) => r.id !== id && r.origin?.id === 'example-codex')
+  assert.equal(s.read(original.id).length, 4)
+  await click('选择模型与推理强度')
+  await click('从此对话建群聊')
+  await page.locator('.group-form textarea').fill('请各自评估两种处理办法。')
+  await click('创建群聊')
+  await output.getByText('单独保留两份修改。').first().waitFor()
+  assert(s.rooms().some((r) => r.group && r.contextSource?.id === original.id))
+  assert.equal(s.read(original.id).length, 4)
+  assert.equal(deliveries.length, 1)
+  await page.evaluate((id) => {
+    localStorage.room = id
+  }, original.id)
+  await page.reload()
+  await click('独立续写')
+  await page.locator('.access-trigger').waitFor()
+  await page.reload()
+  await page.locator('.access-trigger').waitFor()
+  assert.equal(await button('独立续写').getAttribute('aria-pressed'), 'true')
+  await draft.fill('同一成员也能单独续写')
+  await draft.press('Enter')
+  await output.getByText('单独保留两份修改。').waitFor()
+  assert.equal(local.at(-1).id, 'codex')
+  assert(s.room(original.id).origin.detached)
+  assert.equal(deliveries.length, 1)
+  assert.equal(messages.length, 4)
   assert.deepEqual(errors, [])
   console.log(
-    'Live activity, pause, resume, deduplication, drafts, room switch and five offline model icons passed',
+    'Live activity, pause, deduplication, five offline model icons, original sends, handoff and isolated groups passed',
   )
+} catch (e) {
+  await shot('failure')
+  throw e
 } finally {
   await browser.close()
   await new Promise((ok) => app.server.close(ok))

@@ -1,0 +1,301 @@
+import { execFile, spawn } from 'node:child_process'
+import { realpath } from 'node:fs/promises'
+import { createInterface } from 'node:readline'
+import { sep } from 'node:path'
+import { promisify } from 'node:util'
+import { check, hash, line } from './store.mjs'
+import { mirror, verifyProject } from './projects.mjs'
+import { bridge, target } from './phone-bridge.mjs'
+import { readQuotes, quotedRequest } from './quotes.mjs'
+import { bin, cleanEnv } from './runtime.mjs'
+import { claudeCode } from './claude-code.mjs'
+import { codexChat } from './codex.mjs'
+
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+const sources = ['codex', 'antigravity', 'claude', 'dsh']
+
+// No prompt in argv, no shell, inherited terminal or auto-approval. The transcript,
+// not the child's stdout, is authoritative for both sides of the conversation.
+async function printTurn(agent, args, cwd, prompt, signal, expected) {
+  const child = spawn(bin(agent), args, {
+    cwd,
+    signal,
+    env: cleanEnv(agent),
+    stdio: ['pipe', expected ? 'pipe' : 'ignore', 'ignore'],
+    killSignal: 'SIGKILL',
+  })
+  child.stdin.on('error', () => {})
+  let confirmed = !expected
+  if (expected) {
+    const lines = createInterface({ input: child.stdout })
+    lines.on('line', (line) => {
+      try {
+        const packet = JSON.parse(line)
+        if (packet.event === 'result')
+          confirmed = packet.result?.conversation_id === expected && packet.result.status === 'SUCCESS'
+      } catch {
+        /* Ignore non-protocol diagnostics. */
+      }
+    })
+  }
+  const ok = await new Promise((resolve) => {
+    child.on('error', () => resolve(false))
+    child.once('close', (code) => resolve(code === 0))
+    child.stdin.end(prompt)
+  })
+  check(ok && confirmed, '原会话请求未正常结束，请先核对原记录，未自动重发', 502)
+}
+
+async function idle(uuid, cwd) {
+  const { stdout } = await promisify(execFile)(
+    bin('antigravity'),
+    ['conversations', 'list', '--limit', '0'],
+    {
+      cwd,
+      env: cleanEnv('antigravity'),
+      timeout: 8000,
+      maxBuffer: 4e6,
+    },
+  )
+  const row = stdout.split('\n').find((v) => v.startsWith(uuid + ' '))
+  return !!row && /^\S+\s+[\d.]+\s*\w+\s+\d{4}-\d\d-\d\d\s+\d\d:\d\d\s+idle\s/.test(row)
+}
+
+export async function resumeCLI(
+  { source, id },
+  native,
+  cwd,
+  prompt,
+  codeMethod,
+  { print = printTurn, codex = codexChat, claude = claudeCode, isIdle = idle } = {},
+) {
+  const signal = AbortSignal.timeout(600000)
+  const invalid = '无法确认原会话，请刷新后再试'
+  if (source === 'codex') {
+    check(native?.client === 'cli' && uuid.test(id), invalid, 409)
+    await codex({
+      cwd,
+      prompt,
+      signal,
+      model: native.model,
+      sandbox: 'read-only',
+      resume: id,
+      delta: () => {},
+    })
+  } else if (source === 'claude') {
+    check(
+      codeMethod && uuid.test(native?.session) && (native.cwd === cwd || native.cwd.startsWith(cwd + sep)),
+      invalid,
+      409,
+    )
+    check((await realpath(native.cwd)) === native.cwd, '原会话目录已变化', 409)
+    await claude({
+      prompt,
+      signal,
+      model: 'default',
+      options: {
+        codeMethod,
+        cwd: native.cwd,
+        chat: true,
+        sandbox: 'read-only',
+        resume: native.session,
+      },
+    })
+  } else if (source === 'antigravity') {
+    check(
+      native?.app === 'antigravity-cli' &&
+        uuid.test(native.uuid) &&
+        hash('agy:antigravity-cli:' + native.uuid) === id,
+      invalid,
+      409,
+    )
+    check(await isIdle(native.uuid, cwd), 'Antigravity 原会话正在运行或状态未知，请稍后重试', 409)
+    await print(
+      source,
+      [
+        '--conversation',
+        native.uuid,
+        '--mode',
+        'plan',
+        '--sandbox',
+        '--disable-slash-commands',
+        '--input-format',
+        'stream-json',
+        '--output-format',
+        'stream-json',
+      ],
+      cwd,
+      JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n',
+      signal,
+      native.uuid,
+    )
+  } else {
+    check(
+      source === 'dsh' &&
+        typeof native?.session === 'string' &&
+        uuid.test(native.session.replace(/^session-/, '')) &&
+        hash('dsh:' + native.session) === id,
+      invalid,
+      409,
+    )
+    await print(
+      source,
+      [
+        'headless',
+        '--session-id',
+        native.session,
+        '--permission-mode',
+        'read-only',
+        '--approval-policy',
+        'never',
+        '-',
+      ],
+      cwd,
+      prompt,
+      signal,
+    )
+  }
+}
+
+export function continuations(s, engine, follow, busy, { control = bridge, resume = resumeCLI } = {}) {
+  function describe(r) {
+    const o = r.origin
+    if (!o || r.kind !== 'chat' || r.sideOf) return
+    const project = engine.project(r.project)
+    const orca = o.source === 'orca'
+    const detached = !!(
+      o.detached ||
+      r.mixed ||
+      (!orca && (Object.keys(r.sessions).length || (s.recent(r.id, 1)[0]?.seq || 0) !== o.through))
+    )
+    const linked = !detached && !r.handoff && !o.archived && !!project?.path
+    const followable = linked && !!o.id && !!follow && sources.includes(o.source)
+    const channel = orca
+      ? 'orca'
+      : ['claude', 'dsh'].includes(o.source) || o.client === 'cli'
+        ? 'cli'
+        : 'window'
+    const available = orca
+      ? linked && !project.localOnly && r.sessions[r.members[0]] === o.id
+      : followable && r.members[0] === (o.source === 'claude' ? 'claude-history' : o.source)
+    const mode = available && !r.independent ? 'original' : 'independent'
+    return {
+      mode,
+      available,
+      followable,
+      channel,
+      detached,
+      busy: busy.has(r.id),
+      needsCode: o.source === 'claude' && !s.get('claude-method'),
+    }
+  }
+  function choose(a) {
+    return s.tx(() => {
+      const r = s.room(a.id)
+      const info = describe(r)
+      check(
+        info?.available &&
+          !info.busy &&
+          r.state === 'open' &&
+          !r.active &&
+          !r.queue.length &&
+          a.through === r.origin.through &&
+          a.expectedMember === r.members[0],
+        '会话状态已变化，请刷新后重试',
+        409,
+      )
+      check(['original', 'independent'].includes(a.mode))
+      r.independent = a.mode === 'independent'
+      s.save(r)
+      return { id: r.id }
+    })
+  }
+  async function submit(a) {
+    const { id, command } = a
+    check(
+      uuid.test(a.key) && ['send', 'stop'].includes(command) && !a.files?.length && !a.access,
+      '原会话只接收文字和引用',
+    )
+    const receipt = 'original-action:' + hash(JSON.stringify([id, a.key]))
+    const intent = hash(JSON.stringify([command, a.body, a.quotes, a.through, a.expectedMember]))
+    const old = s.get(receipt)
+    if (old) {
+      check(old.intent === intent && old.result, '已提交过该操作，请先核对原会话', 409)
+      return old.result
+    }
+    function current() {
+      const r = s.room(id)
+      const info = describe(r)
+      check(
+        info?.mode === 'original' &&
+          info.followable &&
+          r.state === 'open' &&
+          r.members[0] === a.expectedMember &&
+          r.origin.through === a.through,
+        '原会话已更新，请查看后再发送',
+        409,
+      )
+      check(!info.needsCode, '请先在设置中启用 Claude Code 并确认计费方式', 403)
+      return r
+    }
+    const r = current()
+    const project = engine.project(r.project)
+    const text =
+      command === 'send'
+        ? quotedRequest({ body: line(a.body, 24000), quotes: readQuotes(s, r, a.quotes) })
+        : ''
+    check(!busy.has(id) && !busy.has('native'), '正在处理其他操作，请稍候', 409)
+    busy.add(id)
+    busy.add('native')
+    let window = true
+    try {
+      const cwd = await verifyProject(s, project)
+      const snap = await follow(project, id, undefined, true, true)
+      const live = engine.project(r.project)
+      check(
+        live?.path === project.path && (await verifyProject(s, live)) === cwd,
+        '原项目已变化，请刷新',
+        409,
+      )
+      const now = current()
+      const origin = mirror(s, project, id)
+      check(origin.id === r.origin.id && snap.through === a.through, '原项目或会话已变化，请刷新', 409)
+      window = describe(now).channel === 'window'
+      if (window)
+        check(snap.native?.client !== 'cli' && snap.native?.app !== 'antigravity-cli', '请刷新 CLI 会话', 409)
+      const dest = window && target(s, now, snap)
+      if (command === 'stop') check(window && snap.pending, '当前没有可以停止的原窗口任务', 409)
+      if (!window) {
+        busy.delete('native')
+        check(!snap.pending, '原会话仍在运行，请等本轮结束', 409)
+      }
+      const at = Date.now()
+      s.set(receipt, { at, intent })
+      let outcome
+      if (window) {
+        outcome = await control({ ...dest, command, text })
+        check(
+          command === 'stop' ? outcome === 'stopped' : ['sent', 'queued'].includes(outcome),
+          '请核对原窗口，未自动重发',
+          409,
+        )
+      } else {
+        await resume(origin, snap.native, cwd, text, s.get('claude-method'))
+        outcome = 'submitted'
+      }
+      // Never create optimistic messages or retry a possibly successful send.
+      const echo = await follow(project, id, undefined, true, true).catch(() => null)
+      const echoed =
+        !!echo &&
+        echo.through > a.through &&
+        s.read(id, a.through, 20).some((m) => m.author === 'me' && m.body.trim() === text)
+      const result = { id, outcome, echoed }
+      s.set(receipt, { at, intent, result })
+      return result
+    } finally {
+      busy.delete(id)
+      if (window) busy.delete('native')
+    }
+  }
+  return { describe, choose, submit }
+}

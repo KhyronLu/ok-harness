@@ -57,11 +57,14 @@ export function phones(
     const original =
       direct &&
       r.origin?.source === member &&
+      !r.origin.detached &&
       r.origin.through === last.get(id)?.seq &&
       !Object.keys(r.sessions).length &&
       !r.active &&
       !r.queue.length
     check(!original || !r.origin.archived, '归档对话无法实时跟随')
+    check(!original || !r.independent, '已选择独立续写，请先在 Mac 发出第一条消息或切回原会话')
+    const viewOnly = original && r.origin.client === 'cli'
     // Lock each grant to the reviewed route. A desktop handoff or local
     // continuation invalidates a grant rather than redirecting a phone message.
     const route = team ? 'harness' : original ? 'native' : r.project && !project.localOnly ? 'orca' : 'harness'
@@ -71,7 +74,10 @@ export function phones(
       group: !!team,
       members: r.members,
       route,
-      signature: hash(JSON.stringify([r.members, team, route, r.project, project?.path, r.origin?.id])),
+      viewOnly,
+      signature: hash(
+        JSON.stringify([r.members, team, route, r.project, project?.path, r.origin?.id, ...(viewOnly ? ['cli'] : [])]),
+      ),
     }
   }
   function valid(g) {
@@ -80,7 +86,7 @@ export function phones(
   }
   function grant(id, write) {
     const g = scope(id)
-    return { ...g, write: write === true && !g.group && g.route !== 'orca', seen: last.get(id)?.seq || 0 }
+    return { ...g, write: write === true && !g.viewOnly && !g.group && g.route !== 'orca', seen: last.get(id)?.seq || 0 }
   }
   function names(r) {
     const roster = typeof e.roster === 'function' ? e.roster() : []
@@ -115,6 +121,7 @@ export function phones(
       members: g.members,
       memberNames: names(r),
       route: g.route,
+      viewOnly: g.viewOnly,
       write: g.write,
       team: teamView(r),
     }
@@ -373,7 +380,7 @@ export function phones(
         return { outcome: await control({ command: 'access' }) }
       case 'probe': {
         const g = scope(id)
-        check(g.route === 'native', '请先打开一条原会话')
+        check(g.route === 'native' && !g.viewOnly, '请先打开一条原桌面会话')
         const { r, snap } = await snapshot(g)
         return { outcome: await control({ ...target(s, r, snap), command: 'probe' }) }
       }

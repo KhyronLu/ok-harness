@@ -1,4 +1,5 @@
 import { projectDiscovery } from './discovery.mjs'
+import { continuations } from './continuation.mjs'
 import { phones } from './phone.mjs'
 import { historyFollower, nativeSnapshot } from './follow.mjs'
 import { desktopActivity } from './desktop-history.mjs'
@@ -62,6 +63,7 @@ export function web(
     readActivity = (p, o, t) => (o.source === 'codex' ? codexActivity(p, o, t) : desktopActivity(p, o, t)),
     measurements,
     mobile,
+    continuation,
     configureOrca,
     checkCode = probeCode,
     memory = localMemory(),
@@ -113,6 +115,7 @@ export function web(
   }
   const e = engine(s, () => inv, ask, sendDesktop, inspectChanges)
   const phone = phones(s, dist, e, follow, mobile)
+  const original = continuations(s, e, follow, phone.busy, continuation)
   const jobs = collaboration(s, e)
   const usageApi = dashboard(s, measurements)
   const busy = new Set(),
@@ -226,6 +229,7 @@ export function web(
           s.get('orca-pending:' + r.id) ||
           s.get('grok-pending:' + r.id) ||
           ['running', 'summarizing'].includes(jobs.group(r.batch)?.state) ||
+          phone.busy.has(r.id) ||
           busy.has('coordinate:' + r.id),
       )
     )
@@ -288,7 +292,8 @@ export function web(
         check(
           !s
             .rooms()
-            .some((r) => r.members.includes(codeId) && (r.active || r.queue.length || r.next || r.phase)),
+            .some((r) => (r.members.includes(codeId) && (r.active || r.queue.length || r.next || r.phase)) ||
+              (r.origin?.source === 'claude' && phone.busy.has(r.id))),
           '请先等待 Claude Code 本轮回复结束或停止',
           409,
         )
@@ -374,6 +379,7 @@ export function web(
       [
         'create',
         'post',
+        'original',
         'resume',
         'round',
         'dispatch',
@@ -489,6 +495,10 @@ export function web(
       check(target, '原消息不在此对话中', 404)
       return exclusive('activity:' + r.id + ':' + a.seq, () => readActivity(project, r.origin, target))
     }
+    if (op === 'continuation' || op === 'original') {
+      check(local, '原会话操作仅限本机', 403)
+      return op === 'continuation' ? original.choose(a) : original.submit(a)
+    }
     if (op === 'followHistory') {
       check(local && follow, '仅限本机', 403)
       const r = s.room(a.id)
@@ -515,6 +525,7 @@ export function web(
             .rooms()
             .find(
               (r) =>
+                !r.origin?.detached &&
                 r.origin?.id === a.thread &&
                 r.origin.source === a.source &&
                 e.project(r.project)?.path === p.path,
@@ -634,6 +645,7 @@ export function web(
         externalChanges.get().data_version,
         relayOnline,
         a.id,
+        phone.busy.has(a.id),
         e.partials.get(a.id)?.length,
         e.activities.get(a.id)?.revision,
         e.meters.get(a.id)?.durationMs,
@@ -643,17 +655,12 @@ export function web(
       if (a.revision === revision) return { unchanged: true }
       const rooms = s.rooms()
       const r = a.id ? rooms.find((r) => r.id === a.id) : null
+      const mode = local && r ? original.describe(r) : undefined
       const selected = r
         ? {
             ...r,
-            followable: !!(
-              local &&
-              follow &&
-              r.origin?.id &&
-              !r.origin.archived &&
-              ['codex', 'antigravity'].includes(r.origin?.source) &&
-              e.project(r.project)?.path
-            ),
+            continuation: mode,
+            followable: !!mode?.followable,
             status: stateOf(r),
             usage: r.usage || preview(r),
             collaboration: r.batch ? jobs.group(r.batch) : undefined,
@@ -740,6 +747,14 @@ export function web(
       }
     }
     const files = ['create', 'post'].includes(op) && a.files ? await prepareFiles(a.files) : []
+    if (a.id && ['post', 'model', 'handoff', 'undoHandoff', 'resume', 'round', 'pause'].includes(op))
+      check(!phone.busy.has(a.id), '正在向原会话发送，请稍候', 409)
+    if (op === 'post') {
+      const mode = original.describe(s.room(a.id))
+      check(!mode?.followable || mode.mode !== 'original', '请先切换到独立续写，或刷新后发到原会话', 409)
+      if (mode && a.continuation)
+        check(mode.mode === a.continuation, '续写模式已变更，请重新确认发送目标', 409)
+    }
     return e.action(op, a, { local, files })
   }
   const server = createServer(async (req, res) => {

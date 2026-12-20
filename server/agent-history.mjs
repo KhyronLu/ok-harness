@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { zstdDecompressSync } from 'node:zlib'
 import { StringDecoder } from 'node:string_decoder'
 import { setImmediate } from 'node:timers/promises'
-import { dir, regular, openFile, jsonLines } from './history-files.mjs'
+import { dir, regular, openFile, jsonLines, fileVersion } from './history-files.mjs'
 import { check, hash } from './store.mjs'
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
@@ -69,7 +69,7 @@ async function* frames(file, size) {
   }
 }
 
-async function* deepseek(home, project, want) {
+async function* deepseek(home, project, want, follow) {
   const base = join(home, '.dsh', 'sessions')
   for (const folder of await dir(base)) {
     if (!folder.isDirectory()) continue
@@ -125,6 +125,7 @@ async function* deepseek(home, project, want) {
               title: messages[0].body.replace(/\s+/g, ' ').slice(0, 160),
               updated: Math.floor(st.mtimeMs),
               ...(want ? { messages } : {}),
+              ...(follow ? { native: { session: item.name }, file: await fileVersion(file, st) } : {}),
             }
           : { source: 'dsh', id, path }
       } catch {
@@ -215,9 +216,9 @@ export async function agentThreads(source, project, archived = false, home = hom
     source === 'dsh' ? deepseek(home, project) : workbuddy(home, project, null, archived),
   )
 }
-export async function readAgent(source, project, id, archived = false, home = homedir()) {
+export async function readAgent(source, project, id, archived = false, home = homedir(), follow) {
   check(source !== 'dsh' || !archived)
-  const records = source === 'dsh' ? deepseek(home, project, id) : workbuddy(home, project, id, archived)
+  const records = source === 'dsh' ? deepseek(home, project, id, follow) : workbuddy(home, project, id, archived)
   for await (const record of records) {
     check(
       record.messages.some((m) => m.author === 'me'),

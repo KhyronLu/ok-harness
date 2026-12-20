@@ -116,6 +116,7 @@ export function Composer({
   updateQuotes,
   team,
 }) {
+  const original = r?.continuation?.mode === 'original' && r.continuation.followable
   const initial = drafts.get(draftKey)
   const remembered = () => {
     const choice = preferences.get(r?.id)
@@ -141,7 +142,7 @@ export function Composer({
     // Set while the draft was started as a note. If the team stops before it
     // is sent, the first press says so instead of opening a new round.
     noteDraft = useRef(false),
-    restricted = !!r?.members?.some((m) => agent(m).external) || a?.external
+    restricted = original || !!r?.members?.some((m) => agent(m).external) || a?.external
   React.useImperativeHandle(memoryOpen, () => (data.local && !restricted ? () => showMemory(true) : null), [
     data.local,
     restricted,
@@ -161,7 +162,7 @@ export function Composer({
   }
   const add = async (list) => {
     if (restricted) {
-      toast('外部中继暂不支持附件')
+      toast(original ? '请切换到独立续写后添加附件' : '外部中继暂不支持附件')
       return
     }
     if (!list?.length || busy || reading.current) return
@@ -210,7 +211,8 @@ export function Composer({
   const ready =
     !(team && team.members.length < 2) &&
     !(a?.id === 'claude-code' && a.disabled && !meeting) &&
-    !a?.historyOnly &&
+    !r?.continuation?.busy &&
+    (original ? !r.continuation.needsCode : !a?.historyOnly) &&
     (!!text.trim() || !!files.length || quotes.some((q) => q.comment))
   useEffect(() => {
     if (!text.trim()) noteDraft.current = false
@@ -222,6 +224,7 @@ export function Composer({
       noteDraft.current = false
       return toast(ended)
     }
+    if (original && files.length) return toast('请移除附件或切换到独立续写')
     if (images && !canImage) return toast('请切回支持图片的模型或移除图片')
     if (noting && files.length) return toast('团队执行中只能补充文字说明，请先移除附件')
     lock(true)
@@ -280,7 +283,9 @@ export function Composer({
           aria-label="消息"
           ref={ref}
           placeholder={
-            team
+            original
+              ? r.continuation.needsCode ? '请先启用 Claude Code，或选择独立续写' : '发送到原会话…'
+              : team
               ? team.members.length < 2
                 ? '先在上面选两位或更多成员'
                 : team.discuss
@@ -365,7 +370,7 @@ export function Composer({
                 )}
               </>
             )}
-            {team ? null : meeting ? (
+            {team || original ? null : meeting ? (
               <Button icon={AtSign} title="点名成员" onClick={() => set(!open)} />
             ) : (
               <Access
@@ -430,13 +435,14 @@ export function Composer({
           {!team && (!meeting || (r.group && data.local)) && (
             <ModelTools
               {...tune}
+              native={original}
               context={
-                r && data.local && (r.group || a?.persona || a?.historyOnly || directIds.includes(a?.id))
+                !original && r && data.local && (r.group || a?.persona || a?.historyOnly || directIds.includes(a?.id))
                   ? { room: r, direct: !!(access || images || project?.localOnly), query: text.slice(-2400) }
                   : null
               }
               a={a}
-              disabled={!!r?.active || !!r?.queue.length || r?.checkingOrca || busy}
+              disabled={!!r?.continuation?.busy || !!r?.active || !!r?.queue.length || r?.checkingOrca || busy}
               refresh={() => act('refresh')}
               u={value}
             />

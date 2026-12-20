@@ -220,3 +220,15 @@ test('paired phones can follow team task progress and receive state revisions', 
   assert.equal(next.status, 'done')
   assert.deepEqual(next.team.tasks.map((task) => task.state), ['done', 'skipped'])
 })
+
+test('native CLI histories can be viewed on the phone without granting command access', async (t) => {
+  const { s, id, pair, send, calls } = await scenario(t)
+  const room = s.room(id)
+  room.origin.client = 'cli'
+  s.save(room)
+  await pair(true)
+  const state = await send('read', { id })
+  assert.equal(state.messages.length, 1)
+  assert.equal((await send('send', { id, key: uid(), token: state.token, text: 'test' })).status, 403)
+  assert.deepEqual(calls, [])
+})

@@ -214,6 +214,7 @@ export function ModelTools({
   disabled,
   refresh,
   original,
+  native,
   u,
   providers,
   dashboard,
@@ -262,7 +263,7 @@ export function ModelTools({
   const group = !!context?.room?.group
   const tps = rate === 'whole' ? u?.wholeTps : u?.tps
   const pct = contextText(u, unit)
-  const name = inherit ? '沿用 Orca 模型' : displayName(current) || '选择接续成员'
+  const name = native ? '原会话模型' : inherit ? '沿用 Orca 模型' : displayName(current) || '选择接续成员'
   return (
     <>
       <div className={'usage-buttons' + (group ? ' group-usage' : '')}>
@@ -298,7 +299,7 @@ export function ModelTools({
             </span>
           )}
           <span className="cut">{name}</span>
-          {!inherit && current?.efforts?.length > 0 && (
+          {!native && !inherit && current?.efforts?.length > 0 && (
             <span className="strength">{level(effort || current.defaultEffort) || 'Default'}</span>
           )}
           <ChevronDown size={14} />
@@ -388,7 +389,7 @@ export function ModelTools({
                   {multi && <div className="model-section">{query ? '搜索结果' : focused?.name}</div>}
                   {!choices.length && <p>没有匹配的模型，请更换关键词或刷新。</p>}
                   {choices.map(({ m, provider }) => {
-                    const active = provider.id === a.id && m.id === current?.id && !inherit
+                    const active = !native && provider.id === a.id && m.id === current?.id && !inherit
                     return (
                       <Button
                         className="choice"
@@ -397,7 +398,7 @@ export function ModelTools({
                         onClick={() =>
                           m.efforts?.length ? open('level', { model: m, provider }) : pick(m, '', provider)
                         }
-                        disabled={disabled || busy}
+                        disabled={disabled || busy || (native && provider.id === a.id)}
                         aria-pressed={active}
                       >
                         {!multi && <Avatar id={provider.id} />}
@@ -414,7 +415,9 @@ export function ModelTools({
                 </div>
               </div>
               {multi && continuing && (
-                <p className="handoff-hint">在这条对话中接着答。发送时共享可用历史和文本附件。</p>
+                <p className="handoff-hint">{native
+                  ? '换成员或建群会独立续写。要调整当前模型，请在原端操作或选择独立续写。'
+                  : '在这条对话中接着答。发送时共享可用历史和文本附件。'}</p>
               )}
               <div className={'pick-foot' + (multi ? ' multi-foot' : '')}>
                 {groupFrom && (

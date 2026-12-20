@@ -532,12 +532,16 @@ export function engine(
       check(r.members[0] !== 'claude-history', '这里只读取 Claude Desktop 历史，请先选择接续成员')
       if (r.kind === 'chat' && a.expectedMember != null)
         check(a.expectedMember === r.members[0], '当前接续成员已变化，请确认后重新发送', 409)
-      if (r.handoff) {
+      // Original window and CLI sends never enter this path. Once a local continuation has
+      // its own first turn, keep its imported prefix but free the native link.
+      if (r.origin && (r.origin.source !== 'orca' || r.handoff || r.independent || r.switchFrom))
+        r.origin.detached = true
+      if (r.handoff || (r.independent && r.origin?.source === 'orca' && r.sessions[r.members[0]] === r.origin.id)) {
         const old = Object.values(r.sessions)
         if (old.length) r.previousSessions = [...(r.previousSessions || []), ...old]
         r.sessions = {}
         r.returnContext = true
-        r.mixed = true
+        if (r.handoff) r.mixed = true
         delete r.handoff
       }
       const quotes = readQuotes(s, r, a.quotes)

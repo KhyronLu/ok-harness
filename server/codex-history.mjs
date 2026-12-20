@@ -113,6 +113,9 @@ export async function readCodex(project, id, archived = false, follow, run = app
         native = {
           title: title(t),
           turn: latest.id,
+          running: latest.status === 'inProgress',
+          client: t.source,
+          model: t.model,
           ended: !!latest.completedAt && ['interrupted', 'failed'].includes(latest.status),
         }
         head = hash(JSON.stringify([latest.id, page]))
@@ -137,6 +140,7 @@ export async function readCodex(project, id, archived = false, follow, run = app
     return {
       ...(follow ? { file, head, activity, native } : {}),
       title: title(t),
+      client: t.source === 'cli' ? 'cli' : undefined,
       agent: 'codex',
       model: t.model,
       effort: t.reasoningEffort,

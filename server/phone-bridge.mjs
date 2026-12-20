@@ -41,7 +41,7 @@ export async function bridge(input) {
   return result
 }
 
-// Identity evidence comes only from the local history reader. The phone
+// Identity evidence comes only from the local history reader. The caller
 // never specifies app names, window titles, thread UUIDs or selectors.
 export function target(s, r, snap) {
   const { source: agent, id } = r.origin
@@ -79,7 +79,7 @@ export function target(s, r, snap) {
   check(
     !s
       .rooms()
-      .some((other) => other.id !== r.id && other.origin?.source === 'codex' && other.topic === title),
+      .some((other) => other.origin?.id !== id && other.origin?.source === 'codex' && other.topic === title),
     '有同名 Codex 对话，无法安全选择窗口',
     409,
   )

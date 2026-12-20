@@ -76,6 +76,8 @@ export function PhoneSettings({ id }) {
           <small>
             {room.group
               ? '团队执行进度会实时同步到手机。当前仅支持查看，补充说明和停止任务请在 Mac 的原群聊中操作。'
+              : room.viewOnly
+              ? '命令行原会话在手机上仅可查看，请在 Mac 上续写。'
               : room.route === 'native'
               ? '跟随原客户端。发言和停止需保持 Mac 已解锁，原窗口显示此对话，并允许辅助功能。'
               : room.route === 'orca'
@@ -153,7 +155,7 @@ export function PhoneSettings({ id }) {
             <div className="phone-confirm">
               <QRCodeSVG value={qr.url} size={210} level="M" marginSize={4} title="扫码配对本机" />
               <span>用手机相机扫码 · 5 分钟内有效一次</span>
-              <small>仅限本人的设备。{write ? '可发言和停止任务' : '仅可查看'}，授权 30 天。</small>
+              <small>仅限本人的设备。{write && !room?.viewOnly ? '可发言和停止任务' : '仅可查看'}，授权 30 天。</small>
               <Button icon={X} onClick={() => act('cancel')}>
                 取消配对
               </Button>
@@ -161,13 +163,13 @@ export function PhoneSettings({ id }) {
           ) : (
             room && (
               <>
-                {room.route !== 'orca' && !room.group && (
+                {room.route !== 'orca' && !room.group && !room.viewOnly && (
                   <label className="check">
                     <input type="checkbox" checked={write} onChange={(e) => allow(e.target.checked)} />
                     允许手机在此对话发言、补充指令和停止任务
                   </label>
                 )}
-                {write && room.route === 'native' && (
+                {write && !room.viewOnly && room.route === 'native' && (
                   <>
                     <small>手机指令沿用原客户端的当前权限，可能修改项目。只授权给自己的手机。</small>
                     <div className="row">

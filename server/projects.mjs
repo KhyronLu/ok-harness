@@ -250,9 +250,12 @@ export async function importHistory(s, project, source, id, read, archived = fal
       .find(
         (r) =>
           r.project === project.id &&
+          !r.origin?.detached &&
           ((r.origin?.source === source && r.origin.id === id) ||
             (source === 'orca' &&
-              (Object.values(r.sessions).includes(id) || r.previousSessions?.includes(id)))),
+              (Object.values(r.sessions).includes(id) || r.previousSessions?.includes(id)))) &&
+          // Older branches may predate the detached flag.
+          (source === 'orca' ? !r.mixed : r.origin?.through === (s.recent(r.id, 1)[0]?.seq || 0)),
       )
   const existing = find()
   if (existing) return { id: existing.id }
@@ -297,7 +300,8 @@ export function mirror(s, project, id) {
     '请选择已连接的本机历史',
   )
   check(
-    !source.active &&
+    !origin.detached &&
+      !source.active &&
       !source.queue.length &&
       !Object.keys(source.sessions).length &&
       (s.recent(id, 1)[0]?.seq || 0) === origin.through,
@@ -359,10 +363,11 @@ export async function syncHistory(s, project, id, read) {
       409,
     )
     const extra = record.messages.slice(old.length)
-    if (!extra.length && now.origin.limited === !!record.limited) return { added: 0 }
+    if (!extra.length && now.origin.limited === !!record.limited && (!record.client || now.origin.client === record.client)) return { added: 0 }
     for (const m of extra) now.delivered = s.append(id, m.author, m.body, [], m.at).seq
     now.origin = {
       ...now.origin,
+      client: record.client || now.origin.client,
       through: now.delivered || 0,
       updated: record.updated,
       limited: !!record.limited,

@@ -108,3 +108,82 @@ export function useHistoryFollow(room) {
     current: current?.through > room.origin.through ? current.previous : current,
   }
 }
+
+// Local delivery is explicit. Pausing the live view does not change the
+// destination of an unsent draft.
+export function Continuation({ room, label, follow, act, toast, settings }) {
+  const { origin, continuation: info } = room
+  const source = origin.source
+  const original = info?.mode === 'original'
+  const window = info?.channel === 'window'
+  const target = { id: room.id, through: origin.through, expectedMember: room.members[0] }
+  const open = () =>
+    act('importHistory', { project: room.project, source, thread: origin.id, archived: origin.archived })
+  let hint
+  if (!info) hint = '请在本机管理续写方式'
+  else if (info.busy) hint = '正在提交原会话，请勿重复发送'
+  else if (info.detached) hint = '独立续写 · 原会话已保留'
+  else if (origin.archived) hint = '归档记录 · 仅可独立续写'
+  else if (source === 'workbuddy') hint = '仅支持导入 · 选择成员后独立续写'
+  else if (!original)
+    hint = room.members[0] === 'claude-history' ? '请在下方选择接续成员' : '发送后独立保存，原会话不变'
+  else if (source === 'orca') hint = '由 Orca 管理原会话'
+  else if (info.needsCode) hint = '启用 Claude Code 后可发回原会话'
+  else if (window) hint = '发到原窗口 · 沿用窗口权限'
+  else hint = (source === 'claude' ? 'Claude Code' : 'CLI') + ' 接续 · 请勿同时在原端输入'
+  return (
+    <div className="origin row continuation">
+      {info?.available && (
+        <div role="group" aria-label="续写方式" className="continuation-options">
+          {['original', 'independent'].map((mode) => (
+            <button
+              type="button"
+              key={mode}
+              disabled={info.busy || !!room.active || !!room.queue.length}
+              aria-pressed={mode === info.mode}
+              onClick={() => mode !== info.mode && act('continuation', { ...target, mode })}
+            >
+              {mode === 'original' ? '原会话' : '独立续写'}
+            </button>
+          ))}
+        </div>
+      )}
+      <small>
+        {label} · {follow?.error || hint}
+        {origin.limited ? ' · 仅显示最近记录' : ''}
+      </small>
+      {original && info.needsCode && <Button onClick={settings}>成员与连接</Button>}
+      {info?.detached && <Button onClick={open}>打开原会话</Button>}
+      {follow?.action}
+      {original && window && follow?.current?.pending && (
+        <Button
+          disabled={info.busy}
+          onClick={async () => {
+            const result = await act('original', { ...target, command: 'stop' })
+            if (result) toast('已请求停止原任务')
+          }}
+        >
+          停止原任务
+        </Button>
+      )}
+      {!follow &&
+        info &&
+        !info.detached &&
+        source !== 'orca' &&
+        !room.active &&
+        !Object.keys(room.sessions).length &&
+        (room.messages.at(-1)?.seq || 0) === origin.through && (
+          <Button
+            title={'同步 ' + label + ' 原会话'}
+            icon={RefreshCw}
+            onClick={async () => {
+              const v = await act('syncHistory')
+              if (v) toast(v.added ? '已同步 ' + v.added + ' 条消息' : '已是最新记录')
+            }}
+          >
+            同步
+          </Button>
+        )}
+    </div>
+  )
+}

@@ -133,8 +133,8 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
   const find = (t) =>
     local.some(
       (r) =>
-        (r.origin?.source === t.source && r.origin?.id === t.id) ||
-        (t.source === 'orca' && (r.session === t.id || r.previousSessions?.includes(t.id))),
+        !r.origin?.detached && ((r.origin?.source === t.source && r.origin?.id === t.id) ||
+        (t.source === 'orca' && (r.session === t.id || r.previousSessions?.includes(t.id)))),
     )
   const merged = [...local.map((r) => ({ ...r, title: r.topic })), ...history.items.filter((t) => !find(t))]
     .sort((a, b) => Number(!!b.pin) - Number(!!a.pin) || b.updated - a.updated)
@@ -204,7 +204,7 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
           )}
           {matches.slice(0, showCount).map((t) => {
             const type = t.source || t.origin?.source
-            const from =
+            const from = t.origin?.detached ? '独立' :
               t.archived || t.origin?.archived
                 ? '已归档'
                 : type === 'claude' && (t.client || t.origin?.client) === 'cli'

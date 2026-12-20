@@ -1,3 +1,4 @@
+import { readAgent } from './agent-history.mjs'
 import { readCodex } from './codex-history.mjs'
 import { readDesktop } from './desktop-history.mjs'
 import { fileVersion } from './history-files.mjs'
@@ -6,7 +7,8 @@ import { check, hash } from './store.mjs'
 
 export function nativeSnapshot(project, origin, follow) {
   if (origin.source === 'codex') return readCodex(project, origin.id, false, follow)
-  return readDesktop('antigravity', project, origin.id, false, undefined, follow)
+  if (origin.source === 'dsh') return readAgent('dsh', project, origin.id, false, undefined, follow)
+  return readDesktop(origin.source, project, origin.id, false, undefined, follow)
 }
 
 // Demand driven: no background watchers, spawned models or subscriptions left
@@ -14,18 +16,18 @@ export function nativeSnapshot(project, origin, follow) {
 export function historyFollower(s, read = nativeSnapshot, now = Date.now) {
   const cache = new Map()
   const running = new Map()
-  async function refresh(project, id) {
+  async function refresh(project, id, force) {
     const origin = mirror(s, project, id)
     check(
       !origin.archived &&
         typeof origin.id === 'string' &&
         /^[a-zA-Z0-9-]{8,80}$/.test(origin.id) &&
-        ['codex', 'antigravity'].includes(origin.source),
+        ['codex', 'antigravity', 'claude', 'dsh'].includes(origin.source),
       '仅可跟随本项目未归档的原会话',
       403,
     )
     const key = JSON.stringify([project.path, origin.source, origin.id])
-    const entry = cache.get(id)
+    const entry = !force && cache.get(id)
     const last = s.db
       .prepare('SELECT author,body,at FROM msgs WHERE room=? ORDER BY seq DESC LIMIT 1')
       .get(id)
@@ -50,10 +52,11 @@ export function historyFollower(s, read = nativeSnapshot, now = Date.now) {
     const trailing = record.trailing
     const pending = (record.messages?.at(-1) ?? last)?.author === 'me'
     const activity = pending || added ? record.activity : prior?.result.activity
-    const version = hash(JSON.stringify([through, pending, activity, trailing]))
+    const active = !record.native?.ended && (pending || !!trailing || !!record.native?.running)
+    const version = hash(JSON.stringify([through, active, activity, trailing]))
     const result = {
       through,
-      pending: !record.native?.ended && (pending || !!trailing),
+      pending: active,
       activity,
       trailing,
       version,
@@ -64,11 +67,13 @@ export function historyFollower(s, read = nativeSnapshot, now = Date.now) {
     if (cache.size > 8) cache.delete(cache.keys().next().value)
     return result
   }
-  return async (project, id, version, internal = false) => {
+  return async (project, id, version, internal = false, force = false) => {
+    // A write must validate the on-disk target even just after a cached read.
+    while (force && running.has(id)) await running.get(id)
     if (!running.has(id))
       running.set(
         id,
-        refresh(project, id).finally(() => running.delete(id)),
+        refresh(project, id, force).finally(() => running.delete(id)),
       )
     const result = await running.get(id)
     // Recheck after asynchronous reads, including cache hits.
