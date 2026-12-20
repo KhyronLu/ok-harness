@@ -24,7 +24,7 @@ test('package, dependency lock and macOS app share the same release version', ()
   assert.equal(read('mac/Info.plist').match(/CFBundleShortVersionString<\/key>\s*<string>([^<]+)/)?.[1], version)
 })
 
-function setup(t, ask) {
+function setup(t, ask, inspectChanges) {
   const path = mkdtempSync(join(tmpdir(), 'okh-check-'))
   const s = database(path)
   t.after(() => {
@@ -40,7 +40,7 @@ function setup(t, ask) {
     model: 'A',
     native: true,
   }))
-  const e = engine(s, () => ({ projects: [p], agents }), ask || (async () => 'done'))
+  const e = engine(s, () => ({ projects: [p], agents }), ask || (async () => 'done'), undefined, inspectChanges)
   return { s, p, e, agents }
 }
 async function until(done) {
@@ -161,6 +161,27 @@ test('access is local and confirmed per message, never inherited or used by othe
   assert.equal(calls[1][7].sandbox, 'read-only')
   assert.equal(calls[1][6], 'low')
   assert.match(calls[1][1], /test/)
+})
+test('direct writable Codex stores a collapsible worktree change summary on its reply', async (t) => {
+  const changes = {
+    git: true,
+    count: 2,
+    files: [
+      { state: 'M', path: 'src/app.js' },
+      { state: '?', path: 'notes.txt' },
+    ],
+    stat: ' src/app.js | 3 ++-\n 1 file changed, 2 insertions(+), 1 deletion(-)',
+  }
+  const { s, p, e } = setup(t, async () => '完成', async () => changes)
+  const { id } = e.action(
+    'create',
+    { ...single, project: p.id, body: '修改项目', access: 'workspace-write', confirmWrite: true },
+    { local: true },
+  )
+  await until(() => !e.running.size)
+  const reply = s.read(id).at(-1)
+  assert.equal(reply.changes.count, 2)
+  assert.deepEqual(reply.changes.files.map((f) => f.path), ['src/app.js', 'notes.txt'])
 })
 test('Codex sandbox check fails closed when settings or folder differ', (t) => {
   const { p } = setup(t)

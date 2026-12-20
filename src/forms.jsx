@@ -29,7 +29,21 @@ import {
   labels,
   Rich,
 } from './common'
-export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, project, select, toast }) {
+export function Forms({
+  modal,
+  show,
+  data,
+  r,
+  run,
+  agent,
+  theme,
+  changeTheme,
+  mergedMeetings,
+  changeMeetingView,
+  project,
+  select,
+  toast,
+}) {
   const { type, item } = modal
   React.useEffect(() => {
     if (type !== 'settings' || !['claude', 'orca', 'grok'].includes(item)) return
@@ -633,6 +647,17 @@ export function Forms({ modal, show, data, r, run, agent, theme, changeTheme, pr
                 <option value="menu">显示菜单 · 添加评论或在侧边提问</option>
                 <option value="reply">快捷回复 · 直接输入回复</option>
               </select>
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={!!mergedMeetings}
+                onChange={(ev) => changeMeetingView?.(ev.target.checked)}
+              />
+              <b>把会议显示在群聊中</b>
+              <small>
+                只合并侧栏和项目会话的显示，旧会议数据、主持人、轮次和控制方式保持不变。关闭后恢复独立的会议入口。
+              </small>
             </label>
             <label>
               默认会议轮次上限

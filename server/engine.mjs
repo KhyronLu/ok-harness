@@ -1246,8 +1246,20 @@ export function engine(
             activity(r, r.active, meter)
           },
         })
-        let reply, error
+        let reply, error, changesPromise
         try {
+          if (
+            r.project &&
+            ['workspace-write', 'danger-full-access'].includes(r.requestAccess) &&
+            project(r.project)?.path
+          ) {
+            const linked = project(r.project)
+            // Inspect the worktree in parallel so a completed reply is posted
+            // immediately. The summary is attached to that reply afterward.
+            changesPromise = verifyProject(s, linked)
+              .then((cwd) => inspectChanges(cwd))
+              .catch(() => null)
+          }
           reply = (await speak(r, r.active, ctrl.signal, meter)).trim()
           check(reply, '成员没有返回文本')
         } catch (e) {
@@ -1262,6 +1274,7 @@ export function engine(
           channel: a?.desktop ? 'desktop' : via === 'Orca' ? 'orca' : 'direct',
         })
         if (ctrl.signal.aborted) break
+        let postedSeq
         s.tx(() => {
           const now = s.room(id)
           if (now.state === 'closed' || now.turn !== r.turn || !now.active) return
@@ -1291,6 +1304,7 @@ export function engine(
             const same = s.recent(id, 40).find((m) => m.author === r.active)?.body === reply
             if (r.kind === 'chat' || (!same && reply !== '[PASS]')) {
               const posted = s.post(now, r.active, reply.slice(0, 60000))
+              postedSeq = posted.seq
               if (via === 'Orca' && !a?.bot && now.sessions[r.active])
                 now.orcaCursor = {
                   session: now.sessions[r.active],
@@ -1320,6 +1334,20 @@ export function engine(
           }
           s.save(now)
         })
+        if (changesPromise && postedSeq) {
+          void changesPromise.then((changes) => {
+            if (!changes) return
+            try {
+              s.set('detail:' + postedSeq, {
+                ...(s.get('detail:' + postedSeq) || {}),
+                changes: { ...changes, at: Date.now() },
+              })
+            } catch {
+              // The room may have been closed while the background inspection
+              // finished. The completed reply is already safely stored.
+            }
+          })
+        }
       }
     } finally {
       running.delete(id)

@@ -164,17 +164,26 @@ function Steps({ work, agent, verifying, steer }) {
   )
 }
 
-function Changes({ work }) {
-  const c = work.changes
-  if (work.access !== 'workspace-write' || !c) return null
+export function Changes({ work, changes }) {
+  const c = changes || work?.changes
+  if (!c || (work && work.access !== 'workspace-write')) return null
   if (!c.git) return <small className="team-changes">不是 Git 仓库，无法列出改动</small>
   if (!c.count) return <small className="team-changes">项目里没有未提交的改动</small>
+  const additions = c.stat?.match(/([\d,]+) insertion(?:s)?\(\+\)/)?.[1],
+    deletions = c.stat?.match(/([\d,]+) deletion(?:s)?\(-\)/)?.[1]
   return (
     <details className="team-changes">
       <summary>
         <FileDiff size={14} />
-        {c.count} 处未提交的改动
-        {work.baseline ? '（其中约 ' + work.baseline + ' 处开工前就有）' : ''}
+        <b>已编辑 {c.count} 个文件</b>
+        {(additions || deletions) && (
+          <span className="team-change-stat">
+            {additions ? '+' + additions : ''} {deletions ? '-' + deletions : ''}
+          </span>
+        )}
+        <span className="team-change-open">查看更改</span>
+        <span className="team-change-count">{c.count} 处未提交的改动</span>
+        {work?.baseline ? '（其中约 ' + work.baseline + ' 处开工前就有）' : ''}
       </summary>
       <ul>
         {c.files.map((f) => (

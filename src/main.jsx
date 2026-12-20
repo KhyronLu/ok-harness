@@ -54,7 +54,7 @@ import {
 } from './common'
 import { Phone } from './phone'
 import { BrandMark } from './brand'
-import { MemberPicker, TeamBar, TeamPlan, TeamTasks } from './team'
+import { Changes, MemberPicker, TeamBar, TeamPlan, TeamTasks } from './team'
 import { Forms } from './forms'
 import { Collaboration, Planning } from './collaboration'
 import { ProjectTree, ProjectDialog } from './projects'
@@ -119,6 +119,7 @@ function App() {
     [left, setLeft] = useState(!short()),
     [right, setRight] = useState(!narrow()),
     [modal, show] = useState(null)
+  const [legacyMeetings, setLegacyMeetings] = useState(() => localStorage.meetingView === 'legacy')
   const [choice, setWho] = useState(''),
     [models, setModels] = useState({}),
     [efforts, setEfforts] = useState({}),
@@ -286,6 +287,7 @@ function App() {
       <main className="pair">{auth === 'offline' ? '正在重新连接本机服务…' : '正在打开 OK Harness…'}</main>
     )
   const meeting = r?.kind === 'meeting'
+  const mergedMeetings = !legacyMeetings
   const agent = (m) =>
     m === 'me'
       ? { id: 'me', name: '你' }
@@ -322,7 +324,7 @@ function App() {
     <Button
       key={t.id}
       className={id === t.id ? 'selected' : ''}
-      icon={t.pin ? Pin : t.group ? MessagesSquare : t.kind === 'meeting' ? CalendarDays : MessageCircle}
+      icon={t.pin ? Pin : t.group || (mergedMeetings && t.kind === 'meeting') ? MessagesSquare : t.kind === 'meeting' ? CalendarDays : MessageCircle}
       onClick={() => select(t.id)}
     >
       <span className="cut">{t.topic}</span>
@@ -473,7 +475,7 @@ function App() {
               )}
               {section('置顶', rooms.filter((t) => t.pin).map(row))}
               <ProjectTree
-                {...{ data, select, id, open, compose, run, toast, query }}
+                {...{ data, select, id, open, compose, run, toast, query, mergeMeetings: mergedMeetings }}
                 activeProject={r?.project || (newChat ? project : '')}
               />
               <section>
@@ -495,6 +497,12 @@ function App() {
                     <span className="cut">{a.name}</span>
                   </Button>
                 ))}
+                {data.desktop?.code === 'ready' && (
+                  <Button onClick={() => open('settings', 'grok')}>
+                    <RefreshCw size={16} />
+                    <span className="cut">切换 Grok Bot</span>
+                  </Button>
+                )}
                 {data.desktop &&
                   data.desktop.code !== 'ready' &&
                   (data.desktop.previous || data.desktop.code !== 'missing') && (
@@ -509,8 +517,14 @@ function App() {
                     </Button>
                   )}
               </section>
-              {section('群聊', rooms.filter((t) => !t.pin && t.group && !t.project).map(row))}
-              {section('会议', rooms.filter((t) => !t.pin && !t.group && t.kind === 'meeting').map(row))}
+              {section(
+                '群聊',
+                rooms
+                  .filter((t) => !t.pin && !t.project && (t.group || (mergedMeetings && t.kind === 'meeting')))
+                  .map(row),
+              )}
+              {!mergedMeetings &&
+                section('会议', rooms.filter((t) => !t.pin && !t.group && t.kind === 'meeting').map(row))}
               {section(
                 '最近',
                 rooms
@@ -1172,6 +1186,11 @@ function App() {
                 agent,
                 theme,
                 changeTheme: setTheme,
+                mergedMeetings,
+                changeMeetingView: (merged) => {
+                  localStorage.meetingView = merged ? 'merged' : 'legacy'
+                  setLegacyMeetings(!merged)
+                },
                 project: ['meeting', 'group'].includes(modal.type)
                   ? modal.item?.fromRoom
                     ? r?.project || ''
@@ -1431,6 +1450,7 @@ function Timeline({ r, live, agent, act, picking, jump, saveMemory, local }) {
                     ))}
                     {m.body && <Rich body={m.body} />}
                   </div>
+                  {m.changes && <Changes changes={m.changes} />}
                   <div className={'byline' + (marked ? ' marked' : '')}>
                     <small>{time(m.at)}</small>
                     <Clipboard

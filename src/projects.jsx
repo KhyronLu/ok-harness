@@ -25,7 +25,7 @@ const sources = {
   local: 'OK Harness',
 }
 const sourceOf = (t) => t.source || t.origin?.source || 'local'
-function ProjectRow({ p, active, data, select, id, open, compose, run, toast, query }) {
+function ProjectRow({ p, active, data, select, id, open, compose, run, toast, query, mergeMeetings }) {
   const storage = 'expanded:' + p.repo
   const [expanded, toggle] = useState(() => localStorage.getItem(storage) === 'yes' || active)
   const [history, store] = useState({ items: [] })
@@ -208,7 +208,11 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
                 disabled={!!pending && !!t.source}
                 onClick={() => choose(t)}
               >
-                {t.group ? <MessagesSquare size={14} /> : t.kind === 'meeting' && <CalendarDays size={14} />}
+                {t.group || (mergeMeetings && t.kind === 'meeting') ? (
+                  <MessagesSquare size={14} />
+                ) : (
+                  t.kind === 'meeting' && <CalendarDays size={14} />
+                )}
                 <span className="cut">{pending === t.id ? '正在打开…' : t.title}</span>
                 {from && <small>{from}</small>}
               </Button>

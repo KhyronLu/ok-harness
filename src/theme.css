@@ -740,6 +740,19 @@ small.team-changes {
   cursor: pointer;
   color: var(--secondary);
 }
+.team-change-stat {
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
+.team-change-open {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.team-change-count {
+  color: var(--muted);
+  font-size: 12px;
+}
 .team-changes ul {
   list-style: none;
   margin: 8px 0;
