@@ -12,7 +12,8 @@ const errors = {
   editor: '找不到唯一的原会话输入框，请检查弹窗和客户端版本。',
   idle: '原窗口没有可用的停止按钮，请查看原任务状态。',
   draft: '原窗口还有草稿，请先在 Mac 处理。',
-  write: '原窗口未确认输入，请检查 Mac 上的草稿，未自动重发。',
+  empty: '原窗口没有接收文字，未点击发送。请在原端输入，或选择独立续写。',
+  write: '未点击发送，请检查原窗口中的草稿。',
   uncertain: '没有收到原窗口的确认。请核对进度，避免重复发送。',
 }
 const source = fileURLToPath(new URL('../mac/PhoneBridge.swift', import.meta.url))

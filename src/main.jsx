@@ -418,6 +418,8 @@ function App() {
   )
   const canHandoff =
     !!r && data.local && !meeting && !r.sideOf && [...directIds, 'claude-history'].includes(r.members[0])
+  const native = r?.continuation?.mode === 'original' && r.continuation.followable
+  const nativeModel = native && (r.continuation.choice || r.origin)
   const groupFrom =
     canHandoff && r.messages.length && providers.length >= 2
       ? (target) => {
@@ -847,15 +849,25 @@ function App() {
                       a={agent(r.members[0])}
                       tune={{
                         dashboard: data.local ? () => open('usage', id) : null,
-                        value: r.models[r.members[0]],
-                        effort: r.efforts?.[r.members[0]],
+                        value: native ? nativeModel.model : r.models[r.members[0]],
+                        effort: native ? nativeModel.effort : r.efforts?.[r.members[0]],
                         original: !!r.sessions[r.members[0]],
                         continuing: true,
                         providers: canHandoff ? providers : undefined,
                         handoff: (member, model, effort) =>
                           act('handoff', { member, model, effort, from: r.members[0] }),
                         groupFrom,
-                        change: (model, effort) => act('model', { member: r.members[0], model, effort }),
+                        change: (model, effort) =>
+                          native
+                            ? act('continuation', {
+                                id: r.id,
+                                through: r.origin.through,
+                                expectedMember: r.members[0],
+                                mode: r.continuation.tunable ? 'original' : 'independent',
+                                model,
+                                effort,
+                              })
+                            : act('model', { member: r.members[0], model, effort }),
                       }}
                       controls={
                         r.group ? (

@@ -520,6 +520,27 @@ export function web(
       check(!(op === 'importHistory' && p.localOnly && a.source === 'orca'), '此项目未连接 Orca')
       if (op === 'projectThreads') return listProject(p, a.cursor, a.archived === true, a.recent === true)
       return exclusive('import:' + a.source + ':' + a.thread, async () => {
+        if (a.preserve) {
+          const r = s.room(a.preserve)
+          const mode = original.describe(r)
+          check(
+            !a.bulk && mode?.followable && !mode.busy && r.project === p.id &&
+              r.origin.source === a.source && r.origin.id === a.thread &&
+              r.origin.through === a.through,
+            '会话状态已变化，请重新检查',
+            409,
+          )
+          phone.busy.add(r.id)
+          try {
+            return await importHistory(
+              s, p, a.source, a.thread, readHistory, false,
+              inv.agents.find((x) => x.id === a.source),
+              { id: r.id, through: a.through },
+            )
+          } finally {
+            phone.busy.delete(r.id)
+          }
+        }
         if (a.bulk === true && a.source !== 'orca') {
           const old = s
             .rooms()
@@ -754,6 +775,10 @@ export function web(
       check(!mode?.followable || mode.mode !== 'original', '请先切换到独立续写，或刷新后发到原会话', 409)
       if (mode && a.continuation)
         check(mode.mode === a.continuation, '续写模式已变更，请重新确认发送目标', 409)
+    }
+    if (op === 'model' && a.id) {
+      const mode = original.describe(s.room(a.id))
+      check(!mode?.followable || mode.mode !== 'original', '请为当前续写方式选择模型', 409)
     }
     return e.action(op, a, { local, files })
   }

@@ -435,13 +435,15 @@ export function Composer({
           {!team && (!meeting || (r.group && data.local)) && (
             <ModelTools
               {...tune}
-              native={original}
+              native={original && r.continuation}
               context={
                 !original && r && data.local && (r.group || a?.persona || a?.historyOnly || directIds.includes(a?.id))
                   ? { room: r, direct: !!(access || images || project?.localOnly), query: text.slice(-2400) }
                   : null
               }
-              a={a}
+              a={original && a.id === 'claude-history'
+                ? tune.providers?.find((provider) => provider.id === 'claude-code') || a
+                : a}
               disabled={!!r?.continuation?.busy || !!r?.active || !!r?.queue.length || r?.checkingOrca || busy}
               refresh={() => act('refresh')}
               u={value}

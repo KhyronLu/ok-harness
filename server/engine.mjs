@@ -566,6 +566,12 @@ export function engine(
       let access = a.access || ''
       const id = r.members[0],
         chat = r.kind === 'chat'
+      // Imported transcripts can lack model metadata. Pin the same account
+      // and model the picker shows instead of leaving ACP to pick a provider.
+      if (chat && r.origin?.source === 'dsh' && id === 'dsh' && !r.models[id]) {
+        r.models[id] = select([id])[id]
+        check(r.models[id], '请先选择 DeepSeek 模型')
+      }
       if (files.length) {
         check(!r.members.some(external), '外部中继暂不接收附件')
         if (files.some((f) => f.type.startsWith('image/'))) {

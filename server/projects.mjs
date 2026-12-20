@@ -237,7 +237,7 @@ async function readOrca(project, id) {
     }))
   return { ...match, messages, limited: data.limited }
 }
-export async function importHistory(s, project, source, id, read, archived = false, agentInfo) {
+export async function importHistory(s, project, source, id, read, archived = false, agentInfo, preserve) {
   check(
     typeof source === 'string' &&
       Object.hasOwn(readers, source) &&
@@ -258,12 +258,25 @@ export async function importHistory(s, project, source, id, read, archived = fal
           (source === 'orca' ? !r.mixed : r.origin?.through === (s.recent(r.id, 1)[0]?.seq || 0)),
       )
   const existing = find()
-  if (existing) return { id: existing.id }
+  if (existing && !preserve) return { id: existing.id }
   const record = await (read || readers[source])(project, id, archived)
   if (source !== 'orca') check(record.messages.length, '没有可保存的消息', 404)
   return s.tx(() => {
     const old = find()
-    if (old) return { id: old.id }
+    if (preserve) {
+      check(
+        source !== 'orca' && !archived && old && old.id === preserve.id &&
+          !old.handoff && !old.origin.archived && mirror(s, project, old.id).through === preserve.through,
+        '会话已变化，请重新检查同步状态',
+        409,
+      )
+      // Keep the old transcript, references, drafts and pins under their original
+      // room ID. Creating the replacement mirror is part of the same transaction.
+      old.origin.detached = true
+      old.independent = true
+      old.topic = old.topic.slice(0, 190) + ' · 本地副本'
+      s.save(old)
+    } else if (old) return { id: old.id }
     const r = s.create({ kind: 'chat', members: [record.agent], project: project.id, topic: record.title })
     if (source === 'orca') r.sessions[record.agent] = id
     const supported = agentInfo?.models?.find((m) => m.id === record.model)
@@ -275,6 +288,8 @@ export async function importHistory(s, project, source, id, read, archived = fal
       source,
       id,
       client: record.client,
+      model: record.model,
+      effort: record.effort,
       archived: !!record.archived,
       limited: !!record.limited,
       updated: record.updated,
@@ -363,11 +378,17 @@ export async function syncHistory(s, project, id, read) {
       409,
     )
     const extra = record.messages.slice(old.length)
-    if (!extra.length && now.origin.limited === !!record.limited && (!record.client || now.origin.client === record.client)) return { added: 0 }
+    if (
+      !extra.length &&
+      now.origin.limited === !!record.limited &&
+      (!record.client || now.origin.client === record.client) &&
+      (!record.model || (record.model === now.origin.model && record.effort === now.origin.effort))
+    ) return { added: 0 }
     for (const m of extra) now.delivered = s.append(id, m.author, m.body, [], m.at).seq
     now.origin = {
       ...now.origin,
       client: record.client || now.origin.client,
+      ...(record.model ? { model: record.model, effort: record.effort } : {}),
       through: now.delivered || 0,
       updated: record.updated,
       limited: !!record.limited,

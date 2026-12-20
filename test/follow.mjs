@@ -26,7 +26,7 @@ const agents = ['codex', 'antigravity', 'dsh', 'workbuddy', 'claude-code'].map((
   ],
 }))
 const messages = [{ author: 'me', body: '帮我检查离线保存，尤其是两扇窗口同时编辑的情况。' }]
-const turn = { agent: 'codex', title: '离线草稿同步', messages, native: { title: '离线草稿同步' } }
+const turn = { agent: 'codex', model: 'standard', effort: 'high', title: '离线草稿同步', messages, native: { title: '离线草稿同步' } }
 const { id } = await importHistory(s, project, 'codex', 'example-codex', async () => turn)
 const alt = {
   agent: 'antigravity',
@@ -183,11 +183,23 @@ try {
   assert.equal(local.length, 0)
   await shot('original')
   await draft.fill('仅在这里讨论这个方案')
-  await click('独立续写')
+  const trigger = page.locator('.model-trigger')
+  assert.match(await trigger.innerText(), /GPT-6.3 Astra/)
+  await trigger.click()
+  await click('Codex · GPT-6.3 Astra')
+  await click('Medium')
+  await click('保留原会话')
+  assert.equal(s.room(id).independent, undefined)
+  await trigger.click()
+  await click('Codex · GPT-6.3 Astra')
+  await click('Medium')
+  await click('使用此模型独立续写')
   await page.locator('.access-trigger').waitFor()
+  assert.equal(s.room(id).efforts.codex, 'medium')
   assert.equal(await draft.inputValue(), '仅在这里讨论这个方案')
   await click('原会话')
   await page.locator('.access-trigger').waitFor({ state: 'hidden' })
+  assert.match(await trigger.innerText(), /High/)
   async function handoff() {
     await click('选择模型与推理强度')
     await click('Antigravity 的模型')
@@ -236,6 +248,16 @@ try {
   assert(s.room(original.id).origin.detached)
   assert.equal(deliveries.length, 1)
   assert.equal(messages.length, 4)
+  await click('打开原会话')
+  await button('原会话').waitFor()
+  const current = s.rooms().find((r) => r.origin?.id === 'example-codex' && !r.origin.detached)
+  await draft.fill('冲突前的本地草稿')
+  messages[3] = { author: 'codex', body: '原端更新了上一条回答。' }
+  await page.getByText('保留副本并重新同步', { exact: true }).click()
+  await output.getByText('原端更新了上一条回答。').waitFor()
+  assert(s.room(current.id).origin.detached)
+  assert.equal(s.read(current.id).at(-1).body, '原窗口确认了第二版。')
+  assert.equal(deliveries.length, 1)
   assert.deepEqual(errors, [])
   console.log(
     'Live activity, pause, deduplication, five offline model icons, original sends, handoff and isolated groups passed',

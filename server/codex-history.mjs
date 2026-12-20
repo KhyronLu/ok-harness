@@ -84,7 +84,21 @@ export function visibleTurns(turns) {
 export async function readCodex(project, id, archived = false, follow, run = appServer) {
   return run(async (call) => {
     const response = await list(call, project.path, [id], undefined, archived)
-    const t = response.data.find((t) => t.id === id && visibleThread(t, project.path))
+    let t = response.data.find((t) => t.id === id && visibleThread(t, project.path))
+    // The fast state index can omit a known rollout. Only recover it with
+    // an exact ID, matching workspace and a real, unarchived local file.
+    if (!t && !response.data.length && follow && !archived && /^[a-f0-9-]{36}$/i.test(id)) {
+      const detail = await call('thread/read', { threadId: id, includeTurns: false }).catch(() => null)
+      const x = detail?.thread
+      if (
+        x?.id === id &&
+        visibleThread(x, project.path) &&
+        x.path?.startsWith(join(homedir(), '.codex', 'sessions') + '/') &&
+        x.path.endsWith('-' + id + '.jsonl') &&
+        (await fileVersion(x.path))
+      )
+        t = x
+    }
     check(t, '这条对话不属于当前项目或已归档', 404)
     // A path returned by the verified thread is only a change hint. All
     // message and item reads still go through the read-only App Server APIs.
@@ -118,7 +132,7 @@ export async function readCodex(project, id, archived = false, follow, run = app
           model: t.model,
           ended: !!latest.completedAt && ['interrupted', 'failed'].includes(latest.status),
         }
-        head = hash(JSON.stringify([latest.id, page]))
+        head = hash(JSON.stringify([latest.id, page, t.model, t.reasoningEffort]))
         const last = page.at(-1)
         const pending = last.author === 'me'
         if (

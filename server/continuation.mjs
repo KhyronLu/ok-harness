@@ -62,7 +62,7 @@ async function idle(uuid, cwd) {
 }
 
 export async function resumeCLI(
-  { source, id },
+  { source, id, choice },
   native,
   cwd,
   prompt,
@@ -77,7 +77,8 @@ export async function resumeCLI(
       cwd,
       prompt,
       signal,
-      model: native.model,
+      model: choice?.model || native.model,
+      effort: choice?.effort,
       sandbox: 'read-only',
       resume: id,
       delta: () => {},
@@ -92,7 +93,8 @@ export async function resumeCLI(
     await claude({
       prompt,
       signal,
-      model: 'default',
+      model: choice?.model || 'default',
+      effort: choice?.effort,
       options: {
         codeMethod,
         cwd: native.cwd,
@@ -115,6 +117,7 @@ export async function resumeCLI(
       [
         '--conversation',
         native.uuid,
+        ...(choice ? ['--model', [choice.model, choice.effort].filter(Boolean).join('-')] : []),
         '--mode',
         'plan',
         '--sandbox',
@@ -158,6 +161,11 @@ export async function resumeCLI(
 }
 
 export function continuations(s, engine, follow, busy, { control = bridge, resume = resumeCLI } = {}) {
+  function validateChoice(agent, model, effort) {
+    const selected = engine.select([agent], { [agent]: model })[agent]
+    check(selected && selected === model, '请选择可用的模型')
+    return { model, effort: engine.reasoning(agent, model, effort) }
+  }
   function describe(r) {
     const o = r.origin
     if (!o || r.kind !== 'chat' || r.sideOf) return
@@ -179,11 +187,14 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       ? linked && !project.localOnly && r.sessions[r.members[0]] === o.id
       : followable && r.members[0] === (o.source === 'claude' ? 'claude-history' : o.source)
     const mode = available && !r.independent ? 'original' : 'independent'
+    const tunable = channel === 'cli' && ['codex', 'antigravity', 'claude'].includes(o.source)
     return {
       mode,
       available,
       followable,
       channel,
+      tunable,
+      choice: tunable ? r.nativeChoice : undefined,
       detached,
       busy: busy.has(r.id),
       needsCode: o.source === 'claude' && !s.get('claude-method'),
@@ -205,6 +216,20 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
         409,
       )
       check(['original', 'independent'].includes(a.mode))
+      if (a.model !== undefined) {
+        check(info.mode === 'original' && info.followable, '续写方式已变化，请重新选择', 409)
+        const agent = r.origin.source === 'claude' ? 'claude-code' : r.members[0]
+        const choice = validateChoice(agent, a.model, a.effort)
+        if (a.mode === 'original') {
+          check(info.tunable && !info.needsCode, '当前原端不支持指定模型，请独立续写', 409)
+          r.nativeChoice = choice
+        } else {
+          check(agent === r.members[0], '请切换接续成员')
+          r.models[agent] = choice.model
+          r.efforts ||= {}
+          r.efforts[agent] = choice.effort
+        }
+      }
       r.independent = a.mode === 'independent'
       s.save(r)
       return { id: r.id }
@@ -280,7 +305,12 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
           409,
         )
       } else {
-        await resume(origin, snap.native, cwd, text, s.get('claude-method'))
+        const choice = describe(now).choice
+        if (choice) {
+          const agent = origin.source === 'claude' ? 'claude-code' : origin.source
+          validateChoice(agent, choice.model, choice.effort)
+        }
+        await resume({ ...origin, choice }, snap.native, cwd, text, s.get('claude-method'))
         outcome = 'submitted'
       }
       // Never create optimistic messages or retry a possibly successful send.

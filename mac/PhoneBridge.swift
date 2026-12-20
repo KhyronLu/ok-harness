@@ -134,8 +134,12 @@ guard let draft=attr(box,"AXValue") as? String, normalized(draft).isEmpty,
 guard verified(page), normalized(str(box,"AXValue")).isEmpty else {finish("wrong")}
 let focus = AXUIElementSetAttributeValue(box,kAXFocusedAttribute as CFString,kCFBooleanTrue)
 guard focus == .success else {finish("editor")}
+// Changing focus can cause the editor to remount. Only use the verified,
+// still-empty editor, and never fall back to global keyboard input.
+guard verified(page), let empty=attr(box,"AXValue") as? String, empty.isEmpty else {finish("draft")}
 if AXUIElementSetAttributeValue(box,kAXSelectedTextAttribute as CFString,text as CFString) != .success {
-    guard normalized(str(box,"AXValue")).isEmpty, AXUIElementSetAttributeValue(box,kAXValueAttribute as CFString,text as CFString) == .success else {finish("write")}
+    guard verified(page), let value=attr(box,"AXValue") as? String, value.isEmpty,
+          AXUIElementSetAttributeValue(box,kAXValueAttribute as CFString,text as CFString) == .success else {finish("write")}
 }
 for _ in 0..<16 {
     Thread.sleep(forTimeInterval:0.12)
@@ -150,4 +154,5 @@ for _ in 0..<16 {
     }
     finish("uncertain")
 }
+if verified(page), let current=attr(box,"AXValue") as? String, current.isEmpty {finish("empty")}
 finish("write")

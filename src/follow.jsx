@@ -62,15 +62,23 @@ export function useHistoryFollow(room) {
       } catch (err) {
         if (disposed || request.signal.aborted) return
         version = undefined
+        const conflict = err.status === 409 && err.message.includes('原记录出现分歧')
+        const blocked = conflict || [400, 403, 404].includes(err.status)
+        if (blocked) delay = null
         set((old) => ({
           ...(old?.id === id ? old : {}),
           id,
-          error: err.status === 409 ? err.message : '暂时无法读取原会话，正在重试',
+          conflict,
+          error: conflict
+            ? '原端历史已变化，本地消息已保留'
+            : blocked || err.status === 409
+              ? err.message
+              : '暂时无法读取原会话，正在自动重连',
         }))
-        delay = Math.min(30000, 2500 * 2 ** failures++)
+        if (!blocked) delay = Math.min(30000, 2500 * 2 ** failures++)
       } finally {
         request = null
-        if (!disposed && !document.hidden) timer = setTimeout(poll, delay)
+        if (!disposed && !document.hidden && delay != null) timer = setTimeout(poll, delay)
       }
     }
     function visibility() {
@@ -91,7 +99,7 @@ export function useHistoryFollow(room) {
   if (!id) return null
   const current = snapshot?.id === id ? snapshot : null
   const error = current?.error
-  const title = stopped ? '恢复自动同步' : error ? '立即重试同步' : '暂停自动同步'
+  const title = stopped ? '恢复自动同步' : error ? '重新检查原会话，不会重发消息' : '暂停自动同步'
   const action = (
     <Button
       className="follow-status"
@@ -99,11 +107,12 @@ export function useHistoryFollow(room) {
       icon={stopped ? Play : error ? RefreshCw : Pause}
       onClick={() => (error && !stopped ? retry((x) => x + 1) : toggle())}
     >
-      {stopped ? '已暂停' : error ? '重试' : '自动同步'}
+      {stopped ? '已暂停' : error ? '重新检查' : '自动同步'}
     </Button>
   )
   return {
     action,
+    conflict: !stopped && current?.conflict,
     error: !stopped && error,
     current: current?.through > room.origin.through ? current.previous : current,
   }
@@ -149,10 +158,21 @@ export function Continuation({ room, label, follow, act, toast, settings }) {
         </div>
       )}
       <small>
-        {label} · {follow?.error || hint}
+        {label} · {(original && follow?.error) || hint}
         {origin.limited ? ' · 仅显示最近记录' : ''}
       </small>
       {original && info.needsCode && <Button onClick={settings}>成员与连接</Button>}
+      {original && follow?.conflict && (
+        <Button
+          disabled={info.busy}
+          title="当前会话和草稿留在本地副本，另开最新的原会话"
+          onClick={() => act('importHistory', {
+            project: room.project, source, thread: origin.id, preserve: room.id, through: origin.through,
+          })}
+        >
+          保留副本并重新同步
+        </Button>
+      )}
       {info?.detached && <Button onClick={open}>打开原会话</Button>}
       {follow?.action}
       {original && window && follow?.current?.pending && (

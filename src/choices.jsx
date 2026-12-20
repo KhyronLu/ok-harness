@@ -225,7 +225,7 @@ export function ModelTools({
 }) {
   const models = a?.models || []
   const selected = models.find((m) => m.id === value)
-  const current = selected || models.find((m) => m.id === a?.model) || models[0]
+  const current = native ? selected : selected || models.find((m) => m.id === a?.model) || models[0]
   const inherit = original && !selected
   const [menu, set] = useState(),
     [busy, wait] = useState(false)
@@ -249,10 +249,17 @@ export function ModelTools({
       .map((m) => ({ m, provider: x })),
   )
   const pick = async (m, v, provider = currentChoice) => {
+    if (native && !native.tunable && provider.id === a.id && menu.type !== 'fork') {
+      if (m.id === value && (effort || '') === v) return close()
+      return open('fork', { model: m, provider, effort: v })
+    }
     wait(true)
     try {
       if (provider.id !== a.id) await handoff(provider.id, m.id, v)
-      else await change(m.id, v)
+      else {
+        const effort = native?.tunable && a.id === 'antigravity' ? v || m.defaultEffort || '' : v
+        await change(m.id, effort)
+      }
       close()
     } finally {
       wait(false)
@@ -263,7 +270,8 @@ export function ModelTools({
   const group = !!context?.room?.group
   const tps = rate === 'whole' ? u?.wholeTps : u?.tps
   const pct = contextText(u, unit)
-  const name = native ? '原会话模型' : inherit ? '沿用 Orca 模型' : displayName(current) || '选择接续成员'
+  const name = inherit ? '沿用 Orca 模型' : displayName(current) ||
+    (native ? value || a.name + ' · 选择模型' : '选择接续成员')
   return (
     <>
       <div className={'usage-buttons' + (group ? ' group-usage' : '')}>
@@ -299,8 +307,8 @@ export function ModelTools({
             </span>
           )}
           <span className="cut">{name}</span>
-          {!native && !inherit && current?.efforts?.length > 0 && (
-            <span className="strength">{level(effort || current.defaultEffort) || 'Default'}</span>
+          {!inherit && current?.efforts?.length > 0 && (
+            <span className="strength">{level(effort || (!native && current.defaultEffort)) || 'Default'}</span>
           )}
           <ChevronDown size={14} />
         </Button>
@@ -321,7 +329,7 @@ export function ModelTools({
                 ? '模型'
                 : menu.type === 'level'
                   ? '推理强度'
-                  : '用量'
+                  : menu.type === 'fork' ? '切换到独立续写' : '用量'
           }
         >
           {menu.type === 'model' ? (
@@ -389,7 +397,7 @@ export function ModelTools({
                   {multi && <div className="model-section">{query ? '搜索结果' : focused?.name}</div>}
                   {!choices.length && <p>没有匹配的模型，请更换关键词或刷新。</p>}
                   {choices.map(({ m, provider }) => {
-                    const active = !native && provider.id === a.id && m.id === current?.id && !inherit
+                    const active = provider.id === a.id && m.id === current?.id && !inherit
                     return (
                       <Button
                         className="choice"
@@ -398,7 +406,7 @@ export function ModelTools({
                         onClick={() =>
                           m.efforts?.length ? open('level', { model: m, provider }) : pick(m, '', provider)
                         }
-                        disabled={disabled || busy || (native && provider.id === a.id)}
+                        disabled={disabled || busy}
                         aria-pressed={active}
                       >
                         {!multi && <Avatar id={provider.id} />}
@@ -414,9 +422,11 @@ export function ModelTools({
                   })}
                 </div>
               </div>
-              {multi && continuing && (
+              {(multi || native) && continuing && (
                 <p className="handoff-hint">{native
-                  ? '换成员或建群会独立续写。要调整当前模型，请在原端操作或选择独立续写。'
+                  ? native.tunable
+                    ? '在原会话使用所选模型。换成员或建群会独立续写。'
+                    : '原端控制当前模型。换模型时可选择独立续写，原记录保留。'
                   : '在这条对话中接着答。发送时共享可用历史和文本附件。'}</p>
               )}
               <div className={'pick-foot' + (multi ? ' multi-foot' : '')}>
@@ -436,6 +446,20 @@ export function ModelTools({
                   查看用量
                   <span className="spacer" />
                   <ChevronRight size={16} />
+                </Button>
+              </div>
+            </>
+          ) : menu.type === 'fork' ? (
+            <>
+              <div className="cap">
+                <Button title="返回模型" icon={ArrowLeft} onClick={() => open('model')} />
+                <span className="cut">{displayName(chosen)} {level(menu.effort)}</span>
+              </div>
+              <p>原端不支持在这里指定模型。独立续写会带上当前对话，后续消息只保存在 Harness。</p>
+              <div className="pick-foot">
+                <Button disabled={busy} onClick={close}>保留原会话</Button>
+                <Button disabled={disabled || busy} onClick={() => pick(chosen, menu.effort)}>
+                  使用此模型独立续写
                 </Button>
               </div>
             </>

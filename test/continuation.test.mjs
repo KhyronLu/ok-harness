@@ -199,3 +199,70 @@ test('CLI adapters use exact IDs and bounded project permissions, never most-rec
   await assert.rejects(run('codex', uuid, { client: 'vscode' }))
   assert.equal(calls.length, 4)
 })
+
+test('explicit CLI model and effort reach the pinned native session only', async (t) => {
+  const calls = []
+  const f = await fixture(t, 'claude', { resume: (origin) => calls.push(origin) })
+  f.s.set('claude-method', 'test')
+  const engine = {
+    project: () => f.project,
+    select: (agents, models) => {
+      assert.deepEqual(agents, ['claude-code'])
+      assert.equal(models['claude-code'], 'sonnet')
+      return models
+    },
+    reasoning: (_, model, effort) => {
+      assert.equal(model, 'sonnet')
+      assert.equal(effort, 'medium')
+      return effort
+    },
+  }
+  const service = continuations(f.s, engine, f.follow, new Set(), {
+    resume: (origin) => calls.push(origin),
+  })
+  const choice = { model: 'sonnet', effort: 'medium' }
+  const select = { ...f.request(), mode: 'original', ...choice }
+  assert.throws(() => service.choose({ ...select, through: 0 }), /状态已变化/)
+  service.choose(select)
+  assert.equal(f.mode().mode, 'original')
+  assert.deepEqual(f.mode().choice, choice)
+  await service.submit(f.request())
+  assert.deepEqual(calls[0].choice, choice)
+  assert.deepEqual(f.s.room(f.id).models, {})
+  const args = []
+  const capture = (...v) => args.push(v)
+  const adapters = { claude: capture, codex: capture, print: capture, isIdle: async () => true }
+  const cwd = f.project.path, uuid = uid()
+  for (const [source, id, native, model] of [
+    ['claude', hash('cli:' + uuid), { session: uuid, cwd }, 'sonnet'],
+    ['codex', uuid, { client: 'cli', model: 'previous' }, 'next'],
+    ['antigravity', hash('agy:antigravity-cli:' + uuid), { app: 'antigravity-cli', uuid }, 'gemini-4-neon'],
+  ]) {
+    await resumeCLI({ source, id, choice: { model, effort: 'medium' } }, native, cwd, 'hello', 'test', adapters)
+  }
+  assert.equal(args[0][0].model, 'sonnet')
+  assert.equal(args[0][0].effort, 'medium')
+  assert.equal(args[1][0].model, 'next')
+  assert.equal(args[1][0].effort, 'medium')
+  assert.equal(args[2][1][args[2][1].indexOf('--model') + 1], 'gemini-4-neon-medium')
+})
+
+test('resolving a diverged mirror preserves the previous version and rejects stale recovery', async (t) => {
+  const { id, s, messages, project, follow, request } = await fixture(t)
+  const { id: thread } = s.room(id).origin
+  const previous = s.read(id)
+  messages[1].body = '原端修改后的回答'
+  await assert.rejects(follow(project, id), /分歧/)
+  const restore = (through, body = messages) =>
+    importHistory(s, project, 'codex', thread,
+      async () => ({ title: '重新同步', messages: body, agent: 'codex' }), false, null, { id, through })
+  await assert.rejects(restore(0), /变化/)
+  await assert.rejects(restore(request().through, []), /没有可保存/)
+  assert(!s.room(id).origin.detached)
+  const fresh = await restore(request().through)
+  assert.notEqual(fresh.id, id)
+  assert.equal(s.room(id).origin.detached, true)
+  assert.deepEqual(s.read(id), previous)
+  assert.equal(s.read(fresh.id)[1].body, messages[1].body)
+  assert.equal((await importHistory(s, project, 'codex', thread)).id, fresh.id)
+})

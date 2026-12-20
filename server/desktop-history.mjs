@@ -283,6 +283,9 @@ async function claudeTranscript(path, session, root, target, cwd) {
     // A resumed desktop branch can carry ancestor records under older
     // session ids. Only follow the ancestors of this session's own leaf.
     nodes.set(o.uuid, {
+      model: valid && o.type === 'assistant' && /^claude-(opus|sonnet|haiku)[a-z0-9.-]{0,40}$/.test(o.message?.model)
+        ? o.message.model
+        : undefined,
       steps: valid && target ? claudeSteps(o) : [],
       parent: o.parentUuid || o.logicalParentUuid,
       message: message && limitText(message),
@@ -305,6 +308,7 @@ async function claudeTranscript(path, session, root, target, cwd) {
     active = new Map(),
     pending,
     activity
+  const model = chain.find((node) => node.model)?.model
   for (const node of chain.reverse()) {
     const m = node.message
     if (m) {
@@ -331,6 +335,7 @@ async function claudeTranscript(path, session, root, target, cwd) {
   }
   return {
     messages,
+    ...(model ? { model } : {}),
     ...(target ? { activity: pending ? log.read(true) : activity } : {}),
     ...(cwd ? { file: await fileVersion(path), native: verified ? { session, cwd, running } : undefined } : {}),
   }
