@@ -7,6 +7,8 @@ import { database, hash, uid } from '../server/store.mjs'
 import { rememberLocal, importHistory } from '../server/projects.mjs'
 import { historyFollower } from '../server/follow.mjs'
 import { continuations, resumeCLI } from '../server/continuation.mjs'
+import { target } from '../server/phone-bridge.mjs'
+import { readCodex } from '../server/codex-history.mjs'
 import { codeArgs } from '../server/claude-code.mjs'
 
 async function fixture(t, source = 'codex', actions = {}) {
@@ -49,6 +51,65 @@ async function fixture(t, source = 'codex', actions = {}) {
   const mode = () => service.describe(s.room(id))
   return { s, mode, id, sent, request, native, messages, project, follow, ...service }
 }
+
+test('only completed Codex connector turns identify a pair of replies, without copying tool data', async () => {
+  const project = { path: process.cwd() }
+  const turns = ['send_message_to_thread', 'create_thread'].map((name, i) => ({
+    id: String(i),
+    status: 'completed',
+    startedAt: 20 - i,
+    items: [
+      { type: 'functionCallOutput', namespace: 'codex_app', name, output: 'private test data' },
+      { type: 'agentMessage', phase: 'final_answer', text: 'example reply ' + i },
+    ],
+  }))
+  const run = (fn) =>
+    fn(async (method) => {
+      if (method === 'thread/list') return { data: [{ id: 'example', cwd: project.path, source: 'vscode' }] }
+      assert.equal(method, 'thread/turns/list')
+      return { data: turns.slice() }
+    })
+  const read = () =>
+    readCodex(
+      project,
+      'example',
+      false,
+      {
+        last: { author: 'codex', body: 'example reply 0', at: 20000 },
+      },
+      run,
+    )
+  const history = await read()
+  assert.equal(history.native.appActions, true)
+  assert.doesNotMatch(JSON.stringify(history), /private test data/)
+  turns[1].status = 'interrupted'
+  assert.equal((await read()).native.appActions, false)
+  turns[1].status = 'completed'
+  turns[1].items[0].namespace = 'other'
+  assert.equal((await read()).native.appActions, false)
+  turns.pop()
+  assert.equal((await read()).native.appActions, false)
+})
+
+test('desktop app actions without user bubbles require two distinct replies and a unique title', () => {
+  const room = { id: 'local', origin: { source: 'codex', id: 'original' } }
+  const title = 'Connector test'
+  const snap = { native: { title, appActions: true, client: 'vscode' } }
+  const replies = ['first reply', 'second reply']
+  const s = { recent: () => replies.map((body) => ({ author: 'codex', body })), rooms: () => [room] }
+  assert.deepEqual(target(s, room, snap).anchors, replies)
+  assert.throws(() => target(s, room, { native: { title, client: 'vscode' } }), /足够/)
+  assert.throws(() => target(s, room, { native: { title, client: 'cli', appActions: true } }), /足够/)
+  assert.throws(
+    () =>
+      target({ ...s, rooms: () => [{ topic: title, origin: { source: 'codex', id: 'other' } }] }, room, snap),
+    /同名/,
+  )
+  replies[1] = replies[0]
+  assert.throws(() => target(s, room, snap), /足够/)
+  replies.pop()
+  assert.throws(() => target(s, room, snap), /足够/)
+})
 
 test('default sends only to the verified window, with deduplicated delayed echoes and scoped quotes', async (t) => {
   const { s, id, mode, sent, request, native, submit, messages, follow, project } = await fixture(t)

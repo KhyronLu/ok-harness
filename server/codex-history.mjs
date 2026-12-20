@@ -180,11 +180,30 @@ export async function readCodex(project, id, archived = false, follow, run = app
         return rows
       })
       if (follow && !cursor && page.length && latest) {
+        const pair = recent.data.slice(-2)
         native = {
           title: title(t),
           turn: latest.id,
           running: latest.status === 'inProgress',
           client: t.source,
+          // The desktop connector can represent the first inputs as app actions
+          // instead of user messages. Do not import their tool payloads.
+          appActions:
+            pair.length === 2 &&
+            pair.every((turn) => {
+              const rows = visibleTurns([turn])
+              return (
+                turn.status === 'completed' &&
+                rows.length === 1 &&
+                rows[0].author === 'codex' &&
+                turn.items.some(
+                  (i) =>
+                    i.type === 'functionCallOutput' &&
+                    i.namespace === 'codex_app' &&
+                    ['create_thread', 'send_message_to_thread'].includes(i.name),
+                )
+              )
+            }),
           model: t.model,
           ended: !!latest.completedAt && ['interrupted', 'failed'].includes(latest.status),
         }

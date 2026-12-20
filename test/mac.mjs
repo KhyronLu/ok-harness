@@ -46,6 +46,16 @@ const listen = (server) => new Promise((ok) => server.listen(0, '127.0.0.1', ok)
 try {
   const matcher = join(folder, 'ModelLabelTest')
   await run('swiftc', ['-D', 'OKH_MODEL_LABEL_TEST', 'mac/PhoneBridge.swift', '-o', matcher])
+  for (const [agent, text, expected] of [
+    ['codex', '\n', ''],
+    ['codex', ' \n', ' '],
+    ['codex', '\n\n', '\n'],
+    ['codex', 'a\nb\n', 'a\nb'],
+    ['antigravity', 'a\nb\n', 'a\nb\n'],
+  ]) {
+    const input = JSON.stringify({ command: 'editorText', agent, text })
+    assert.equal(execFileSync(matcher, { input, encoding: 'utf8' }), expected)
+  }
   for (const [model, effort, text, expected] of [
     ['gemini-helium', 'xhigh', 'Select model, current: Gemini Helium Extra High. Applies to /btw and messages sent after this turn', true],
     ['gemini-helium', 'high', 'Select model, current: Gemini Helium Extra High', false],

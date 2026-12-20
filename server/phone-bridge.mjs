@@ -11,6 +11,13 @@ const errors = {
   active: '原端正在执行任务，请等当前轮次结束后再切换模型或推理强度。',
   selector: '找不到原窗口的模型选择器，请在客户端选好模型后点「跟随原端模型」。',
   picker: '原窗口模型菜单未展开，未发送。请关闭遮挡的弹层再试。',
+  anchor: '已找到同名窗口，但未匹配到最近对话内容。请把原会话滚到末尾。',
+  modelRow: '未能确认原窗口选中了指定模型。请在原端选择，再点「跟随原端模型」。',
+  option: '原窗口的模型选项暂不可操作，未发送。请在原端查看模型菜单。',
+  insert: '原窗口未接收文字，未点击发送。请在原窗口核对后手动输入。',
+  focus: '原窗口输入焦点已变化，未点击发送。请检查原端是否留下了草稿。',
+  inactive: '原客户端没有保持在前台，已停止切换模型。请关闭遮挡的窗口后再试。',
+  partial: '原窗口回显文字与待发内容不符，已停止输入。请先核对原端草稿。',
   row: '未在原端菜单中找到唯一匹配的模型，请核对账号可用的模型。',
   strength: '原端未显示所选的推理强度，请在原窗口确认后点「跟随原端模型」。',
   identity: '未能确认原客户端的签名，已停止操作。',
@@ -34,7 +41,7 @@ export async function bridge(input) {
     const p = spawn(dev ? '/usr/bin/swift' : exe, dev ? [source] : [], {
       env: cleanEnv(),
       stdio: ['pipe', 'pipe', 'ignore'],
-      timeout: input.command === 'new' ? 30000 : 16000,
+      timeout: input.command === 'new' || input.choice ? 30000 : 16000,
     })
     let out = ''
     p.stdout.on('data', (b) => (out += b))
@@ -46,7 +53,7 @@ export async function bridge(input) {
   check(
     ['ready', 'running', 'sent', 'queued', 'stopped', 'review'].includes(result),
     errors[result] || errors.uncertain,
-    input.command === 'new' && Object.hasOwn(errors, result) && !['write','uncertain'].includes(result) ? 422 : 409,
+    input.command === 'new' && Object.hasOwn(errors, result) && !['write', 'focus', 'partial', 'uncertain'].includes(result) ? 422 : 409,
   )
   return result
 }
@@ -81,8 +88,17 @@ export function target(s, r, snap) {
     }
     if (q && q.length <= 1500 && !anchors.length) anchors.push(q)
   }
+  // Only connector-originated rounds lack a user bubble. Require the exact
+  // title and both distinct final responses to be present in the same window.
+  if (!questions.length && snap.native?.appActions && snap.native?.client === 'vscode') {
+    const last = s.recent(r.id, 2)
+    const answers = last.map((m) => m.body.trim())
+    if (new Set(answers).size === 2 && last.every((m) => m.author === 'codex') &&
+        answers.every((a) => a.length >= 8 && a.length <= 1500 && !a.includes('\n')))
+      anchors.push(...answers)
+  }
   check(
-    title && anchors.some((t) => t.length >= 12),
+    title && (anchors.some((t) => t.length >= 12) || (!questions.length && anchors.length === 2)),
     '没有足够的对话内容来识别原窗口，请先在 Mac 检查。',
     409,
   )
