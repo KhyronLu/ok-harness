@@ -21,7 +21,7 @@ let desired = choice?["model"] as? String ?? ""
 let effort = choice?["effort"] as? String ?? ""
 let baseModels = Set([folded(desired), folded(desired.replacingOccurrences(of: "gemini-4-",with:"gemini-"))])
 let effortNames: [String:[String]] = [
-    "low":["low","低"], "medium":["medium","中","中等"], "high":["high","高"],
+    "low":["low","低","轻度"], "medium":["medium","中","中等"], "high":["high","高"],
     "xhigh":["xhigh","extra","extrahigh","超高","极高"], "max":["max","maximum","最大"],
     "ultra":["ultra","超级"], "persistent":["persistent","持续"], "none":["none","无"]
 ]
