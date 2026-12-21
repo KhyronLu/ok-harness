@@ -239,6 +239,7 @@ export function web(
         (r) =>
           r.active ||
           e.running.has(r.id) ||
+          (r.origin?.source === 'codex' && shared?.owns(r.origin.id)) ||
           r.queue.length ||
           r.next ||
           s.get('grok-pending:' + r.id) ||
@@ -474,6 +475,17 @@ export function web(
       check(target, '原消息不在此对话中', 404)
       return exclusive('activity:' + r.id + ':' + a.seq, () => readActivity(project, r.origin, target))
     }
+    if (op === 'codexApproval') {
+      check(local && shared, '仅限本机 Codex 桌面对话', 403)
+      const r = s.room(a.id)
+      check(original.describe(r)?.codex?.approval, '审批已失效，请查看原会话', 409)
+      const cwd = await verifyProject(s, e.project(r.project))
+      const current = s.room(a.id)
+      const info = original.describe(current)
+      check(current.state === 'open' && current.project === r.project && current.origin?.id === r.origin.id &&
+        info?.mode === 'original' && info.codex?.approval, '审批已失效，请查看原会话', 409)
+      return shared.decide(current.origin.id, cwd, a)
+    }
     if (op === 'continuation' || op === 'original') {
       check(local, '原会话操作仅限本机', 403)
       return op === 'continuation' ? original.choose(a) : original.submit(a)
@@ -654,6 +666,7 @@ export function web(
         relayOnline,
         a.id,
         phone.busy.has(a.id),
+        local && shared?.revision,
         e.partials.get(a.id)?.length,
         e.activities.get(a.id)?.revision,
         e.meters.get(a.id)?.durationMs,
@@ -740,6 +753,7 @@ export function web(
           }) => ({
             sideOf,
             group,
+            awaitingApproval: !!(local && origin?.source === 'codex' && shared?.pending?.(origin.id)),
             id,
             project,
             origin,
@@ -761,6 +775,8 @@ export function web(
     const files = ['create', 'post'].includes(op) && a.files ? await prepareFiles(a.files) : []
     if (a.id && ['post', 'model', 'handoff', 'undoHandoff', 'resume', 'round', 'pause'].includes(op))
       check(!phone.busy.has(a.id), '正在向原会话发送，请稍候', 409)
+    if (['handoff', 'close'].includes(op) && a.id && shared)
+      check(!original.describe(s.room(a.id))?.codex, '请先等待当前 Codex 任务完成或停止任务', 409)
     if (op === 'post') {
       const mode = original.describe(s.room(a.id))
       check(!mode?.followable || mode.mode !== 'original', '请先切换到独立续写，或刷新后发到原会话', 409)
@@ -887,6 +903,7 @@ export function web(
     }
   })
   server.once('listening', tasks.start)
+  server.once('close', () => shared?.close?.())
   server.once('close', phone.stop)
   server.once('close', tasks.close)
   server.once('close', () => void memory.close())

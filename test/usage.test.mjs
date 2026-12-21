@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { request } from 'node:http'
 import { database } from '../server/store.mjs'
 import { web, ticket } from '../server/web.mjs'
+import { importHistory, rememberLocal } from '../server/projects.mjs'
 import { classify, dashboard, summarize, costOf } from '../server/usage-dashboard.mjs'
 import { count, recordTurn, numbers } from '../server/usage-events.mjs'
 import { codexWindows, quotaReader } from '../server/quotas.mjs'
@@ -339,11 +340,27 @@ test('history controls bound selected context without altering the stored text o
   assert.equal(s.read(r.id).length, 50)
   await assert.rejects(read('usagePreferences', { chat: 300, group: 700 }))
 })
-test('monitoring and project discovery require pairing and deny remote clients even with a valid session', async (t) => {
+test('monitoring, discovery and Codex approvals deny remote clients even with a valid session', async (t) => {
   const { root, s } = setup(t)
+  const project = await rememberLocal(s, root)
+  const threadId = randomUUID()
+  const { id } = await importHistory(s, project, 'codex', threadId, async () => ({
+    agent: 'codex',
+    title: 'Test',
+    native: { client: 'vscode' },
+    messages: [{ author: 'me', body: 'Hello' }],
+  }))
+  const approval = { key: randomUUID(), turnId: randomUUID(), detail: 'private-command' }
   let probes = 0
   const app = web(s, resolve('dist'), {
     load: async () => ({ agents: [], projects: [] }),
+    readSnapshot: async () => assert.fail('No native call needed'),
+    shared: {
+      owns: (key) => key === threadId,
+      pending: (key) => key === threadId,
+      status: (key) => key === threadId ? { approval } : undefined,
+      decide: () => assert.fail('Remote approval'),
+    },
     measurements: {
       root,
       readLimits: async () => {
@@ -354,6 +371,7 @@ test('monitoring and project discovery require pairing and deny remote clients e
   })
   const previous = process.env.OKH_TAIL_HOST
   process.env.OKH_TAIL_HOST = 'ui.test.ts.net'
+  await app.refresh()
   await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok))
   t.after(() => {
     app.server.close()
@@ -377,9 +395,10 @@ test('monitoring and project discovery require pairing and deny remote clients e
           },
         },
         (res) => {
-          res.resume()
+          let data = ''
+          res.setEncoding('utf8').on('data', (chunk) => { data += chunk })
           res.on('end', () =>
-            ok({ status: res.statusCode, cookie: res.headers['set-cookie']?.[0].split(';')[0] }),
+            ok({ status: res.statusCode, cookie: res.headers['set-cookie']?.[0].split(';')[0], body: JSON.parse(data) }),
           )
         },
       )
@@ -391,6 +410,20 @@ test('monitoring and project discovery require pairing and deny remote clients e
   assert.equal((await post('projectSync')).status, 401)
   const auth = await post('pair', true, '', { token: ticket(s) })
   assert.equal(auth.status, 200)
+  const desktop = await post('pair', false, '', { token: ticket(s) })
+  const local = await post('state', false, desktop.cookie, { id })
+  assert.equal(local.status, 200)
+  assert.deepEqual(local.body.selected.continuation.codex.approval, approval)
+  assert(local.body.rooms.find((room) => room.id === id).awaitingApproval)
+  const remote = await post('state', true, auth.cookie, { id })
+  assert.equal(remote.status, 200)
+  assert.equal(remote.body.selected.continuation, undefined)
+  assert(!remote.body.rooms.find((room) => room.id === id).awaitingApproval)
+  assert(!JSON.stringify(remote.body).includes(approval.key))
+  assert(!JSON.stringify(remote.body).includes(approval.detail))
+  const decision = { id, key: approval.key, turn: approval.turnId, allow: true }
+  assert.equal((await post('codexApproval', false, '', decision)).status, 401)
+  assert.equal((await post('codexApproval', true, auth.cookie, decision)).status, 403)
   for (const op of [
     'projectSync',
     'importHistory',

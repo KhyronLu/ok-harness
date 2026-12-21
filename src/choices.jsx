@@ -437,7 +437,7 @@ export function ModelTools({
                 <p className="handoff-hint">{native
                   ? native.tunable
                     ? native.channel === 'appServer'
-                      ? '由 Codex 本地服务直接发送，模型和推理强度在下一条消息生效。项目只读。'
+                      ? '沿用 Codex 原会话权限。模型和推理强度在下一条消息生效，审批请求会在本机显示。'
                       : native.channel === 'window'
                       ? '发送时在原客户端切换模型，沿用窗口权限。换成员会独立续写。'
                       : '选定后通过 CLI 写回原会话，项目只读。换成员或建群会独立续写。'

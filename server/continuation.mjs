@@ -197,6 +197,7 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       followable,
       channel,
       canInterrupt: channel === 'appServer' && shared.owns(o.id),
+      codex: channel === 'appServer' && mode === 'original' ? shared.status?.(o.id, project.path) : undefined,
       tunable,
       choice: tunable ? r.nativeChoice : undefined,
       detached,
@@ -220,6 +221,7 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
         409,
       )
       check(['original', 'independent'].includes(a.mode))
+      check(!info.codex || a.mode === 'original', '请先等待当前 Codex 任务完成或停止任务', 409)
       if (a.inherit === true) {
         check(a.mode === 'original' && info.tunable && a.model === undefined)
         delete r.nativeChoice

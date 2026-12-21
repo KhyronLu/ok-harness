@@ -125,6 +125,9 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
   const source = origin.source
   const original = info?.mode === 'original'
   const direct = info?.channel === 'appServer'
+  const access = info?.codex
+  const sandbox = { readOnly: '只读', workspaceWrite: '项目读写', dangerFullAccess: '完全访问', externalSandbox: '外部沙盒' }[access?.sandbox]
+  const policy = { 'on-request': '按需审批', 'on-failure': '失败时审批', never: '不询问', untrusted: '审批不受信任的操作', granular: '自定义审批' }[access?.policy]
   const window = info?.channel === 'window'
   const target = { id: room.id, through: origin.through, expectedMember: room.members[0] }
   const open = () =>
@@ -140,6 +143,9 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
   else if (!original)
     hint = room.members[0] === 'claude-history' ? '请在下方选择接续成员' : '发送后独立保存，原会话不变'
   else if (info.needsCode) hint = '启用 Claude Code 后可发回原会话'
+  else if (access?.approval) hint = '等待你审批'
+  else if (access?.computer === 'running') hint = '正在使用 Computer Use'
+  else if (access?.computer === 'failed') hint = 'Computer Use 调用失败，请检查 Codex 的工具与系统权限'
   else if (direct && follow?.current?.pending) hint = info.canInterrupt ? '正在回复' : '原会话正在其他客户端运行，请稍后发送'
   else if (direct) hint = info.choice ? '本地服务直连 · 下条消息使用所选模型和强度' : '本地服务直连 · 跟随原端模型'
   else if (window && info.choice) hint = '发送时在原窗口切换并核对模型'
@@ -153,7 +159,7 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
             <button
               type="button"
               key={mode}
-              disabled={info.busy || !!room.active || !!room.queue.length}
+              disabled={info.busy || !!access || !!room.active || !!room.queue.length}
               aria-pressed={mode === info.mode}
               onClick={() => mode !== info.mode && act('continuation', { ...target, mode })}
             >
@@ -164,6 +170,7 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
       )}
       <small role="status" className={original && (window || direct) && status?.code ? 'window-warning' : undefined}>
         {label} · {(original && follow?.error) || hint}
+        {original && direct && ' · ' + (sandbox ? [sandbox, policy].filter(Boolean).join(' · ') : '沿用原会话权限')}
         {origin.limited ? ' · 仅显示最近记录' : ''}
       </small>
       {original && window && canInspect && status?.code === 'access' && (
@@ -232,5 +239,62 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
           </Button>
         )}
     </div>
+  )
+}
+
+// Keyed by the opaque, single-use server handle so input cannot leak to the next prompt.
+export function CodexApproval({ prompt, id, act }) {
+  const [busy, setBusy] = useState(false)
+  const [values, setValues] = useState({})
+  const fields = prompt.fields || []
+  const incomplete = fields.some(field => !Object.hasOwn(values, field.key))
+  async function submit(allow) {
+    if (busy) return
+    setBusy(true)
+    try {
+      await act('codexApproval', { id, key: prompt.key, turn: prompt.turnId, allow, values })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="codex-approval" aria-label="Codex 审批">
+      <strong role="status">{prompt.title}</strong>
+      <small dir="ltr">{prompt.directory}</small>
+      <div className="approval-body">
+        {prompt.reason && <p>{prompt.reason}</p>}
+        {prompt.detail && <pre dir="ltr">{prompt.detail}</pre>}
+        {prompt.files?.map((file, index) => (
+          <div className="approval-file" key={index} dir="ltr">
+            <b>{{ add: '新增', update: '修改', delete: '删除' }[file.action]} {file.path}</b>
+            {file.target && <div>移动到 {file.target}</div>}
+            <pre>{file.diff.split('\n').map((line, n) => (
+              <span key={n} className={line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : ''}>{line}{'\n'}</span>
+            ))}</pre>
+          </div>
+        ))}
+        {fields.map((field) => (
+          <label key={field.key}>{field.title}
+            {field.description && <small>{field.description}</small>}
+            <select disabled={busy} defaultValue="" onChange={event => {
+              const option = field.options[Number(event.target.value)]
+              setValues({ ...values, [field.key]: option.value })
+            }}>
+              <option disabled value="">请选择</option>
+              {field.options.map(({value,label}, i) =>
+                <option key={i} value={i}>{label}{label !== String(value) ? ' (' + String(value) + ')' : ''}</option>)}
+            </select>
+          </label>
+        ))}
+      </div>
+      <div className="row">
+        <small>5 分钟未处理将拒绝</small>
+        <span className="spacer" />
+        <Button disabled={busy} onClick={() => submit(false)}>拒绝</Button>
+        <Button className="primary" disabled={busy || incomplete} onClick={() => submit(true)}>
+          {prompt.label || (fields.length ? '确认选择' : '允许一次')}
+        </Button>
+      </div>
+    </section>
   )
 }

@@ -263,7 +263,7 @@ export function phones(
         check(origin.through === snap.through, '原对话已变化', 409)
         const outcome = shared && origin.source === 'codex'
           ? (await shared.submit({
-              threadId: origin.id, native: snap.native, cwd: e.project(r.project).path, command: op, text: body,
+              phone: true, threadId: origin.id, native: snap.native, cwd: e.project(r.project).path, command: op, text: body,
             })).outcome
           : await control({ ...target(s, r, snap), command: op, text: body })
         if (outcome === 'stopped') stopped.set(g.id, origin.through)

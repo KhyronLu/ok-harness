@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { WebSocketServer } from 'ws'
 import { connectCodex, sharedCodex } from '../server/codex-shared.mjs'
+import { approvals } from '../server/codex-approvals.mjs'
 import { uid } from '../server/store.mjs'
 
 const threadId = uid(),
@@ -18,16 +19,20 @@ const input = { threadId, cwd, text: 'hello', choice, native }
 const thread = { id: threadId, source: 'vscode', cwd, status: { type: 'idle' } }
 const answers = {
   'model/list': { data: [{ id: choice.model, supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }] },
-  'thread/start': { thread, cwd },
-  'thread/resume': { thread, cwd },
+  'thread/start': { thread, cwd, sandbox: { type: 'readOnly' }, approvalPolicy: 'on-request' },
+  'thread/resume': { thread, cwd, sandbox: { type: 'workspaceWrite' }, approvalPolicy: 'on-request' },
   'thread/turns/list': { data: [{ id: native.turn, status: 'completed' }] },
   'turn/start': { turn: { id: turnId, status: 'inProgress' } },
   'turn/interrupt': {},
 }
 
 function fixture(replace = {}) {
-  const calls = []
+  const calls = [],
+    replies = []
   const client = {
+    reply(id, result) {
+      replies.push({ id, result })
+    },
     async call(method, params) {
       calls.push({ method, params })
       return replace[method] || answers[method]
@@ -37,7 +42,7 @@ function fixture(replace = {}) {
     },
   }
   const service = sharedCodex(async () => client)
-  return { client, calls, service }
+  return { client, calls, service, replies }
 }
 
 test('existing connection resumes by id, checks the last turn and applies model and effort only to the new turn', async () => {
@@ -51,7 +56,8 @@ test('existing connection resumes by id, checks the last turn and applies model 
   assert.equal(calls[3].params.threadId, threadId)
   assert.equal(calls[3].params.model, choice.model)
   assert.equal(calls[3].params.effort, choice.effort)
-  assert.equal(calls[3].params.sandboxPolicy.type, 'readOnly')
+  assert(!('sandboxPolicy' in calls[3].params))
+  assert(!('approvalPolicy' in calls[3].params))
   assert.equal(result.turnId, turnId)
   assert(service.owns(threadId))
   const p = { threadId, turnId, itemId: 'visible' }
@@ -84,6 +90,11 @@ test('new threads bind the server-assigned id before submitting any text', async
     },
   })
   assert.equal(created, threadId)
+  for (const { params } of calls) {
+    for (const key of ['sandbox', 'sandboxPolicy', 'approvalPolicy', 'approvalsReviewer', 'permissions'])
+      assert(!Object.hasOwn(params, key))
+  }
+  assert.equal(service.status(threadId, cwd).sandbox, 'readOnly')
   assert.equal(calls.at(-1).params.threadId, created)
   client.close()
 })
@@ -158,3 +169,220 @@ for (const scenario of ['occupied', 'lostAck', 'wrongHome'])
     assert.equal(calls.filter((x) => x === 'turn/start').length, scenario === 'lostAck' ? 1 : 0)
     assert.equal(calls.filter((x) => x === 'initialize').length, 1)
   })
+
+test('Mac respects effective desktop sandbox and reviewer, including custom profiles, or fails closed', async () => {
+  for (const [type, approvalPolicy] of [
+    ['readOnly', 'on-request'],
+    ['workspaceWrite', 'untrusted'],
+    ['dangerFullAccess', 'never'],
+    ['externalSandbox', { granular: { sandbox_approval: true } }],
+  ]) {
+    const { service, client, calls } = fixture({
+      'thread/resume': { thread, cwd, sandbox: { type }, approvalPolicy, approvalsReviewer: 'user' },
+    })
+    await service.submit(input)
+    const access = service.status(threadId, cwd)
+    assert.equal(access.sandbox, type)
+    assert.equal(access.policy, typeof approvalPolicy === 'string' ? approvalPolicy : 'granular')
+    assert.equal(access.reviewer, 'user')
+    assert.deepEqual(calls[1].params, { threadId, excludeTurns: true })
+    assert.deepEqual(calls.at(-1).params, {
+      threadId,
+      input: [{ type: 'text', text: input.text, text_elements: [] }],
+      ...choice,
+    })
+    client.close()
+    assert.equal(service.status(threadId, cwd), undefined)
+  }
+  for (const bad of [{ approvalPolicy: undefined }, { sandbox: null }, { approvalPolicy: 'unknown' }]) {
+    const { service, calls } = fixture({ 'thread/resume': { ...answers['thread/resume'], ...bad } })
+    await assert.rejects(service.submit(input), /无法确认 Codex 当前权限/)
+    assert(!calls.some((c) => c.method === 'turn/start'))
+  }
+})
+
+test('mobile requests keep read-only and cannot surface or grant desktop approvals', async () => {
+  const { service, calls, client } = fixture()
+  await service.submit({ ...input, phone: true })
+  assert.deepEqual(calls.at(-1).params.sandboxPolicy, { type: 'readOnly', networkAccess: false })
+  assert.equal(calls.at(-1).params.approvalPolicy, 'never')
+  assert.equal(client.onRequest, undefined)
+  assert.equal(service.status(threadId, cwd), undefined)
+  assert.throws(() => service.decide(threadId, cwd, { allow: true }), /没有待处理/)
+  client.close()
+})
+
+const commandRequest = 'item/commandExecution/requestApproval'
+const fileRequest = 'item/fileChange/requestApproval'
+const elicitation = 'mcpServer/elicitation/request'
+const request = (id, method, extra = {}) => ({
+  id,
+  method,
+  params: { threadId, turnId, itemId: 'i', ...extra },
+})
+const file = {
+  id: 'i',
+  type: 'fileChange',
+  changes: [{ path: 'amount.js', kind: { type: 'update' }, diff: '-2\n+37' }],
+}
+
+test('file approval ahead of turn ACK uses the matching diff, once, in this project and turn only', async () => {
+  const { service, client, replies } = fixture()
+  const call = client.call
+  client.call = async (method, params) => {
+    if (method === 'turn/start') {
+      client.onEvent('item/started', { threadId, turnId, item: file })
+      client.onRequest(request(0, fileRequest))
+    }
+    return call(method, params)
+  }
+  await service.submit(input)
+  const { key, files } = service.status(threadId, cwd).approval
+  assert.equal(files[0].diff, file.changes[0].diff)
+  assert.equal(files[0].path, file.changes[0].path)
+  const decision = { turn: turnId, key, allow: true }
+  assert(service.pending(threadId))
+  assert.equal(service.status(threadId, 'another'), undefined)
+  assert.throws(() => service.decide(uid(), cwd, decision))
+  assert.throws(() => service.decide(threadId, 'another', decision))
+  for (const bad of [{ key: uid() }, { turn: uid() }, { allow: 1 }]) {
+    assert.throws(() => service.decide(threadId, cwd, { ...decision, ...bad }))
+  }
+  assert.deepEqual(replies, [])
+  service.decide(threadId, cwd, decision)
+  assert.throws(() => service.decide(threadId, cwd, decision))
+  assert.deepEqual(replies, [{ id: 0, result: { decision: 'accept' } }])
+  assert(!service.pending(threadId))
+  client.close()
+})
+
+test('approval queue invalidates stale events, resolves externally and never accepts unknown requests', async () => {
+  const { service, client, replies } = fixture()
+  await service.submit(input)
+  const ask = (id, extra = {}) => client.onRequest(request(id, commandRequest, { command: 'pwd', ...extra }))
+  ask('a', { threadId: uid() })
+  ask('b', { turnId: uid() })
+  ask('c', { availableDecisions: ['acceptForSession', 'cancel'] })
+  client.onRequest(request('d', fileRequest))
+  client.onRequest(request('e', 'unsupported'))
+  assert.equal(replies.length, 5)
+  assert(replies.every((r) => r.result === undefined))
+  assert(!service.pending(threadId))
+  ask(1)
+  ask(2, { itemId: 'other' })
+  const key = service.status(threadId, cwd).approval.key
+  client.onEvent('serverRequest/resolved', { threadId: uid(), requestId: 1 })
+  assert.equal(service.status(threadId, cwd).approval.key, key)
+  client.onEvent('serverRequest/resolved', { threadId, requestId: 1 })
+  assert.notEqual(service.status(threadId, cwd).approval.key, key)
+  assert.throws(() => service.decide(threadId, cwd, { turn: turnId, key, allow: true }))
+  client.onEvent('item/completed', { threadId, turnId, item: { id: 'other' } })
+  assert(!service.pending(threadId))
+  assert.equal(replies.length, 5)
+  ask(3)
+  ask(3)
+  assert(!service.pending(threadId))
+  ask(4)
+  client.close()
+  assert(!service.pending(threadId))
+  assert(!service.owns(threadId))
+})
+
+test('command, network and permission decisions are restricted to the displayed scope', async () => {
+  const { service, client, replies } = fixture()
+  await service.submit(input)
+  const decision = (allow) =>
+    service.decide(threadId, cwd, {
+      key: service.status(threadId, cwd).approval.key,
+      turn: turnId,
+      allow,
+      scope: 'session',
+      permissions: { other: true },
+    })
+  client.onRequest(request(1, commandRequest, { command: 'pwd', availableDecisions: ['accept', 'cancel'] }))
+  decision(false)
+  client.onRequest(
+    request(2, commandRequest, { command: 'example', networkApprovalContext: { host: 'local.test' } }),
+  )
+  const detail = service.status(threadId, cwd).approval.detail
+  assert.match(detail, /local.test/)
+  assert.match(detail, /example/)
+  decision(true)
+  const permissions = { fileSystem: { write: ['somewhere'] } }
+  for (const id of [3, 4]) {
+    client.onRequest(request(id, 'item/permissions/requestApproval', { permissions }))
+    decision(id === 4)
+  }
+  assert.deepEqual(
+    replies.map((r) => r.result),
+    [
+      { decision: 'cancel' },
+      { decision: 'accept' },
+      { permissions: {}, scope: 'turn' },
+      { permissions, scope: 'turn' },
+    ],
+  )
+  client.close()
+})
+
+test('Computer Use shows activity and requires explicit consent, validating the actual form options', async () => {
+  const { service, client, replies } = fixture()
+  await service.submit(input)
+  const prompt = () => service.status(threadId, cwd).approval
+  const item = { type: 'mcpToolCall', id: 'i', server: 'cua_repl', tool: 'js', arguments: { private: true } }
+  client.onEvent('item/started', { threadId, turnId, item })
+  assert.equal(service.status(threadId, cwd).computer, 'running')
+  const form = {
+    mode: 'form',
+    serverName: 'cua_repl',
+    message: 'Allow Calculator?',
+    requestedSchema: { type: 'object', properties: {} },
+  }
+  for (const extra of [
+    { mode: 'url' },
+    { serverName: 'other' },
+    { requestedSchema: { type: 'object', properties: { password: { type: 'string' } } } },
+  ]) {
+    client.onRequest(request(uid(), elicitation, { ...form, ...extra }))
+    assert(!prompt())
+  }
+  client.onRequest(request(0, elicitation, form))
+  assert.equal(prompt().reason, form.message)
+  assert(!JSON.stringify(prompt()).includes('private'))
+  assert.equal(replies.length, 3)
+  const decide = (allow, values) =>
+    service.decide(threadId, cwd, { key: prompt().key, turn: turnId, allow, values })
+  decide(true)
+  client.onRequest(request(1, elicitation, form))
+  decide(false)
+  client.onRequest(
+    request(2, elicitation, {
+      ...form,
+      requestedSchema: { type: 'object', properties: { access: { type: 'string', enum: ['once', 'deny'] } } },
+    }),
+  )
+  assert.throws(() => decide(true, { access: 'session' }))
+  decide(true, { access: 'once', other: true })
+  assert.deepEqual(
+    replies.slice(-3).map((r) => r.result),
+    [
+      { action: 'accept', content: {} },
+      { action: 'decline', content: null },
+      { action: 'accept', content: { access: 'once' } },
+    ],
+  )
+  client.onEvent('item/completed', { threadId, turnId, item: { ...item, status: 'completed' } })
+  assert.equal(service.status(threadId, cwd).computer, 'completed')
+  client.close()
+})
+
+test('expiration declines an unanswered approval and discards its handle', async () => {
+  const { client, replies } = fixture()
+  const pending = approvals(client, threadId, turnId, cwd, () => {}, 10)
+  pending.request(request(1, commandRequest, { command: 'pwd' }))
+  const key = pending.current().key
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(pending.current(), undefined)
+  assert.throws(() => pending.decide({ turn: turnId, key, allow: true }))
+  assert.deepEqual(replies, [{ id: 1, result: { decision: 'decline' } }])
+})

@@ -18,6 +18,7 @@ export function Connection({ agent, client, setClient, pending }) {
             <option value="local">在 Harness 独立新建 · CLI</option>
           )}
         </select>
+        {client && agent.shared && !pending && <small>使用 Codex 项目默认权限</small>}
         {pending && <small role="status">{pending}</small>}
       </>
     )

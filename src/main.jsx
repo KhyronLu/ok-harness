@@ -63,7 +63,7 @@ import { ConfirmAccess } from './choices'
 import './style.css'
 import './chat.css'
 import './discussion.css'
-import { Continuation, useHistoryFollow } from './follow'
+import { CodexApproval, Continuation, useHistoryFollow } from './follow'
 import { HistoryActivity, ToolActivity } from './activity'
 import { Divider } from './panes'
 import './panes.css'
@@ -522,6 +522,7 @@ function App() {
                   <input placeholder="搜索会话" value={query} onChange={(ev) => search(ev.target.value)} />
                 </div>
               )}
+              {section('等待审批', data.rooms.filter((t) => t.awaitingApproval).map(row))}
               {section('置顶', rooms.filter((t) => t.pin).map(row))}
               <ProjectTree
                 {...{ data, select, id, open, compose, run, toast, query, mergeMeetings: mergedMeetings }}
@@ -827,6 +828,10 @@ function App() {
                     who: meeting ? '会议' : agent(r.members[0]).name,
                   }}
                 />
+                {r.continuation?.codex?.approval && (
+                  <CodexApproval key={r.continuation.codex.approval.key} prompt={r.continuation.codex.approval}
+                    id={r.id} act={act} />
+                )}
                 {r.usage?.history?.partial && !r.usage.preview && !r.active && (
                   <div className="origin">
                     <small>

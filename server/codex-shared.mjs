@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import WebSocket from 'ws'
 import pkg from '../package.json' with { type: 'json' }
 import { check } from './store.mjs'
+import { approvals, computerUse } from './codex-approvals.mjs'
 
 const root = join(homedir(), '.codex')
 const unavailable = '无法连接 Codex 本地 App Server。请打开并登录支持共享服务的客户端后重试，尚未发送。'
@@ -56,6 +57,13 @@ export async function connectCodex(path = socketPath(), home = root) {
   const client = {
     call,
     close,
+    reply(id, result) {
+      if (closed) return
+      const error = result === undefined ? { code: -32601, message: 'Request unavailable' } : undefined
+      ws.send(JSON.stringify({ id, result, error }), (err) => {
+        if (err) close()
+      })
+    },
     get closed() {
       return closed
     },
@@ -89,15 +97,9 @@ export async function connectCodex(path = socketPath(), home = root) {
     try {
       const msg = JSON.parse(raw)
       if (msg.method) {
-        // Never authorize access, answer a tool request or expose unrelated events.
-        if (msg.id != null) {
-          ws.send(
-            JSON.stringify({
-              id: msg.id,
-              error: { code: -32601, message: 'Interactive access unavailable' },
-            }),
-          )
-        } else client.onEvent?.(msg.method, msg.params)
+        if (msg.id == null) client.onEvent?.(msg.method, msg.params)
+        else if (client.onRequest) client.onRequest(msg)
+        else client.reply(msg.id)
         return
       }
       const entry = requests.get(msg.id)
@@ -147,6 +149,19 @@ async function models(call) {
 
 export function sharedCodex(connect = connectCodex) {
   const active = new Map()
+  let revision = 0
+  const changedState = () => revision++
+  function status(id, cwd) {
+    const current = active.get(id)
+    if (!current || current.cwd !== cwd || !current.prompts) return
+    return { ...current.access, computer: current.computer, approval: current.prompts.current() }
+  }
+  function decide(id, cwd, decision) {
+    const current = active.get(id)
+    check(current?.prompts && current.cwd === cwd && !current.client.closed, '当前任务没有待处理的审批', 409)
+    current.prompts.decide(decision)
+    return { ok: true }
+  }
   async function open() {
     try {
       return await connect()
@@ -164,7 +179,7 @@ export function sharedCodex(connect = connectCodex) {
   }
   const list = () => read(models)
   const limits = () => read((call) => call('account/rateLimits/read', {}))
-  async function submit({ threadId, native, cwd, text, choice, onCreated, command = 'send' }) {
+  async function submit({ threadId, native, cwd, text, choice, onCreated, command = 'send', phone = false }) {
     const existing = !!threadId
     check(
       existing
@@ -198,6 +213,7 @@ export function sharedCodex(connect = connectCodex) {
           422,
         )
       }
+      // Let the desktop service choose the account/project defaults.
       const session = existing
         ? await call('thread/resume', { threadId, excludeTurns: true })
         : await call('thread/start', {
@@ -205,8 +221,6 @@ export function sharedCodex(connect = connectCodex) {
             ephemeral: false,
             historyMode: 'paginated',
             model: choice?.model,
-            sandbox: 'read-only',
-            approvalPolicy: 'never',
           })
       const t = session.thread
       check(
@@ -223,6 +237,20 @@ export function sharedCodex(connect = connectCodex) {
         422,
       )
       threadId = t.id
+      const sandbox = session.sandbox?.type
+      const policy = session.approvalPolicy
+      check(
+        ['readOnly', 'workspaceWrite', 'dangerFullAccess', 'externalSandbox'].includes(sandbox) &&
+          (['untrusted', 'on-request', 'on-failure', 'never'].includes(policy) ||
+            (policy?.granular && typeof policy.granular === 'object' && !Array.isArray(policy.granular))),
+        '无法确认 Codex 当前权限，请在原端核对后重试',
+        422,
+      )
+      const access = {
+        sandbox,
+        policy: typeof policy === 'string' ? policy : 'granular',
+        reviewer: session.approvalsReviewer,
+      }
       check(t.status?.type !== 'active', occupied, 409)
       if (existing) {
         const { data } = await call('thread/turns/list', {
@@ -239,6 +267,14 @@ export function sharedCodex(connect = connectCodex) {
           409,
         )
       } else onCreated(threadId)
+      // A request can race the turn/start ACK. Bind it only once we have
+      // the assigned turn ID, on this very connection.
+      const early = []
+      if (!phone)
+        client.onRequest = (msg) => {
+          if (early.length < 32 && msg.params?.threadId === threadId) early.push(msg)
+          else client.reply(msg.id)
+        }
       const completed = new Set()
       client.onEvent = (method, params) => {
         if (params?.threadId !== threadId) return
@@ -247,9 +283,42 @@ export function sharedCodex(connect = connectCodex) {
           if (!watching) completed.add(params.turn?.id)
           else if (current?.turnId === params.turn?.id) client.close()
         }
-        if (!watching || !current || current.turnId !== params.turnId) return
+        if (!watching) {
+          if (
+            !phone &&
+            early.length < 32 &&
+            ['item/started', 'item/completed', 'serverRequest/resolved'].includes(method)
+          )
+            early.push({ method, params })
+          return
+        }
+        if (!current || current.client !== client) return
+        current.prompts?.event(method, params)
+        if (current.turnId !== params.turnId) return
+        if (
+          params.item?.type === 'mcpToolCall' &&
+          computerUse(params.item.server) &&
+          ['item/started', 'item/completed'].includes(method)
+        ) {
+          current.computer =
+            method === 'item/started'
+              ? 'running'
+              : params.item.status === 'completed'
+                ? 'completed'
+                : 'failed'
+          changedState()
+        }
         // Only publish assistant text for this turn. Reasoning, tool payloads
         // and notifications for other threads never enter the UI.
+        // Completed commentary is already in the activity feed.
+        if (
+          method === 'item/completed' &&
+          params.item?.phase === 'commentary' &&
+          current.item === params.item.id
+        ) {
+          current.preview = ''
+          current.item = undefined
+        }
         if (method === 'item/started' && params.item?.type === 'agentMessage') {
           current.item = params.item.id
           current.preview = ''
@@ -268,18 +337,33 @@ export function sharedCodex(connect = connectCodex) {
         input: [{ type: 'text', text, text_elements: [] }],
         model: choice?.model,
         effort: choice?.effort || undefined,
-        approvalPolicy: 'never',
-        sandboxPolicy: { type: 'readOnly', networkAccess: false },
+        // Omit BOTH overrides on Mac. Rebuilding a sandbox from its legacy
+        // projection would discard named profiles and custom filesystem rules.
+        ...(phone
+          ? { approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly', networkAccess: false } }
+          : {}),
       })
       check(turn?.id, uncertain, 409)
       if (!client.closed && !completed.has(turn.id) && turn.status === 'inProgress') {
         const timer = setTimeout(client.close, 30 * 60 * 1000).unref()
-        active.set(threadId, { client, turnId: turn.id, cwd })
+        const prompts = phone ? null : approvals(client, threadId, turn.id, cwd, changedState)
+        active.set(threadId, { client, turnId: turn.id, cwd, prompts, access })
         client.onClose = () => {
           clearTimeout(timer)
+          prompts?.dispose()
           if (active.get(threadId)?.client === client) active.delete(threadId)
+          changedState()
         }
         watching = true
+        changedState()
+        if (prompts) {
+          client.onRequest = prompts.request
+          for (const msg of early) {
+            if (msg.id != null) prompts.request(msg)
+            else client.onEvent(msg.method, msg.params)
+          }
+          early.length = 0
+        }
       }
       return { outcome: 'sent', threadId, turnId: turn.id }
     } finally {
@@ -290,5 +374,20 @@ export function sharedCodex(connect = connectCodex) {
     const entry = active.get(id)
     if (entry?.turnId === turn) return entry?.preview
   }
-  return { list, limits, submit, preview, owns: (id) => active.has(id) }
+  return {
+    list,
+    limits,
+    submit,
+    preview,
+    status,
+    decide,
+    get revision() {
+      return revision
+    },
+    pending: (id) => !!active.get(id)?.prompts?.current(),
+    close: () => {
+      for (const { client } of active.values()) client.close()
+    },
+    owns: (id) => active.has(id),
+  }
 }
