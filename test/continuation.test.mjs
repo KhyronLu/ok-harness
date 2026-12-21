@@ -52,6 +52,25 @@ async function fixture(t, source = 'codex', actions = {}) {
   return { s, mode, id, sent, request, native, messages, project, follow, ...service }
 }
 
+test('Mac window check never forwards a draft, changes a model or sends', { skip: process.platform !== 'darwin' }, async (t) => {
+  for (const agent of ['codex', 'antigravity']) {
+    const calls = []
+    const f = await fixture(t, agent, { control: async (input) => {
+      calls.push(input)
+      return 'ready'
+    } })
+    const request = { ...f.request(), command: 'inspectWindow', body: undefined }
+    await assert.rejects(f.submit({ ...request, body: '禁止传给原端' }))
+    assert.deepEqual(await f.submit(request), { id: f.id, outcome: 'ready' })
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].command, 'inspectWindow')
+    assert.equal(calls[0].agent, agent)
+    assert(!('text' in calls[0]) && !('choice' in calls[0]))
+    assert(!f.mode().busy)
+    assert.equal(f.s.read(f.id).length, 2)
+  }
+})
+
 test('only completed Codex connector turns identify a pair of replies, without copying tool data', async () => {
   const project = { path: process.cwd() }
   const turns = ['send_message_to_thread', 'create_thread'].map((name, i) => ({

@@ -119,7 +119,7 @@ export function useHistoryFollow(room) {
 
 // Local delivery is explicit. Pausing the live view does not change the
 // destination of an unsent draft.
-export function Continuation({ room, label, follow, act, toast, settings }) {
+export function Continuation({ room, label, follow, act, toast, settings, canInspect, status }) {
   const { origin, continuation: info } = room
   const source = origin.source
   const original = info?.mode === 'original'
@@ -129,6 +129,8 @@ export function Continuation({ room, label, follow, act, toast, settings }) {
     act('importHistory', { project: room.project, source, thread: origin.id, archived: origin.archived })
   let hint
   if (!info) hint = '请在本机管理续写方式'
+  else if (original && window && status?.checking) hint = '正在检查原窗口，不会发送消息'
+  else if (original && window && status?.message) hint = status.message
   else if (info.busy) hint = '正在提交原会话，请勿重复发送'
   else if (info.detached) hint = '独立续写 · 原会话已保留'
   else if (origin.archived) hint = '归档记录 · 仅可独立续写'
@@ -156,10 +158,20 @@ export function Continuation({ room, label, follow, act, toast, settings }) {
           ))}
         </div>
       )}
-      <small>
+      <small role="status" className={original && window && status?.code ? 'window-warning' : undefined}>
         {label} · {(original && follow?.error) || hint}
         {origin.limited ? ' · 仅显示最近记录' : ''}
       </small>
+      {original && window && canInspect && status?.code === 'access' && (
+        <Button onClick={() => act('windowAccess')}>打开辅助功能设置</Button>
+      )}
+      {original && window && canInspect && (
+        <Button disabled={info.busy || !!status?.checking} aria-label="检查原窗口"
+          title="只检查原会话和输入框，不切换窗口、修改模型或发送消息"
+          onClick={() => act('original', { ...target, command: 'inspectWindow' })}>
+          检查原窗口
+        </Button>
+      )}
       {original && info.needsCode && <Button onClick={settings}>成员与连接</Button>}
       {original && window && info.choice && (
         <Button disabled={info.busy} aria-label="应用到原窗口" title="只切换模型与推理强度，不发送消息"

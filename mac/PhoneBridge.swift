@@ -46,12 +46,34 @@ func selection(_ label: String) -> String {
 }
 // ProseMirror can expose a terminal line break for its empty paragraph.
 // Preserve whitespace and every other character, including internal newlines.
-func editorText(_ value:String) -> String {
+func editorText(_ value:String, count: Int? = nil, placeholder: String? = nil,
+                disabledSend: Bool = false, idlePrompt: Bool = false) -> String {
     if codex {
         let content = value.hasSuffix("\n") ? String(value.dropLast()) : value
         return content.replacingOccurrences(of: "\u{00a0}", with: " ")
     }
+    // An empty Chromium contenteditable may still expose its paragraph
+    // marker. Never trim real drafts or rely on placeholder text alone.
+    if count == 0 && value == placeholder {return ""}
+    if idlePrompt && (value == "\n" || value == "\r\n") &&
+        (count == nil || count == value.utf16.count) {return ""}
+    if (count == 0 || (count == nil && disabledSend)) &&
+        ["\n", "\r\n", "\u{200b}"].contains(value) {return ""}
     return value
+}
+func normalized(_ value:String) -> String {value.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")}
+func codexPage(_ url: URL, _ pageTitle: String, _ expected: String, _ thread: String?) -> Bool {
+    guard url.scheme == "app", !expected.isEmpty else {return false}
+    // A thread-specific route takes precedence over a stale document title.
+    // Generic app URLs still require an exact title. Both need message anchors.
+    let path = url.path.split(separator:"/")
+    if let thread, let wanted = UUID(uuidString: thread),
+       let key = path.last, let actual = UUID(uuidString:String(key)) {
+        guard actual == wanted else {return false}
+        if path.count == 2 && ["local","threads"].contains(String(path[0])) {return true}
+    }
+    let label = normalized(pageTitle), topic = normalized(expected)
+    return label == topic || [" - Codex"," — Codex"," - ChatGPT"," — ChatGPT"].contains {label == topic + $0}
 }
 // Some Electron editors derive a key from the physical US layout even when
 // Unicode is supplied. Never substitute Return or any command modifier.
@@ -68,9 +90,28 @@ func printableKey(_ ch: Character) -> (CGKeyCode, CGEventFlags) {
     }
     return (0,[])
 }
+let outsideProject = ["选择项目","不在项目中工作","select project","no project","work outside a project","choose project"]
+func outsideAntigravityProject(_ url: URL, _ label: String) -> Bool {
+    guard url.host == "127.0.0.1",
+          let parts = URLComponents(url:url,resolvingAgainstBaseURL:false) else {return false}
+    let projects = (parts.queryItems ?? []).filter {$0.name == "project"}
+    if projects.isEmpty {return outsideProject.contains(label)}
+    guard projects.count == 1, projects[0].value == "outside-of-project" else {return false}
+    return outsideProject.contains(label) || label == "select project, current: no project"
+}
 #if OKH_MODEL_LABEL_TEST
+if command == "outsideProject", let url = URL(string:input["url"] as? String ?? "") {
+    print(outsideAntigravityProject(url,text.lowercased()) ? "matches":"different")
+    exit(0)
+}
 if command == "editorText" {
-    print(editorText(text),terminator:"")
+    print(editorText(text,count:input["count"] as? Int,placeholder: input["placeholder"] as? String,
+                     disabledSend:input["disabledSend"] as? Bool == true,
+                     idlePrompt:input["idlePrompt"] as? Bool == true),terminator:"")
+    exit(0)
+}
+if command == "codexPage", let url = URL(string:input["url"] as? String ?? "") {
+    print(codexPage(url,text,title,input["threadId"] as? String) ? "matches":"different")
     exit(0)
 }
 print(matchesModel(selection(text),false) ? "matches" : "different")
@@ -89,7 +130,6 @@ func attr(_ el: Element,_ key:String) -> AnyObject? {
     return value
 }
 func str(_ el: Element,_ key:String) -> String { attr(el,key) as? String ?? "" }
-func normalized(_ value:String) -> String {value.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")}
 func name(_ el:Element) -> String {
     let label = str(el,"AXTitle")
     return normalized(label.isEmpty ? str(el,"AXDescription") : label).lowercased()
@@ -137,13 +177,21 @@ var requirement: SecRequirement?
 guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: app.processIdentifier] as CFDictionary, [], &code) == errSecSuccess,
       let code, SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess,
       let requirement, SecCodeCheckValidity(code, [], requirement) == errSecSuccess else {finish("identity")}
-activated = app
-_ = app.activate(options: [])
+// Only borrow focus for a verified action. Previously even a failed lookup
+// switched Spaces twice and made Harness look as if it had relaunched.
+func activateForAction() {
+    if app.isActive {return}
+    guard command != "inspectWindow", command != "probe",
+          let previous, previous.isActive, app.activate(options: []) else {finish("inactive")}
+    activated = app
+    for _ in 0..<12 where !app.isActive {RunLoop.current.run(until: Date(timeIntervalSinceNow:0.1))}
+    guard app.isActive else {finish("inactive")}
+    RunLoop.current.run(until: Date(timeIntervalSinceNow:0.15))
+}
 let root=AXUIElementCreateApplication(app.processIdentifier)
 AXUIElementSetMessagingTimeout(root,2)
 _ = AXUIElementSetAttributeValue(root,"AXManualAccessibility" as CFString,kCFBooleanTrue)
 RunLoop.current.run(until: Date(timeIntervalSinceNow:0.5))
-for _ in 0..<8 where !app.isActive {RunLoop.current.run(until: Date(timeIntervalSinceNow:0.1))}
 let creating = command == "new"
 let draftOnly = creating && codex && input["draftOnly"] as? Bool == true
 let folder = input["folder"] as? String ?? ""
@@ -155,7 +203,6 @@ func webPages() -> [Element] {
     }
 }
 let newTitles = ["新聊天","新建聊天","新对话","新建对话","新会话","新建会话","new chat","new conversation","new thread"]
-let outsideProject = ["选择项目","不在项目中工作","select project","no project","work outside a project","choose project"]
 func composerControls(_ editor: Element) -> [Element] {
     var scope = editor
     var result = [Element]()
@@ -224,6 +271,43 @@ func nativeNewChat() -> Element? {
     }
     return options.count == 1 ? options[0] : nil
 }
+let sends=["send","send message","send prompt","send now","queue","queue message","queue follow-up","steer","发送","发送消息","加入队列","排队","排队发送","引导"]
+func antigravityCard(_ editor: Element) -> Element? {
+    var p = parent(editor)
+    for _ in 0..<10 {
+        guard let current=p else {return nil}
+        if (attr(current,"AXDOMClassList") as? [String] ?? []).contains("surface-composer-card") {return current}
+        p=parent(current)
+    }
+    return nil
+}
+func readEditor(_ editor: Element) -> String? {
+    let value = attr(editor,"AXValue") as? String
+    if codex {return value.map {editorText($0)}}
+    if value == "" {return ""}
+    let count = attr(editor,"AXNumberOfCharacters") as? Int
+    guard let value else {return count == 0 ? "" : nil}
+    let marker = ["\n", "\r\n", "\u{200b}"].contains(value)
+    guard marker, let card = antigravityCard(editor) else {
+        return editorText(value,count:count,placeholder:attr(editor,"AXPlaceholderValue") as? String)
+    }
+    let controls = find(card,"AXButton",15)
+    let submit = controls.filter { button in
+        let label = name(button)
+        return sends.contains {label == $0 || label.hasPrefix($0+" (") || label.hasPrefix($0+"（")}
+    }
+    // After Backspace Chromium can expose a single newline with a count of
+    // one. Require the empty prompt AND the voice action replacing Send.
+    let idle = submit.isEmpty && controls.contains {
+        name($0) == "start voice mode" && attr($0,"AXEnabled") as? Bool == true
+    } && find(card,"AXStaticText",15).contains {
+        let prompt = str($0,"AXValue").lowercased()
+        return prompt.hasSuffix("输入消息，@ 引用，/ 选择操作") ||
+            (prompt.contains("type a message") && prompt.contains("@") && prompt.contains("/"))
+    }
+    return editorText(value,count:count,disabledSend:submit.count == 1 &&
+        attr(submit[0],"AXEnabled") as? Bool == false,idlePrompt:idle)
+}
 if creating {
     guard !text.isEmpty else {finish("editor")}
     for _ in 0..<18 {
@@ -234,8 +318,19 @@ if creating {
     guard pages.count==1, let current = pages.first else {finish("window")}
     if draftOnly && !newPage(current) {finish("draft")}
     if !newPage(current) {
-        let currentEditors = find(current,"AXTextArea")
-        if currentEditors.contains(where:{!editorText(str($0,"AXValue")).isEmpty}) {finish("draft")}
+        func checkBeforeLeaving() {
+            for editor in find(current,"AXTextArea") {
+                guard let value = readEditor(editor) else {finish("unreadable")}
+                if !value.isEmpty {finish("draft")}
+            }
+        }
+        checkBeforeLeaving()
+        let priorURL = attr(current,"AXURL") as? URL
+        activateForAction()
+        let activePages = webPages()
+        guard let priorURL, activePages.count == 1, CFEqual(current,activePages[0]),
+              attr(current,"AXURL") as? URL == priorURL else {finish("wrong")}
+        checkBeforeLeaving()
         let links = codex ? [] : find(current,"AXLink",12).filter { link in
             guard let url = attr(link,"AXURL") as? URL, let here = attr(current,"AXURL") as? URL else {return false}
             return url.host == here.host && url.port == here.port && url.path == "/" && url.query == nil && newTitles.contains(name(link))
@@ -254,7 +349,7 @@ func currentPage(_ page:Element) -> Bool {
     if creating {return newPage(page)}
     guard let url=attr(page,"AXURL") as? URL else {return false}
     if codex {
-        return url.scheme == "app" && !title.isEmpty && normalized(str(page,"AXTitle")) == normalized(title)
+        return codexPage(url,str(page,"AXTitle"),title,input["threadId"] as? String)
     }
     return !uuid.isEmpty && url.host == "127.0.0.1" && url.path == "/c/"+uuid
 }
@@ -274,11 +369,13 @@ if codex, ["send","applyModel"].contains(command),
    let link=URL(string:"codex://threads/"+id.uuidString.lowercased()) {
     let pages = webPages()
     if pages.count == 1, let current=pages.first, !currentPage(current) {
-        guard app.isActive, find(current,"AXTextArea").allSatisfy({
-            editorText(str($0,"AXValue")).isEmpty
-        }) else {finish("draft")}
+        let currentBoxes = find(current,"AXTextArea")
+        guard currentBoxes.count == 1, let currentBox = currentBoxes.first,
+              let value = attr(currentBox,"AXValue") as? String else {finish("unreadable")}
+        guard editorText(value).isEmpty else {finish("draft")}
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = false
+        config.activates = false
         NSWorkspace.shared.open([link],withApplicationAt:url,configuration:config,completionHandler:nil)
         for _ in 0..<24 {
             RunLoop.current.run(until: Date(timeIntervalSinceNow:0.12))
@@ -303,7 +400,6 @@ let editors=find(page,"AXTextArea").filter { e in
        (creating || name(e).contains("codex") || name(e).isEmpty))
 }
 guard editors.count == 1,let box=editors.first else {finish("editor")}
-func boxText() -> String? { (attr(box,"AXValue") as? String).map(editorText) }
 func container() -> Element? {
     var p=parent(box)
     if codex {
@@ -318,16 +414,10 @@ func container() -> Element? {
         }
         return parent(box)
     }
-    for _ in 0..<10 {
-        guard let current=p else {return nil}
-        if (attr(current,"AXDOMClassList") as? [String] ?? []).contains("surface-composer-card") {return current}
-        p=parent(current)
-    }
-    return nil
+    return antigravityCard(box)
 }
 guard let area=container() else {finish("editor")}
 let stops=["stop","stop task","stop generating","stop response","cancel generation","stop generation","cancel current step","stop current turn","停止","停止生成","停止任务","停止回复"]
-let sends=["send","send message","send prompt","send now","queue","queue message","queue follow-up","steer","发送","发送消息","加入队列","排队","排队发送","引导"]
 func buttons(_ labels:[String])->[Element] {
     find(area,"AXButton",15).filter { b in
         let value=name(b)
@@ -335,8 +425,21 @@ func buttons(_ labels:[String])->[Element] {
             labels.contains {value == $0 || value.hasPrefix($0+" (") || value.hasPrefix($0+"（")}
     }
 }
+func boxText() -> String? {readEditor(box)}
+func checkComposer(_ expected: String) {
+    guard let current=container(), CFEqual(current,area), let value=boxText() else {finish("unreadable")}
+    guard value == expected else {finish("draft")}
+    guard !find(area,"AXButton",15).contains(where:{
+        let label = name($0)
+        return label.contains("remove attachment") || label.contains("移除附件")
+    }) else {finish("attachment")}
+}
 let active=buttons(stops + (codex ? [] : ["cancel"]))
 if command=="probe" {finish(active.count==1 ? "running":"ready")}
+if command=="inspectWindow" {
+    checkComposer("")
+    finish(active.isEmpty ? "ready" : "running")
+}
 func press(_ button:Element) {
     guard app.isActive, verified(page), let current=container(), CFEqual(area,current),
           find(area,"AXButton",15).contains(where:{CFEqual($0,button)}),
@@ -345,6 +448,7 @@ func press(_ button:Element) {
 }
 if command=="stop" {
     guard pending,active.count==1,let button=active.first else {finish("idle")}
+    activateForAction()
     press(button)
     for _ in 0..<20 {
         Thread.sleep(forTimeInterval:0.1)
@@ -386,7 +490,7 @@ func chooseModel() {
     func click(_ node: Element) {
         guard app.isActive else {finish("inactive")}
         guard currentPage(page) else {finish("wrong")}
-        guard boxText() == "" else {finish("draft")}
+        checkComposer("")
         guard verified(page) else {finish("anchor")}
         guard attr(node,"AXEnabled") as? Bool != false,
               AXUIElementPerformAction(node,kAXPressAction as CFString) == .success else {finish("option")}
@@ -591,7 +695,10 @@ func correctProject() -> Bool {
     }
     let controls = find(region,"AXButton",12) + find(region,"AXPopUpButton",12)
     let matches = controls.filter { e in
-        if folder.isEmpty {return outsideProject.contains(name(e))}
+        if folder.isEmpty {
+            guard let url = attr(page,"AXURL") as? URL else {return false}
+            return outsideAntigravityProject(url,name(e))
+        }
         let label = name(e)
         let path = str(e,"AXHelp")
         return (label == folder.lowercased() || path == folder) && !label.isEmpty
@@ -599,9 +706,11 @@ func correctProject() -> Bool {
     return matches.count == 1 && (folder.isEmpty || name(matches[0]) == URL(fileURLWithPath:folder).lastPathComponent.lowercased() || name(matches[0]) == folder.lowercased())
 }
 let initialText = draftOnly ? text : ""
-guard boxText() == initialText,
-      !find(area,"AXButton").contains(where:{name($0).contains("remove attachment") || name($0).contains("移除附件")}) else {finish("draft")}
-guard verified(page), boxText() == initialText else {finish("wrong")}
+checkComposer(initialText)
+if command == "applyModel" && modelReady() {finish("ready")}
+activateForAction()
+guard verified(page) else {finish("wrong")}
+checkComposer(initialText)
 if creating && codex && !correctProject() {finish("project")}
 if !draftOnly {chooseModel()}
 guard verified(page),modelReady() else {finish("model")}
@@ -613,7 +722,7 @@ Thread.sleep(forTimeInterval:0.18)
 // Changing focus can cause the editor to remount. Only use the verified,
 // still-empty editor, and never fall back to global keyboard input.
 guard verified(page) else {finish("anchor")}
-guard boxText() == initialText else {finish("draft")}
+checkComposer(initialText)
 if !draftOnly {
     _ = AXUIElementSetAttributeValue(box,kAXSelectedTextAttribute as CFString,text as CFString)
     Thread.sleep(forTimeInterval:0.24)
@@ -662,6 +771,7 @@ for _ in 0..<16 {
     guard boxText() == text,let button=actions.first else {finish("write")}
     let queued=name(button).hasPrefix("queue") || name(button).contains("队")
     guard modelReady(),correctProject() else {finish("write")}
+    checkComposer(text)
     if codex && !queued && !pending {
         // Codex can acknowledge AXPress on its arrow while leaving the
         // composer untouched. Submit once to the verified focused editor.

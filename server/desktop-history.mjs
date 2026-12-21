@@ -89,12 +89,18 @@ function workspaces(dbPath, metadata) {
       .get()
     if (!(row?.data instanceof Uint8Array)) return []
     const folders = new Set()
-    let cwd
+    let cwd, hasWorkspace = false
+    const projects = []
     for (const [n, data] of strings(row.data)) {
+      if (n === 1 || n === 7) hasWorkspace = true
+      if (n === 18) projects.push(Buffer.from(data).toString('utf8'))
       if (n === 7) cwd = uriPath(data)
       if (n === 1) for (const [k, v] of strings(data)) if (k === 1) folders.add(uriPath(v))
     }
     if (metadata) Object.assign(metadata, lastGeneration(db))
+    // A missing or malformed workspace alone is never proof of a projectless chat.
+    if (projects.includes('outside-of-project'))
+      return !hasWorkspace && projects.length === 1 ? null : []
     return cwd ? [cwd] : [...folders].filter(Boolean)
   } finally {
     db.close()
@@ -192,7 +198,12 @@ async function* antigravityRecords(project, home, want, target, follow, since) {
         if (!stat || (since && stat.birthtimeMs < since)) continue
         const metadata = {}
         const paths = workspaces(index, want ? metadata : null)
-        if (project && !paths.some((path) => samePath(path, root))) continue
+        if (paths === null) {
+          // Never expose a projectless chat in project discovery. Reopen only
+          // the exact desktop receipt previously bound to this private room.
+          if (name !== 'antigravity' || (!since && !(want === id && project?.outside === id &&
+              project.id === 'unbound:' + hash('antigravity:' + id)))) continue
+        } else if (project && (project.outside || !paths.some((path) => samePath(path, root)))) continue
         const logs = join(base, 'brain', uuid, '.system_generated', 'logs')
         for (const file of ['transcript_full.jsonl', 'transcript.jsonl']) {
           const path = join(logs, file)
@@ -223,7 +234,8 @@ async function* antigravityRecords(project, home, want, target, follow, since) {
           if (!first) continue
           if (name === 'antigravity-cli' && ownPrompt.test(first.body)) break
           if (since) {
-            if (paths.length === 1) yield { id, path: paths[0], first: first.body }
+            if (paths === null) yield { id, outside: true, first: first.body }
+            else if (paths.length === 1) yield { id, path: paths[0], first: first.body }
             break
           }
           if (!project) {
@@ -552,6 +564,6 @@ export async function desktopActivity(project, origin, target, home = homedir())
   check(false, '无法读取原会话，请刷新项目', 404)
 }
 
-export async function recentAntigravity(since) {
-  return Array.fromAsync(antigravityRecords(null, homedir(), null, null, null, since))
+export async function recentAntigravity(since, home = homedir()) {
+  return Array.fromAsync(antigravityRecords(null, home, null, null, null, since))
 }

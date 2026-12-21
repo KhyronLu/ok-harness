@@ -47,7 +47,7 @@ export async function api(op, params = {}, signal) {
     body: JSON.stringify(params),
   })
   const data = await response.json()
-  if (!response.ok) throw Object.assign(new Error(data.error), { status: response.status })
+  if (!response.ok) throw Object.assign(new Error(data.error), { status: response.status, windowCode: data.windowCode })
   return data
 }
 const marks = new Map(

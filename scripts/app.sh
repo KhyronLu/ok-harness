@@ -54,15 +54,13 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$STAGE/Icon.iconset" -o "$RES/Icon.icns"
 node_modules/.bin/esbuild server/main.mjs --platform=node --format=esm --target=node24 --bundle --outfile="$RES/server/main.mjs" --banner:js='import {createRequire} from "node:module";const require=createRequire(import.meta.url);'
-swiftc -parse-as-library -O ${OKH_SWIFT_FLAGS:-} mac/OKHarness.swift mac/PreviewTabs.swift -o "$APP/Contents/MacOS/OKHarness"
-swiftc -O mac/GrokBridge.swift -o "$APP/Contents/MacOS/GrokBridge"
-codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/GrokBridge"
-swiftc -O mac/GeminiBridge.swift -o "$APP/Contents/MacOS/GeminiBridge"
-codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/GeminiBridge"
-swiftc -O mac/PhoneBridge.swift -o "$APP/Contents/MacOS/PhoneBridge"
-codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/PhoneBridge"
-swiftc -O mac/ReadPDF.swift -o "$APP/Contents/MacOS/ReadPDF"
-codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/ReadPDF"
+min_os=$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$APP/Contents/Info.plist")
+target="$(uname -m)-apple-macosx$min_os"
+swiftc -parse-as-library -O -target "$target" ${OKH_SWIFT_FLAGS:-} mac/OKHarness.swift mac/PreviewTabs.swift -o "$APP/Contents/MacOS/OKHarness"
+for helper in GrokBridge GeminiBridge PhoneBridge ReadPDF; do
+  swiftc -O -target "$target" "mac/$helper.swift" -o "$APP/Contents/MacOS/$helper"
+  codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/$helper"
+done
 for license in vendor/agent-icons vendor/grok-bot-mcp vendor/agy-powertools node_modules/gpt-tokenizer node_modules/qrcode.react node_modules/web-push node_modules/image-size node_modules/dompurify node_modules/mdast-util-from-markdown; do
   src="$license/LICENSE"
   if [[ ! -f "$src" ]]; then src="$license/license"; fi

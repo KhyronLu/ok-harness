@@ -370,6 +370,11 @@ export function web(
       check(local && gemini, 'Gemini 仅限本机 Mac', 403)
       return exclusive('gemini', () => gemini.connect(a))
     }
+    if (op === 'windowAccess') {
+      check(local && process.platform === 'darwin', '仅限本机 Mac', 403)
+      await openDesktop('access')
+      return { ok: true }
+    }
     if (op === 'desktop') {
       check(local, '仅限本机', 403)
       return exclusive('desktop', async () => {
@@ -689,6 +694,7 @@ export function web(
         loading,
         relayOnline,
         revision: selected?.messages.length === 2000 ? null : revision,
+        macWindowChecks: local && process.platform === 'darwin',
         local,
         projects: inv.projects.map((p) =>
           process.platform === 'darwin' && protectedProject(p.path) ? { ...p, deferGit: true } : p,
@@ -866,7 +872,10 @@ export function web(
       }
       json(200, await api(op, a, session, local))
     } catch (err) {
-      json(err.status || 500, { error: err.status ? err.message : '操作失败，请检查连接或输入' })
+      json(err.status || 500, {
+        error: err.status ? err.message : '操作失败，请检查连接或输入',
+        windowCode: err.windowCode,
+      })
     }
   })
   server.once('listening', tasks.start)

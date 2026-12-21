@@ -661,6 +661,11 @@ dialog:has(.group-form, .persona-form) header {
   gap: 4px 10px;
   align-items: center;
 }
+.origin.row.continuation small.window-warning {
+  color: var(--accent);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .continuation-options {
   display: inline-flex;
   padding: 2px;

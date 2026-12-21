@@ -267,7 +267,7 @@ export function Composer({
       if (access === 'danger-full-access') choose(remembered())
     } catch (e) {
       if (noting) noteDraft.current = false
-      toast(e.message)
+      if (!e.shown) toast(e.message)
     } finally {
       lock(false)
       ref.current?.focus()

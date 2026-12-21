@@ -28,13 +28,15 @@ const errors = {
   strength: '原端未显示所选的推理强度，请在原窗口确认后点「跟随原端模型」。',
   identity: '未能确认原客户端的签名，已停止操作。',
   model: '原窗口未确认所选模型或推理强度，未发送。请在原端核对模型或选择跟随原端模型。',
-  access: windows ? '请解锁 Windows，并让 Harness 和客户端在同一用户的普通权限下运行。' : '请在 Mac 的系统设置 → 隐私与安全性 → 辅助功能中允许 OK Harness，然后再检测。',
+  access: windows ? '请解锁 Windows，并让 Harness 和客户端在同一用户的普通权限下运行。' : '原窗口控制需要辅助功能权限。请允许当前安装的 OK Harness，再检查原窗口。',
   closed: '请先在本机打开相应的原客户端。',
-  wrong: '无法确认原会话。请在本机显示该对话和最近一次提问，避免切换窗口。',
+  wrong: '未匹配到目标对话。请在原客户端打开同一会话，滚到最近一轮后再检查。',
   composer: '无法在输入框附近核对原窗口操作按钮，请在原客户端打开对话并收起侧栏。',
   editor: '找不到唯一的原会话输入框，请检查弹窗和客户端版本。',
   idle: '原窗口没有可用的停止按钮，请查看原任务状态。',
-  draft: '原窗口还有草稿，请先在原端处理。',
+  draft: '原窗口输入框有内容，已保留。请在原客户端核对后再检查。',
+  attachment: '原窗口有待发送的附件。请在原客户端处理后再检查。',
+  unreadable: '暂时读不到原窗口输入框。请在原客户端点一下输入框，再检查原窗口。',
   empty: '原窗口没有接收文字，未点击发送。请在原端输入，或选择独立续写。',
   write: '未点击发送，请检查原窗口中的草稿。',
   uncertain: '没有收到原窗口的确认。请核对进度，避免重复发送。',
@@ -60,11 +62,14 @@ export async function bridge(input) {
     p.stdin.on('error', () => {})
     p.stdin.end(JSON.stringify({ ...input, uniqueProjectName }))
   })
-  check(
-    ['ready', 'running', 'sent', 'queued', 'stopped', 'review'].includes(result),
-    errors[result] || errors.uncertain,
-    input.command === 'new' && Object.hasOwn(errors, result) && !['write', 'focus', 'partial', 'uncertain', 'unconfirmed'].includes(result) ? 422 : 409,
-  )
+  if (!['ready', 'running', 'sent', 'queued', 'stopped', 'review'].includes(result)) {
+    const windowCode = Object.hasOwn(errors, result) ? result : 'uncertain'
+    const beforeSend = !['write', 'focus', 'partial', 'uncertain', 'unconfirmed'].includes(windowCode)
+    throw Object.assign(Error(errors[windowCode]), {
+      status: input.command === 'new' && beforeSend ? 422 : 409,
+      windowCode,
+    })
+  }
   return result
 }
 

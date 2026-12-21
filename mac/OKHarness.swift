@@ -8,6 +8,9 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     private lazy var preview = PreviewTabs(parent: view, base: base)
     private let port = Int(ProcessInfo.processInfo.environment["OKH_PORT"] ?? "") ?? 43127
     private var base: String { "http://127.0.0.1:\(port)/" }
+    private let launched = Date()
+    private var loads = 0
+    private var webExits = 0
 
     static func main() {
         let app = NSApplication.shared
@@ -22,6 +25,8 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         let main = NSMenu()
         let item = menu.addItem(withTitle: "OK Harness", action: nil, keyEquivalent: "")
         item.submenu = main
+        main.addItem(withTitle: "运行状态…", action: #selector(showStatus), keyEquivalent: "").target = self
+        main.addItem(.separator())
         main.addItem(withTitle: "在浏览器打开", action: #selector(browser), keyEquivalent: "b").target = self
         main.addItem(withTitle: "重新连接", action: #selector(reconnect), keyEquivalent: "r").target = self
         main.addItem(.separator())
@@ -54,6 +59,27 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
 
     @objc func browser() { connect(external: true) }
     @objc func reconnect() { connect(external: false) }
+
+    // Only process-local counters. Never log window titles or conversation contents.
+    @objc private func showStatus() {
+        let alert = NSAlert()
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let start = DateFormatter.localizedString(from: launched, dateStyle: .medium, timeStyle: .medium)
+        alert.messageText = "OK Harness \(version) · 运行状态"
+        alert.informativeText = """
+        启动时间  \(start)
+        应用进程号  \(ProcessInfo.processInfo.processIdentifier)
+        主页面加载次数  \(loads)
+        网页进程异常退出次数  \(webExits)
+
+        窗口切换不会改变启动时间和进程号。
+        """
+        alert.beginSheetModal(for: window)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webExits += 1
+    }
 
     private func connect(external: Bool) {
         let task = Process()
@@ -119,6 +145,7 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loads += 1
         #if HARNESS_QA
         DispatchQueue.main.asyncAfter(deadline:.now()+3){
             webView.evaluateJavaScript("Array.from(document.querySelectorAll('nav button')).find(x=>x.textContent.includes('OKH跨端验收'))?.click()") { _, _ in

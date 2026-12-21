@@ -47,6 +47,37 @@ import WebKit
     private var site: WKWebView? {
         container.subviews.compactMap { $0 as? WKWebView }.first { $0 !== self.main && !$0.isHidden }
     }
+    // The test service replaces both native controls. No real client is used.
+    func rejectedSends() async throws {
+        for (agent, code) in [("codex","wrong"), ("antigravity","draft")] {
+            try await until("select-" + agent) { try await self.script("""
+            (()=>{if (document.querySelector('.timeline')?.textContent.includes('Native test for \(agent)')) return true
+              document.querySelector('.project-row button[aria-expanded=false]')?.click()
+              Array.from(document.querySelectorAll('nav button')).find(x=>x.textContent.includes('QA-\(agent)'))?.click()
+              return false})()
+            """) }
+            _ = try await script("""
+            (()=>{window.qaPage=true
+              const input=document.querySelector('.box textarea')
+              Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'draft-\(agent)')
+              input.dispatchEvent(new Event('input',{bubbles:true}))
+              return true})()
+            """)
+            try await until("ready-" + agent) { try await self.script("!!document.querySelector('.box button.send:enabled')") }
+            _ = try await script("document.querySelector('.box button.send').click();true")
+            try await until("reject-" + agent) { try await self.script("""
+              !!document.querySelector('.window-warning')?.textContent.includes('blocked-\(code)')
+            """) }
+            _ = try await script("document.querySelector('button[aria-label=检查原窗口]').click();true")
+            try await until("recheck-" + agent) { try await self.script("""
+              !!document.querySelector('small[role=status]')?.textContent.includes('已匹配原窗口')
+            """) }
+            try ensure(try await script("""
+              window.qaPage === true && document.querySelector('.box textarea').value === 'draft-\(agent)'
+              && !!document.querySelector('.box button.send:enabled')
+            """), "draft-or-page-lost-" + agent)
+        }
+    }
     func test() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let base = env["QA_BASE"], base.hasPrefix("http://127.0.0.1:"),
@@ -60,6 +91,10 @@ import WebKit
         main.configuration.userContentController.add(bridge, name:"okhPreview")
         container.addSubview(main)
         main.load(URLRequest(url:url))
+        if env["QA_BLOCK_SEND"] == "1" {
+            try await rejectedSends()
+            return
+        }
         try await until("missing-conversation") { try await self.script("""
         (()=>{if (document.querySelector('.rich a')) return true;
           Array.from(document.querySelectorAll('nav button')).find(x=>x.textContent.includes('Fixture'))?.click()

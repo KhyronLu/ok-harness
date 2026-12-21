@@ -113,6 +113,7 @@ function App() {
     [error, setError] = useState(''),
     [theme, setTheme] = useState(localStorage.theme || 'dark')
   const [retryAccess, retry] = useState('')
+  const [windowStatus, setWindowStatus] = useState(null)
   const [id, setId] = useState(localStorage.room || ''),
     [left, setLeft] = useState(!short()),
     [right, setRight] = useState(!narrow()),
@@ -174,6 +175,7 @@ function App() {
   }
   function select(next) {
     if (ref.current !== next) {
+      setWindowStatus(null)
       closeSide()
       revision.current++
       version.current = null
@@ -266,7 +268,28 @@ function App() {
   }, [choice, initial, data?.loading])
   const who = choice || initial || 'codex'
   const run = async (op, params = {}) => {
-    const v = await api(op, { id: ref.current, key: key(), ...params })
+    const roomId = params.id ?? ref.current
+    const original = op === 'original'
+    const inspecting = original && params.command === 'inspectWindow'
+    const round = { id: roomId, through: params.through }
+    if (original || op === 'continuation') setWindowStatus(inspecting ? { ...round, checking: true } : null)
+    let v
+    try {
+      v = await api(op, { id: roomId, key: key(), ...params })
+    } catch (err) {
+      if (original) {
+        // A state poll can observe the in-flight lock. Refresh after errors
+        // too, without replaying the send or resetting the composer.
+        if (ref.current === roomId) {
+          err.shown = !!err.windowCode || inspecting
+          setWindowStatus(err.shown ? { ...round, code: err.windowCode, message: err.message } : null)
+        }
+        await load()
+      }
+      throw err
+    }
+    if (inspecting && ref.current === roomId)
+      setWindowStatus({ ...round, message: v.outcome === 'running' ? '已匹配原窗口，任务正在运行' : '已匹配原窗口，输入框为空' })
     if ((op === 'create' || op === 'post') && 'access' in params)
       rememberAccess(v.id, params.access, params.expectedMember || params.members?.[0])
     if (op === 'projectSync' && params.action === 'apply') {
@@ -282,7 +305,7 @@ function App() {
     if (op === 'claudeCode' && params.action === 'off' && who === 'claude-code') setWho('')
     return v
   }
-  const act = (...args) => run(...args).catch((err) => toast(err.message))
+  const act = (...args) => run(...args).catch((err) => { if (!err.shown) toast(err.message) })
   const r = data?.selected?.id === id ? data.selected : null
   const follow = useHistoryFollow(auth === 'yes' && !data?.loading ? r : null)
   if (auth === 'no') return <Pair login={login} error={error} />
@@ -779,6 +802,8 @@ function App() {
                   </div>
                 ) : r.origin && (
                   <Continuation room={r} label={originLabel} {...{ follow, act, toast }}
+                    canInspect={data.macWindowChecks}
+                    status={windowStatus?.id === r.id && windowStatus.through === r.origin.through ? windowStatus : null}
                     settings={() => open('settings')} />
                 )}
                 <Timeline

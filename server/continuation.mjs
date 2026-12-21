@@ -245,7 +245,7 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
   async function submit(a) {
     const { id, command } = a
     check(
-      uuid.test(a.key) && ['send', 'stop', 'applyModel'].includes(command) && !a.files?.length && !a.access,
+      uuid.test(a.key) && ['send', 'stop', 'applyModel', 'inspectWindow'].includes(command) && !a.files?.length && !a.access,
       '原会话只接收文字和引用',
     )
     const receipt = 'original-action:' + hash(JSON.stringify([id, a.key]))
@@ -272,6 +272,10 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
     }
     const r = current()
     const originalChannel = describe(r).channel
+    const inspecting = command === 'inspectWindow'
+    if (inspecting)
+      check(originalChannel === 'window' && !a.body && !a.quotes?.length && process.platform === 'darwin',
+        '只支持检查本机 Mac 原窗口', 409)
     if (command === 'applyModel')
       check(originalChannel === 'window' && r.nativeChoice, '请先选择原窗口的模型', 409)
     const project = engine.project(r.project)
@@ -302,6 +306,12 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       const dest = window && target(s, now, snap)
       if (dest && origin.source === 'codex' && command !== 'stop' && uuid.test(origin.id))
         dest.threadId = origin.id
+      // A check carries no prompt or model, navigates nowhere and never reserves a send receipt.
+      if (inspecting) {
+        const outcome = await control({ ...dest, command })
+        check(['running', 'ready'].includes(outcome), '未确认原窗口', 409)
+        return { id, outcome }
+      }
       if (command === 'stop') check(window && snap.pending, '当前没有可以停止的原窗口任务', 409)
       if (!window) {
         busy.delete('native')

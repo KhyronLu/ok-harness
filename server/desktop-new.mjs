@@ -1,6 +1,8 @@
 // A desktop draft stays bound to the client that created it. Read the native
 // index for a receipt, never synthesize a second chat or resubmit a prompt.
 import { existsSync } from 'node:fs'
+import { mkdir, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 import { check, hash, line } from './store.mjs'
 import { identity, importHistory, verifyProject } from './projects.mjs'
 import { bridge } from './phone-bridge.mjs'
@@ -101,13 +103,18 @@ export function desktopNew(s, engine, clients, { control = bridge, list = recent
     for (const row of rows) {
       if (
         state.exclude.includes(row.id) ||
+        (row.outside && (source !== 'antigravity' || project || row.path || !row.first)) ||
         (folder && !samePath(row.path, folder)) ||
         (row.first && row.first.trim() !== body)
       )
         continue
       const p = project || {
         id: 'unbound:' + hash(source + ':' + row.id),
-        path: row.path,
+        // No Project has no client working directory. Give the local room
+        // its own empty directory, never the app's history or the user's home.
+        ...(row.outside
+          ? { outside: row.id, path: join(await realpath(s.folder), 'unbound-' + hash(source + ':' + row.id)) }
+          : { path: row.path }),
         folder: true,
       }
       const record = await history(p, source, row.id).catch(() => null)
@@ -164,9 +171,16 @@ export function desktopNew(s, engine, clients, { control = bridge, list = recent
         409,
       )
     } else {
-      const root = await identity(p.path)
-      check(samePath(root[0], p.path), '客户端目录已变化', 409)
-      s.set('client-root:' + p.id, { linked: p, identity: root })
+      const key = 'client-root:' + p.id
+      if (p.outside && s.get(key)) {
+        check(s.get(key).linked?.outside === thread, '客户端会话已变化', 409)
+        await verifyProject(s, p)
+      } else {
+        if (p.outside) await mkdir(p.path, { mode: 0o700 })
+        const root = await identity(p.path)
+        check(samePath(root[0], p.path), '客户端目录已变化', 409)
+        s.set(key, { linked: p, identity: root })
+      }
     }
     const { id } = await importHistory(s, p, source, thread, async () => record)
     s.set(receipt, { intent, id })

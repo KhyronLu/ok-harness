@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
-import { database } from '../server/store.mjs'
+import { database, hash, uid } from '../server/store.mjs'
 import { web, ticket } from '../server/web.mjs'
 import { geminiDesktop } from '../server/gemini.mjs'
 import { rememberLocal, importHistory } from '../server/projects.mjs'
@@ -34,10 +34,15 @@ const turn = { agent: 'codex', model: 'standard', effort: 'high', title: '离线
 const { id } = await importHistory(s, project, 'codex', 'example-codex', async () => turn)
 const alt = {
   agent: 'antigravity',
+  native: { app: 'antigravity', uuid: uid() },
   title: '重连后的冲突提示',
   messages: [{ author: 'me', body: '检查重连时的提示。' }],
 }
-await importHistory(s, project, 'antigravity', 'example-antigravity', async () => alt)
+await importHistory(s, project, 'antigravity', hash('agy:antigravity:' + alt.native.uuid), async () => alt)
+let release
+const gate = new Promise((resolve) => { release = resolve })
+const fail = (windowCode, message) => { throw Object.assign(Error(message), { status: 409, windowCode }) }
+const checks = []
 const note = (index, text) => ({ index, type: 'note', text })
 const steps = [
   note(1, '我先用两扇窗口打开同一份草稿，断网后分别编辑，再按相反顺序恢复连接。'),
@@ -79,6 +84,17 @@ const app = web(s, resolve('dist'), {
   readHistory: async () => turn,
   continuation: {
     control: async ({ command, choice, agent, title, text }) => {
+      if (command === 'inspectWindow') {
+        assert.equal(text, undefined)
+        assert.equal(choice, undefined)
+        checks.push(agent)
+        return 'ready'
+      }
+      if (agent === 'antigravity') {
+        assert.equal(command, 'send')
+        assert.equal(text, '保留未发送的内容')
+        fail('draft', '原窗口还有草稿')
+      }
       assert.equal(agent, 'codex')
       assert.equal(title, turn.title)
       if (command === 'applyModel') {
@@ -86,7 +102,12 @@ const app = web(s, resolve('dist'), {
         assert.equal(text, '')
         return 'ready'
       }
-      if (text === '原窗口有草稿') throw Object.assign(Error('原窗口已有草稿'), { status: 409 })
+      if (text === '原窗口有草稿') fail('draft', '原窗口已有草稿')
+      if (text === '会话不匹配') {
+        await gate
+        fail('wrong', '未匹配到目标对话')
+      }
+      if (text === '未授权') fail('access', '缺少辅助功能权限')
       deliveries.push(text)
       messages.push({ author: 'me', body: text }, { author: 'codex', body: '原窗口确认了第二版。' })
       return 'sent'
@@ -184,9 +205,39 @@ try {
   const click = (name) => button(name).click()
   const draft = page.locator('.box textarea')
   await page.setViewportSize({ width: 1440, height: 900 })
+  const start = await page.evaluate(() => performance.timeOrigin)
+  const status = page.locator('small[role=status]')
+  await draft.fill('保留未发送的内容')
+  await draft.press('Enter')
+  await status.filter({ hasText: '原窗口还有草稿' }).waitFor()
+  if (process.platform === 'darwin') {
+    await click('检查原窗口')
+    await status.filter({ hasText: '已匹配原窗口' }).waitFor()
+  }
+  assert.equal(await draft.inputValue(), '保留未发送的内容')
   await click(turn.title)
   await output.getByText('两份草稿均已保留。').waitFor()
   assert.equal(await button('原会话').getAttribute('aria-pressed'), 'true')
+  await draft.fill('会话不匹配')
+  await draft.press('Enter')
+  // Let a real poll observe the busy state before the native call fails.
+  await status.filter({ hasText: '正在提交原会话' }).waitFor()
+  release()
+  await status.filter({ hasText: '未匹配到目标对话' }).waitFor()
+  await page.locator('.continuation-options button:enabled').first().waitFor()
+  assert.equal(await draft.inputValue(), '会话不匹配')
+  await draft.fill('未授权')
+  await draft.press('Enter')
+  await status.filter({ hasText: '缺少辅助功能权限' }).waitFor()
+  if (process.platform === 'darwin') {
+    await button('打开辅助功能设置').waitFor()
+    await click('检查原窗口')
+    await status.filter({ hasText: '已匹配原窗口' }).waitFor()
+    assert.deepEqual(checks, ['antigravity', 'codex'])
+  } else assert.equal(await button('检查原窗口').count(), 0)
+  assert.equal(await draft.inputValue(), '未授权')
+  assert.equal(await page.evaluate(() => performance.timeOrigin), start)
+  assert.deepEqual(deliveries, [])
   await draft.fill('原窗口有草稿')
   await draft.press('Enter')
   await page.getByText('原窗口已有草稿').waitFor()

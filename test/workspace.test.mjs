@@ -21,7 +21,8 @@ import { database } from '../server/store.mjs'
 import { rememberLocal, importHistory, syncHistory } from '../server/projects.mjs'
 import { historyFollower } from '../server/follow.mjs'
 import { readCodex } from '../server/codex-history.mjs'
-import { desktopIndex, listDesktop, readDesktop, desktopActivity } from '../server/desktop-history.mjs'
+import { desktopIndex, listDesktop, readDesktop, desktopActivity, recentAntigravity } from '../server/desktop-history.mjs'
+import { desktopNew } from '../server/desktop-new.mjs'
 import { branches, switchBranch } from '../server/branches.mjs'
 import { projectPreview } from '../server/preview.mjs'
 import { engine } from '../server/engine.mjs'
@@ -357,6 +358,40 @@ test('branch switching blocks dirty, occupied, stale, busy and unconfirmed chang
   assert.equal((await switchBranch(s, p, args)).current, 'feature/a')
   assert.equal(git('branch', '--show-current'), 'feature/a')
   assert(!existsSync(join(root, 'ran-hook')))
+})
+
+test('Antigravity No Project recovers one desktop receipt without a workspace and stays isolated', async (t) => {
+  const { s, home, p } = await setup(t)
+  const folder = make(home, '.gemini', 'antigravity', 'conversations')
+  const outside = Buffer.concat([Buffer.from([146, 1, 18]), Buffer.from('outside-of-project')])
+  const source = 'antigravity', body = 'Desktop receipt', key = randomUUID()
+  const list = (_, since) => recentAntigravity(since, home)
+  const history = (project, _, id) => readDesktop(source, project, id, false, home, true)
+  let clicks = 0
+  const start = desktopNew(s, {}, [source], {
+    control: async () => { clicks++; return 'sent' }, list, history,
+  })
+  assert.equal((await start({ source, body, key })).waiting, true)
+  const uuid = randomUUID()
+  const db = new DatabaseSync(join(folder, uuid + '.db'))
+  t.after(() => db.close())
+  db.exec('CREATE TABLE trajectory_metadata_blob(data blob)')
+  db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?)').run(outside)
+  const path = join(make(home, '.gemini', source, 'brain', uuid, '.system_generated', 'logs'), 'transcript.jsonl')
+  lines(path, [{ source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: body }])
+  const { id } = await start({ source, body, key, checkOnly: true })
+  assert.equal(clicks, 1)
+  const room = s.room(id)
+  const project = s.get('client-root:' + room.project).linked
+  assert.equal(project.outside, room.origin.id)
+  assert.equal((await history(project, source, room.origin.id)).native.uuid, uuid)
+  assert.equal((await desktopIndex(source, false, home)).rows.length, 0)
+  await assert.rejects(history(p, source, room.origin.id))
+  await assert.rejects(history({ ...project, outside: randomUUID() }, source, room.origin.id))
+  for (const data of [field(2, 'unknown'), Buffer.concat([outside, field(7, pathToFileURL(p.path).href)]), field(7, pathToFileURL(p.path).href)]) {
+    db.prepare('UPDATE trajectory_metadata_blob SET data=?').run(data)
+    await assert.rejects(history(project, source, room.origin.id))
+  }
 })
 
 test('live Antigravity observes appends, partial writes and calls following intermediate replies', async (t) => {
