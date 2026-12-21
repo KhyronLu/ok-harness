@@ -5,7 +5,7 @@ import { phones } from './phone.mjs'
 import { historyFollower, nativeSnapshot } from './follow.mjs'
 import { installedClients, desktopNew, observedModels } from './desktop-new.mjs'
 import { cachedCodexModels } from './codex-desktop.mjs'
-import { desktopActivity } from './desktop-history.mjs'
+import { antigravityModels, desktopActivity } from './desktop-history.mjs'
 import { codexActivity } from './codex-history.mjs'
 import { localMemory, memoryInstalled } from './memory.mjs'
 import { powerInstalled } from './powertools.mjs'
@@ -119,15 +119,28 @@ export function web(
   }
   // CLI login status is used only by the settings panel. A desktop
   // conversation should not start a CLI just to populate a hidden panel.
-  const deferLogin = !windows && !!accounts
+  let deferLogin = !windows && !!accounts
   const refresh = async (checkLogin = false) => {
+    const nativeWindows = windows && load === orca.inventory
+    if (nativeWindows) {
+      // A closed client must not silently turn an existing desktop draft into a CLI send.
+      for (const id of await installedClients()) if (!clients.includes(id)) clients.push(id)
+      deferLogin = !!accounts && clients.length > 0
+    }
     const [data, status, geminiState, loginState] = await Promise.all([
-      load(), probe(), gemini?.availability(), deferLogin && !checkLogin ? inv.loginState : accounts?.list(),
+      nativeWindows ? load({ desktopClients: clients }) : load(), probe(), gemini?.availability(), deferLogin && !checkLogin ? inv.loginState : accounts?.list(),
     ])
     if (clients.includes('codex') && load === orca.inventory) {
       const a = data.agents.find((item) => item.id === 'codex')
       if (a && !a.models?.length) {
         a.models = cachedCodexModels()
+        a.observed = true
+      }
+    }
+    if (nativeWindows && clients.includes('antigravity')) {
+      const a = data.agents.find((item) => item.id === 'antigravity')
+      if (a) {
+        a.models = observedModels([...(await antigravityModels()), ...s.rooms()], a.id)
         a.observed = true
       }
     }

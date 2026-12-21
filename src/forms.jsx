@@ -797,6 +797,12 @@ export function Forms({
                 刷新
               </Button>
             </div>
+            {data.local && data.windows && (
+              <div className="orca-connection">
+                <b>Codex 和 Antigravity 原窗口</b>
+                <small>打开并登录桌面客户端后点「刷新」。保持目标对话可见、输入框空白，选好模型和推理强度后可先点「应用到原窗口」。无法核对时会停止，不会改用 CLI 发送。</small>
+              </div>
+            )}
             {data.local && data.orcaInstalled === false && (
               <div className="orca-connection">
                 <b>本机直连</b>
@@ -983,7 +989,7 @@ export function Forms({
                     {a.id === 'grok' ? ' · MCP' : ''}
                   </span>
                   <small>
-                    {a.disabled
+                    {a.client ? '桌面客户端 · 原窗口' : a.disabled
                       ? a.installed === false
                         ? '未找到 CLI'
                         : '未接入'

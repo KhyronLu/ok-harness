@@ -8,7 +8,7 @@ import { rememberLocal, verifyProject } from '../server/projects.mjs'
 import { desktopNew, observedModels } from '../server/desktop-new.mjs'
 
 async function fixture(t, source, projectless = false) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'okh-receipt-')))
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'okh-receipt-')))
   const s = database(dir)
   t.after(() => {
     s.db.close()

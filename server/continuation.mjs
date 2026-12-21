@@ -7,7 +7,7 @@ import { check, hash, line } from './store.mjs'
 import { mirror, verifyProject } from './projects.mjs'
 import { bridge, target } from './phone-bridge.mjs'
 import { readQuotes, quotedRequest } from './quotes.mjs'
-import { windows, pathKey, samePath } from './windows.mjs'
+import { pathKey, samePath } from './windows.mjs'
 import { command, cleanEnv } from './runtime.mjs'
 import { claudeCode } from './claude-code.mjs'
 import { codexChat } from './codex.mjs'
@@ -74,10 +74,9 @@ export async function resumeCLI(
   const signal = AbortSignal.timeout(600000)
   const invalid = '无法确认原会话，请刷新后再试'
   if (source === 'codex') {
-    const desktop = ['vscode', 'appServer'].includes(native?.client)
     check(
       uuid.test(id) && !native?.running &&
-        (native?.client === 'cli' || (desktop && windows && native.turn)),
+        native?.client === 'cli',
       invalid, 409,
     )
     await codex({
@@ -189,12 +188,12 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
     const followable = linked && !!o.id && !!follow && sources.includes(o.source)
     const channel = orca
       ? 'orca'
-      : ['claude', 'dsh'].includes(o.source) || o.client === 'cli' || (o.source === 'codex' && windows)
+      : ['claude', 'dsh'].includes(o.source) || o.client === 'cli'
         ? 'cli'
         : 'window'
     const available = orca
       ? linked && !project.localOnly && r.sessions[r.members[0]] === o.id
-      : followable && !(windows && channel === 'window') && r.members[0] === (o.source === 'claude' ? 'claude-history' : o.source)
+      : followable && r.members[0] === (o.source === 'claude' ? 'claude-history' : o.source)
     const mode = available && !r.independent ? 'original' : 'independent'
     const tunable = ['codex', 'antigravity', 'claude'].includes(o.source)
     return {

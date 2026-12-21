@@ -1,3 +1,5 @@
+import { windowsControl } from './windows-client.mjs'
+import { windows } from './windows.mjs'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -7,6 +9,7 @@ import { uniqueCodexFolder } from './codex-desktop.mjs'
 import { presentMessage } from './imported.mjs'
 
 const errors = {
+  bridge: '未找到 Windows 窗口组件，请使用完整便携包，或先构建 Windows 桌面版。',
   newPage: '客户端尚未进入可验证的新对话，未输入文字。',
   project: '客户端当前项目与所选项目未匹配。请核对项目，未输入文字。',
   new: '未找到唯一的新对话按钮，请在客户端打开空白对话后重试',
@@ -25,12 +28,12 @@ const errors = {
   strength: '原端未显示所选的推理强度，请在原窗口确认后点「跟随原端模型」。',
   identity: '未能确认原客户端的签名，已停止操作。',
   model: '原窗口未确认所选模型或推理强度，未发送。请在原端核对模型或选择跟随原端模型。',
-  access: '请在 Mac 的系统设置 → 隐私与安全性 → 辅助功能中允许 OK Harness，然后再检测。',
-  closed: '请先在 Mac 打开相应的原客户端。',
-  wrong: '无法确认原会话。请在 Mac 显示该对话和最近一次提问，避免切换窗口。',
+  access: windows ? '请解锁 Windows，并让 Harness 和客户端在同一用户的普通权限下运行。' : '请在 Mac 的系统设置 → 隐私与安全性 → 辅助功能中允许 OK Harness，然后再检测。',
+  closed: '请先在本机打开相应的原客户端。',
+  wrong: '无法确认原会话。请在本机显示该对话和最近一次提问，避免切换窗口。',
   editor: '找不到唯一的原会话输入框，请检查弹窗和客户端版本。',
   idle: '原窗口没有可用的停止按钮，请查看原任务状态。',
-  draft: '原窗口还有草稿，请先在 Mac 处理。',
+  draft: '原窗口还有草稿，请先在原端处理。',
   empty: '原窗口没有接收文字，未点击发送。请在原端输入，或选择独立续写。',
   write: '未点击发送，请检查原窗口中的草稿。',
   uncertain: '没有收到原窗口的确认。请核对进度，避免重复发送。',
@@ -39,9 +42,11 @@ const errors = {
 const source = fileURLToPath(new URL('../mac/PhoneBridge.swift', import.meta.url))
 const exe = fileURLToPath(new URL('../../MacOS/PhoneBridge', import.meta.url))
 export async function bridge(input) {
-  check(process.platform === 'darwin', '原窗口操作目前需要 macOS')
+  check(windows || process.platform === 'darwin', '此系统暂不支持原窗口操作')
+  const uniqueProjectName = input.command === 'new' && input.agent === 'codex' && !!input.folder &&
+    uniqueCodexFolder(input.folder)
   const dev = existsSync(source)
-  const result = await new Promise((resolve) => {
+  const result = windows ? await windowsControl({ ...input, uniqueProjectName }) : await new Promise((resolve) => {
     const p = spawn(dev ? '/usr/bin/swift' : exe, dev ? [source] : [], {
       env: cleanEnv(),
       stdio: ['pipe', 'pipe', 'ignore'],
@@ -52,8 +57,6 @@ export async function bridge(input) {
     p.on('error', () => resolve('closed'))
     p.on('close', (code) => resolve(code === 0 ? out.trim() : 'uncertain'))
     p.stdin.on('error', () => {})
-    const uniqueProjectName = input.command === 'new' && input.agent === 'codex' && !!input.folder &&
-      uniqueCodexFolder(input.folder)
     p.stdin.end(JSON.stringify({ ...input, uniqueProjectName }))
   })
   check(
@@ -75,7 +78,15 @@ export function target(s, r, snap) {
       '此记录不对应可操作的 Antigravity 桌面窗口',
       409,
     )
-    return { agent, uuid, pending: snap.pending }
+    if (!windows) return { agent, uuid, pending: snap.pending }
+    // Some Windows clients do not expose the document URL through UIA.
+    // Require a pair of visible, distinct user/assistant messages in that case.
+    const recent = s.recent(r.id, 40).reverse()
+    const anchors = ['me', agent].map((author) => {
+      const last = recent.find((m) => m.author === author)
+      return last && presentMessage(r, last).body.trim().split('\n').find((t) => t.trim().length >= 12 && t.length <= 1500)
+    }).filter(Boolean)
+    return { agent, uuid, anchors, pending: snap.pending }
   }
   const questions = s
     .recent(r.id, 40)
@@ -105,7 +116,7 @@ export function target(s, r, snap) {
   }
   check(
     title && (anchors.some((t) => t.length >= 12) || (!questions.length && anchors.length === 2)),
-    '没有足够的对话内容来识别原窗口，请先在 Mac 检查。',
+    '没有足够的对话内容来识别原窗口，请先在原端检查。',
     409,
   )
   check(

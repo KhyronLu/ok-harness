@@ -4,12 +4,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { windows, localPath, pathKey, samePath } from './windows.mjs'
 import { check } from './store.mjs'
 
 const root = join(homedir(), '.codex')
 function file(dir, name) {
   const path = join(dir, name)
-  check(realpathSync(path) === path && statSync(path).isFile(), 'Codex 记录路径异常')
+  check(samePath(realpathSync.native(path), path) && statSync(path).isFile(), 'Codex 记录路径异常')
   return path
 }
 function reader(dir, name) {
@@ -38,7 +39,42 @@ export function cachedCodexModels(dir = root) {
 const columns = `id, cwd, name, substr(title,1,300) as preview, source, model, reasoning_effort as reasoningEffort,
   created_at as createdAt, updated_at as updatedAt, history_mode as historyMode`
 const visible = `attached_thread_parent_id is null
-  and archived=0 and coalesce(model,'') not like '%claude%' and coalesce(model,'') not like '%anthropic%'`
+  and archived=? and coalesce(model,'') not like '%claude%' and coalesce(model,'') not like '%anthropic%'`
+// SQLite's NOCASE does not cover drive prefixes, separators or non-ASCII folders.
+function workspace(db, project) {
+  if (!windows) return ['cwd=?', project.path]
+  check(pathKey(project.path), '无法核对项目')
+  db.function('okh_path', { deterministic: true }, (path) => pathKey(path))
+  return ['okh_path(cwd)=?', pathKey(project.path)]
+}
+
+export function desktopIndexAvailable(dir = root) {
+  try {
+    return !!file(dir, 'state_5.sqlite')
+  } catch {
+    return false
+  }
+}
+
+export function desktopCodexIndex(archives, dir = root, includeCLI = false) {
+  const db = reader(dir, 'state_5.sqlite')
+  try {
+    const predicate = includeCLI ? "source in ('vscode','appServer','cli')" : "source in ('vscode','appServer') and history_mode='paginated'"
+    const rows = db.prepare(`select id, cwd, archived from threads where ${predicate}
+      and attached_thread_parent_id is null and archived<=? and coalesce(model,'') not like '%claude%'
+      and coalesce(model,'') not like '%anthropic%' order by updated_at desc limit 30001`).all(archives ? 1 : 0)
+    return {
+      rows: rows.slice(0, 30000).flatMap(({ cwd, id, archived }) => {
+        const path = localPath(cwd)
+        return path ? [{ path, id, archived: !!archived, source: 'codex' }] : []
+      }),
+      partial: rows.length > 30000,
+    }
+  } finally {
+    db.close()
+  }
+}
+
 const eligible = `source in ('vscode','appServer') and ${visible}`
 
 export function recentCodex(since, dir = root) {
@@ -49,14 +85,15 @@ export function recentCodex(since, dir = root) {
         `select id, cwd as path from threads where ${eligible}
         and created_at >= ? order by created_at desc limit 20`,
       )
-      .all(Math.floor(since / 1000))
+      .all(0, Math.floor(since / 1000))
+      .flatMap(({ id, path }) => localPath(path) ? [{ id, path: localPath(path) }] : [])
   } finally {
     db.close()
   }
 }
 // Listing may also show CLI and legacy conversations when their reader is
 // installed. The stricter desktop-only predicate still governs every write.
-export function desktopThreads(project, cursor, dir = root, includeLegacy = false) {
+export function desktopThreads(project, cursor, dir = root, includeLegacy = false, archived = false) {
   const db = reader(dir, 'state_5.sqlite')
   try {
     const offset = Number(cursor || 0)
@@ -64,12 +101,13 @@ export function desktopThreads(project, cursor, dir = root, includeLegacy = fals
     const filter = includeLegacy
       ? `source in ('vscode','appServer','cli') and ${visible}`
       : `${eligible} and history_mode='paginated'`
+    const [condition, key] = workspace(db, project)
     const data = db
       .prepare(
         `select ${columns} from threads where ${filter}
-      and cwd=? order by updated_at desc, id desc limit 61 offset ?`,
+      and ${condition} order by updated_at desc, id desc limit 61 offset ?`,
       )
-      .all(project.path, offset)
+      .all(archived ? 1 : 0, key, offset)
     return { data: data.slice(0, 60), nextCursor: data.length > 60 ? String(offset + 60) : undefined }
   } finally {
     db.close()
@@ -78,13 +116,14 @@ export function desktopThreads(project, cursor, dir = root, includeLegacy = fals
 
 // Present just the two read operations used by the shared history decoder.
 // The thread, workspace and turn bounds are checked before reading any text.
-export function desktopReader(project, id, dir = root) {
+export function desktopReader(project, id, dir = root, archived = false) {
   const db = reader(dir, 'state_5.sqlite')
   let thread
   try {
+    const [condition, key] = workspace(db, project)
     thread = db
-      .prepare(`select ${columns} from threads where ${eligible} and id=? and cwd=?`)
-      .get(id, project.path)
+      .prepare(`select ${columns} from threads where ${eligible} and id=? and ${condition}`)
+      .get(archived ? 1 : 0, id, key)
   } finally {
     db.close()
   }
@@ -143,7 +182,7 @@ export function uniqueCodexFolder(path, dir = root) {
         .prepare("select distinct cwd from threads where source in ('vscode','appServer')")
         .all()
         .filter((row) => row.cwd && basename(row.cwd).toLowerCase() === label)
-      return matches.length === 1 && matches[0].cwd === path
+      return matches.length === 1 && samePath(matches[0].cwd, path)
     } finally {
       db.close()
     }

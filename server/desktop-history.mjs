@@ -150,6 +150,32 @@ function agySteps(log, row) {
       log.tool(null, kind, 'unknown', { command: c.args?.CommandLine, path: c.args?.Path })
   }
 }
+// Only read the latest public generation metadata, never the conversation text.
+export async function antigravityModels(home = homedir()) {
+  const base = join(home, '.gemini', 'antigravity', 'conversations')
+  const records = []
+  for (const item of await dir(base)) {
+    if (!item.isFile() || !agyDB.test(item.name)) continue
+    const path = join(base, item.name)
+    const info = await regular(path)
+    if (info) records.push({ path, at: info.mtimeMs })
+  }
+  const found = []
+  for (const { path } of records.sort((a,b) => b.at - a.at).slice(0, 48)) {
+    try {
+      const db = new DatabaseSync(path, { readOnly: true, timeout: 50 })
+      try {
+        db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
+        const latest = lastGeneration(db)
+        if (latest) found.push({ origin: { source: 'antigravity', ...latest } })
+      } finally {
+        db.close()
+      }
+    } catch { /* One unavailable conversation does not hide other models. */ }
+  }
+  return found
+}
+
 async function* antigravityRecords(project, home, want, target, follow, since) {
   const root = canonical(project?.path)
   for (const name of ['antigravity', 'antigravity-cli']) {

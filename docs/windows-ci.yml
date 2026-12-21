@@ -46,6 +46,10 @@ jobs:
         run: >-
           node --test test/windows-runtime.test.mjs test/standalone.test.mjs
           test/official-login.test.mjs test/context.test.mjs
+          test/codex-desktop.test.mjs test/continuation.test.mjs test/desktop-new.test.mjs
+      - name: Test native window controls on an isolated local form
+        timeout-minutes: 3
+        run: dotnet run --project test/windows-ui/WindowTest.csproj -c Release
       - run: npm run package:windows
       - name: Skip, reopen, and import local projects in Chrome
         if: matrix.arch == 'x64'

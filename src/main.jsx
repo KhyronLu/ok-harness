@@ -682,7 +682,7 @@ function App() {
                   <Avatar id="codex" />
                   <h3>连接第一个 Agent</h3>
                   <p>
-                    在本机安装并登录 Codex、Antigravity 或 DeepSeek Harness 的 CLI，再重新检测。Claude Code
+                    打开并登录 Codex 或 Antigravity 桌面客户端，再重新检测。也可以安装官方 CLI。Claude Code
                     可以在设置中启用。{data.gemini && '只用 Gemini 时，连接 Mac 客户端即可。'}
                   </p>
                   <div>

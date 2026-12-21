@@ -74,6 +74,7 @@ export async function inventory({
   callNative = orca,
   discover = answer,
   listCodex = codexModels,
+  desktopClients = [],
 } = {}) {
   const orcaInstalled = has('orca')
   const tools = new Set(base.filter((id) => has(id)))
@@ -89,14 +90,14 @@ export async function inventory({
             callNative('bot', 'list'),
             callNative('worktree', 'list'),
             callNative('repo', 'list'),
-            ...base.map((id) => callNative('agent', 'models', '--agent', id)),
+            ...base.map((id) => desktopClients.includes(id) ? Promise.resolve(null) : callNative('agent', 'models', '--agent', id)),
           ].map((p) => p.catch(() => null)),
         )
   const projects = projectsFrom(w, p)
   const [directModels, codex, antigravity] = await Promise.all([
     direct,
-    models[0]?.models?.length || !tools.has('codex') ? null : listCodex().catch(() => []),
-    models[1]?.models?.length || !tools.has('antigravity')
+    desktopClients.includes('codex') || models[0]?.models?.length || !tools.has('codex') ? null : listCodex().catch(() => []),
+    desktopClients.includes('antigravity') || models[1]?.models?.length || !tools.has('antigravity')
       ? null
       : discover('antigravity', '', null, AbortSignal.timeout(15000), undefined, true).catch(() => []),
   ])

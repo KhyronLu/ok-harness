@@ -22,6 +22,8 @@ namespace OKHarness
         [STAThread]
         private static int Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--window-control")
+                return Task.Run(() => WindowHost.Run()).GetAwaiter().GetResult();
             bool check = args.Length == 1 && args[0] == "--check";
             try
             {

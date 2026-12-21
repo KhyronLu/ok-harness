@@ -151,6 +151,11 @@ async function smoke(root, temp) {
     }
   }
   await run(exe, ['--check'])
+  // Exercise the actual packaged pipe and JSON decoder, without contacting
+  // any real client on this computer or making a network request.
+  const invalid = execute(exe, ['--window-control'], { env, cwd: temp, timeout: 10000, windowsHide: true })
+  invalid.child.stdin.end(JSON.stringify({ command: 'send', agent: 'unsupported', text: '拒绝' }))
+  assert.equal((await invalid).stdout.trim(), 'identity')
   assert.equal(await run(node, ['-p', 'process.arch']), process.arch)
   for (const first of [true, false]) {
     try {

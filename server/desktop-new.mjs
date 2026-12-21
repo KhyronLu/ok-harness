@@ -7,13 +7,14 @@ import { bridge } from './phone-bridge.mjs'
 import { recentCodex } from './codex-desktop.mjs'
 import { readCodexDesktop } from './codex-history.mjs'
 import { recentAntigravity, readDesktop } from './desktop-history.mjs'
-import { samePath } from './windows.mjs'
+import { windowsClients } from './windows-client.mjs'
+import { windows, samePath } from './windows.mjs'
 
 const paths = {
   codex: ['/Applications/ChatGPT.app', '/Applications/Codex.app'],
   antigravity: ['/Applications/Antigravity.app'],
 }
-export const installedClients = () =>
+export const installedClients = () => windows ? windowsClients() :
   Object.keys(paths).filter((id) => paths[id].some((p) => existsSync(p + '/Contents/Info.plist')))
 
 // With only the desktop app installed, offer settings actually seen in

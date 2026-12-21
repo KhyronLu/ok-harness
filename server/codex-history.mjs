@@ -5,7 +5,7 @@ import { fileVersion } from './history-files.mjs'
 import { importedPrompt } from './imported.mjs'
 import { check, hash } from './store.mjs'
 import { appServer } from './codex.mjs'
-import { cachedCodexModels, desktopReader, desktopThreads } from './codex-desktop.mjs'
+import { cachedCodexModels, desktopIndexAvailable, desktopReader, desktopThreads } from './codex-desktop.mjs'
 import { installed } from './runtime.mjs'
 import { toolLog } from './tools.mjs'
 const title = (t) =>
@@ -45,16 +45,16 @@ export function visibleThread(t, cwd) {
 }
 export async function codexThreads(project, cursor, archived = false) {
   let run = appServer
-  if (process.platform === 'darwin') {
+  if (process.platform === 'darwin' || (windows && desktopIndexAvailable())) {
     const cli = installed('codex')
-    if (archived && !cli) return { items: [] }
-    if (!archived && (!cursor || /^\d+$/.test(cursor))) {
+    if (archived && !windows && !cli) return { items: [] }
+    if ((!archived || windows) && (!cursor || /^\d+$/.test(cursor))) {
       try {
-        const page = desktopThreads(project, cursor, undefined, cli)
+        const page = desktopThreads(project, cursor, undefined, cli, archived)
         run = read => read(() => page)
       } catch (error) {
         // Never pass a local numeric cursor to an older client's CLI.
-        if (cursor || !cli) throw error
+        if (windows || cursor || !cli) throw error
       }
     }
   }
@@ -153,12 +153,12 @@ async function recoverFinals(call, threadId, messages, turns, saved) {
 }
 
 function readChannel(project, id, archived) {
-  if (!archived && process.platform === 'darwin') {
+  if ((!archived && process.platform === 'darwin') || (windows && desktopIndexAvailable())) {
     try {
-      const local = desktopReader(project, id)
+      const local = desktopReader(project, id, undefined, archived)
       if (local) return local
     } catch (err) {
-      if (process.env.OKH_CODEX_CLI === 'off') throw err
+      if (windows || process.env.OKH_CODEX_CLI === 'off') throw err
     }
   }
   check(process.env.OKH_CODEX_CLI !== 'off', '未找到可读的 Codex 客户端记录', 409)
@@ -276,7 +276,7 @@ export async function readCodex(project, id, archived = false, follow, run = rea
 }
 
 export async function codexModels() {
-  if (process.platform === 'darwin') {
+  if (windows || process.platform === 'darwin') {
     const cached = cachedCodexModels()
     if (cached.length) return cached
   }

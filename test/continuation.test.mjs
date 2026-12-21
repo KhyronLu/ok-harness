@@ -12,7 +12,7 @@ import { readCodex } from '../server/codex-history.mjs'
 import { codeArgs } from '../server/claude-code.mjs'
 
 async function fixture(t, source = 'codex', actions = {}) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'okh-original-')))
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'okh-original-')))
   const s = database(home)
   t.after(() => {
     s.db.close()
@@ -220,7 +220,7 @@ test('Claude opt-in and idle gates, trusted session only, mirrored success; Work
 })
 
 test('CLI adapters use exact IDs and bounded project permissions, never most-recent or prompt in argv', async () => {
-  const cwd = realpathSync(tmpdir()),
+  const cwd = realpathSync.native(tmpdir()),
     uuid = uid(),
     prompt = '合成消息\n第二行'
   const calls = []
@@ -260,7 +260,8 @@ test('CLI adapters use exact IDs and bounded project permissions, never most-rec
   await assert.rejects(run('antigravity', id, { ...agent, uuid: uid() }))
   await assert.rejects(run('claude', 'other', { session: uuid, cwd: '/other' }))
   await assert.rejects(run('dsh', uuid, { session: 'session-' + uuid }))
-  await assert.rejects(run('codex', uuid, { client: 'vscode' }))
+  for (const client of ['vscode', 'appServer'])
+    await assert.rejects(run('codex', uuid, { client, turn: uid() }))
   assert.equal(calls.length, 4)
 })
 
@@ -332,9 +333,7 @@ test('resolving a diverged mirror preserves the previous version and rejects sta
 })
 
 for (const source of ['codex', 'antigravity']) {
-  test(source + ' desktop model and effort changes stay in the same window, even on errors', {
-    skip: process.platform === 'win32',
-  }, async (t) => {
+  test(source + ' desktop model and effort changes stay in the same window, even on errors', async (t) => {
     const f = await fixture(t, source)
     const choices = []
     const service = continuations(f.s, {
@@ -368,7 +367,7 @@ for (const source of ['codex', 'antigravity']) {
       assert.equal(f.s.room(f.id).origin.id, thread)
       assert.deepEqual(f.s.read(f.id), before)
     }
-    for (const effort of ['medium', 'high']) {
+    for (const effort of ['low', 'medium', 'high']) {
       const req = f.request()
       service.choose({ ...req, mode: 'original', model, effort })
       assert.equal(f.mode().channel, 'window')

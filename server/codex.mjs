@@ -103,6 +103,7 @@ export async function codexChat({
   sandbox = 'read-only',
   meter,
 }) {
+  check(!resume || resumeClient === 'cli', '桌面会话只能发送到原窗口', 409)
   check(Object.hasOwn(policies, sandbox), '未知权限')
   return appServer(
     async (call, next) => {
@@ -127,11 +128,11 @@ export async function codexChat({
       if (resume) {
         check(
           session.thread.id === resume && session.thread.source === resumeClient &&
-            ['cli', 'vscode', 'appServer'].includes(resumeClient) &&
+            resumeClient === 'cli' &&
             !session.thread.parentThreadId && !session.thread.ephemeral && sandbox === 'read-only',
           '无法确认原 Codex 会话，未发送消息', 409,
         )
-        if (resumeTurn || resumeClient !== 'cli') {
+        if (resumeTurn) {
           const { data } = await call('thread/turns/list', {
             threadId: resume, limit: 1, itemsView: 'summary', deferImages: true, sortDirection: 'desc',
           })

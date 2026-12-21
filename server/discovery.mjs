@@ -2,6 +2,7 @@ import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, parse, resolve, sep } from 'node:path'
 import { windows, localPath, pathKey, samePath } from './windows.mjs'
 import { installed } from './runtime.mjs'
+import { desktopCodexIndex, desktopIndexAvailable } from './codex-desktop.mjs'
 import { codexIndex } from './codex-history.mjs'
 import { desktopIndex } from './desktop-history.mjs'
 import { agentIndex } from './agent-history.mjs'
@@ -13,7 +14,9 @@ import { check, uid } from './store.mjs'
 export async function historyIndex(
   archives,
   readers = {
-    ...(installed('codex') ? { codex: codexIndex } : {}),
+    ...(windows && desktopIndexAvailable()
+      ? { codex: (archives) => desktopCodexIndex(archives, undefined, installed('codex')) }
+      : installed('codex') ? { codex: codexIndex } : {}),
     antigravity: (a) => desktopIndex('antigravity', a),
     claude: (a) => desktopIndex('claude', a),
     dsh: (a) => agentIndex('dsh', a),

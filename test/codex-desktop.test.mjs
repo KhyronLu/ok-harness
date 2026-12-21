@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import {
   cachedCodexModels,
   desktopReader,
+  desktopCodexIndex,
   desktopThreads,
   recentCodex,
   uniqueCodexFolder,
@@ -27,7 +28,7 @@ test('desktop-only mode rejects Codex CLI launches before spawn', (t) => {
 })
 
 test('desktop receipts require matching workspace, source, parent and start time', async (t) => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'okh-client-')))
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'okh-client-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const state = new DatabaseSync(join(dir, 'state_5.sqlite'))
   const history = new DatabaseSync(join(dir, 'thread_history_1.sqlite'))
@@ -52,6 +53,14 @@ test('desktop receipts require matching workspace, source, parent and start time
     ['thread'],
   )
   assert.equal(desktopThreads(p, null, dir).data.length, 2)
+  assert.equal(desktopCodexIndex(false, dir).rows.length, 2)
+  assert.equal(desktopCodexIndex(true, dir).rows.length, 3)
+  assert.equal(desktopThreads(p, null, dir, false, true).data[0].id, 'archived')
+  if (process.platform === 'win32') {
+    const alias = { path: '\\\\?\\' + p.path.toUpperCase() }
+    assert.equal(desktopThreads(alias, null, dir).data.length, 2)
+    assert.equal(typeof desktopReader(alias, 'thread', dir), 'function')
+  }
   assert.equal(desktopThreads(p, null, dir, true).data.length, 3)
   assert.equal(desktopReader(p, 'other', dir), undefined)
   assert.equal(desktopReader({ path: dir }, 'thread', dir), undefined)

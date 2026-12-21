@@ -59,3 +59,9 @@ captures/
 attachments/
 screenshots/
 gitleaks*.json
+
+# .NET build intermediates
+/windows/bin/
+/windows/obj/
+/test/windows-ui/bin/
+/test/windows-ui/obj/
