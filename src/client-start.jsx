@@ -15,7 +15,7 @@ export function Connection({ agent, client, setClient, pending }) {
         >
           <option value="client">在 {agent.name} 客户端新建</option>
           {!agent.clientOnly && (
-            <option value="local">在 Harness 独立新建 · {agent.native ? 'Orca / CLI' : 'CLI'}</option>
+            <option value="local">在 Harness 独立新建 · CLI</option>
           )}
         </select>
         {pending && <small role="status">{pending}</small>}
@@ -23,7 +23,7 @@ export function Connection({ agent, client, setClient, pending }) {
     )
   return (
     <small>
-      {agent.bot ? 'Orca Bot' : agent.native ? 'Harness 独立会话 · Orca / CLI' : 'Harness 独立会话 · CLI'}
+      Harness 独立会话 · CLI
     </small>
   )
 }

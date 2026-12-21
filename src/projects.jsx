@@ -24,7 +24,6 @@ export const sources = {
   claude: 'Claude',
   dsh: 'DeepSeek',
   workbuddy: 'WorkBuddy',
-  orca: 'Orca',
   local: 'OK Harness',
 }
 const sourceOf = (t) => t.source || t.origin?.source || 'local'
@@ -44,7 +43,7 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
   const [reload, setReload] = useState(0)
   const searching = !!query.trim(),
     visible = expanded || searching
-  const branches = data.projects.filter((w) => w.repo === p.repo && w.path && !w.alias)
+  const branches = data.projects.filter((w) => w.repo === p.repo && w.path && !w.offline)
   const signature = JSON.stringify(branches.map((w) => w.id))
   const loadedAt = useRef(0)
   const sequence = useRef(0)
@@ -94,7 +93,7 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
     }
     refresh()
     // Discover new native threads without repeatedly walking all pages,
-    // waking Orca, or importing messages from rooms the user hasn't opened.
+    // or importing messages from rooms the user hasn't opened.
     const recent = async () => {
       if (document.hidden || fetchingNow || Date.now() - loadedAt.current < 5000) return
       if (!active || !expanded) {
@@ -133,8 +132,7 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
   const find = (t) =>
     local.some(
       (r) =>
-        !r.origin?.detached && ((r.origin?.source === t.source && r.origin?.id === t.id) ||
-        (t.source === 'orca' && (r.session === t.id || r.previousSessions?.includes(t.id)))),
+        !r.origin?.detached && r.origin?.source === t.source && r.origin?.id === t.id,
     )
   const merged = [...local.map((r) => ({ ...r, title: r.topic })), ...history.items.filter((t) => !find(t))]
     .sort((a, b) => Number(!!b.pin) - Number(!!a.pin) || b.updated - a.updated)
@@ -166,12 +164,13 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
           title={p.name}
           onClick={() => expand(!expanded)}
         >
-          <span className="cut">{p.name}</span>
+          <span className="cut">{p.name}{p.offline && ' · 离线'}</span>
         </Button>
         <Button icon={Ellipsis} title={p.name + ' 的项目选项'} onClick={() => open('project', p)} />
         <Button
           icon={SquarePen}
-          title={'在 ' + p.name + ' 新建对话'}
+          disabled={p.offline}
+          title={"在 " + p.name + " 新建对话"}
           onClick={() => {
             expand(true)
             compose(p)
@@ -283,7 +282,7 @@ export function ProjectTree(props) {
   useEffect(() => {
     if (data.projectRevision && localStorage.projects === 'open') set(true)
   }, [data.projectRevision])
-  const roots = data.projects.filter((p) => p.main)
+  const roots = data.projects.filter((p) => p.main || !data.projects.some(w => w.main && w.repo === p.repo))
   return (
     <section className="projects">
       <h4>
@@ -346,7 +345,6 @@ export function ProjectTree(props) {
 }
 export function ProjectDialog({ item, data, show, run, compose, toast }) {
   const [mode, change] = useState('create'),
-    [localOnly, standalone] = useState(false),
     [path, setPath] = useState(''),
     [busy, wait] = useState(false),
     [error, setError] = useState('')
@@ -358,7 +356,7 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
     wait(true)
     setError('')
     try {
-      const p = await run('projectAdd', { mode, name, path: path.trim(), localOnly })
+      const p = await run('projectAdd', { mode, name, path: path.trim() })
       close()
       compose(p)
       // The selected folder and focused composer show that creation succeeded.
@@ -389,6 +387,7 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
           </div>
           <Button
             icon={MessageCircle}
+            disabled={item.offline}
             onClick={() => {
               close()
               compose(item)
@@ -396,32 +395,13 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
           >
             新建项目对话
           </Button>
-          <Button icon={MessagesSquare} onClick={() => show({ type: 'group', item })}>
+          <Button disabled={item.offline} icon={MessagesSquare} onClick={() => show({ type: 'group', item })}>
             新建项目群聊
           </Button>
-          <Button icon={UsersRound} onClick={() => show({ type: 'meeting', item })}>
+          <Button disabled={item.offline} icon={UsersRound} onClick={() => show({ type: 'meeting', item })}>
             新建项目会议
           </Button>
-          {item.localOnly ? (
-            <small>本机管理 · 项目对话直接调用已安装的 Agent</small>
-          ) : (
-            <h4>在 Orca 中打开</h4>
-          )}
-          {data.projects
-            .filter((w) => w.repo === item.repo && !w.localOnly)
-            .map((w) => (
-              <Button
-                key={w.id}
-                icon={Layers3}
-                disabled={busy}
-                onClick={async () => {
-                  if (await invoke('open', { id: w.id })) close()
-                }}
-              >
-                <span className="cut">{w.branch || w.name}</span>
-                <ChevronRight size={16} />
-              </Button>
-            ))}
+          <small>{item.offline ? '项目已离线，请核对目录后重新加载' : '本机管理 · 项目对话直接调用已安装的 Agent'}</small>
           {error && <p role="alert">{error}</p>}
         </div>
       </Sheet>
@@ -484,14 +464,7 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
             选择文件夹
           </Button>
         </div>
-        {data.online ? (
-          <label className="row local-choice">
-            <input type="checkbox" checked={localOnly} onChange={(e) => standalone(e.target.checked)} />
-            只在本机管理，不添加到 Orca
-          </label>
-        ) : (
-          <small>本机管理 · 无需 Orca，可使用直连对话和群聊。</small>
-        )}
+        <small>本机管理 · 可使用直连对话和群聊。</small>
         <small>
           {mode === 'create'
             ? '新建独立文件夹和本地 Git 仓库，默认分支为 main。不会上传文件。'
@@ -629,7 +602,7 @@ export function ProjectSync({ run, data, close, cancel = close, toast }) {
       <form className="project-sync" onSubmit={submit}>
         <p>
           从本机 Codex、Antigravity、Claude Desktop / Code、DeepSeek 和 WorkBuddy
-          查找项目。相同目录自动合并，原文件和对话保持不变。{data.online && 'Orca 项目已单独接入。'}
+          查找项目。相同目录自动合并，原文件和对话保持不变。
         </p>
         {running ? (
           <div role="status">

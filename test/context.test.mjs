@@ -7,7 +7,7 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { database } from '../server/store.mjs'
 import { engine } from '../server/engine.mjs'
 import { contextInspector } from '../server/context-inspector.mjs'
-import { contextFor, orcaContinuation } from '../server/context.mjs'
+import { contextFor } from '../server/context.mjs'
 import { attach, prepareFiles, withFiles } from '../server/files.mjs'
 import { estimate } from '../server/usage.mjs'
 
@@ -144,29 +144,6 @@ test('automatic caps are per room, bounded by global settings and stale or busy 
   s.save({ ...s.room(r.id), active: 'codex' })
   assert.throws(() => inspect({ action: 'compact', revision: now.revision }), /等待/)
   assert.throws(() => inspect({ action: 'undo', revision: now.revision }), /等待/)
-})
-test('compaction restarts an existing managed session only on send, preserving previous handles', (t) => {
-  const { s, r, inspect } = setup(t)
-  r.project = 'linked'
-  r.sessions = { codex: 'saved' }
-  populate(s, r)
-  const before = inspect()
-  assert(before.native)
-  const plan = inspect({ action: 'compact', revision: before.revision })
-  assert.equal(orcaContinuation(s.room(r.id), 'codex').session, null)
-  assert.equal(s.room(r.id).sessions.codex, 'saved')
-  const restored = inspect({ action: 'undo', revision: plan.revision })
-  assert.equal(orcaContinuation(s.room(r.id), 'codex').session, 'saved')
-  inspect({ action: 'compact', revision: restored.revision })
-  const now = s.room(r.id)
-  now.previousSessions = ['saved']
-  now.sessions.codex = 'new'
-  delete now.restartContext
-  s.save(now)
-  const undone = inspect({ action: 'undo', revision: inspect().revision })
-  assert.equal(undone.restart, 'restore')
-  assert.equal(orcaContinuation(s.room(r.id), 'codex').session, null)
-  assert.deepEqual(s.room(r.id).previousSessions, ['saved'])
 })
 test('group snapshot compaction keeps peer viewpoints and never pulls in later parent messages', (t) => {
   const { s, e, r } = setup(t)

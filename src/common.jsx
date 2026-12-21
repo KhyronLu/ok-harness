@@ -27,7 +27,7 @@ export const labels = {
   gate: '待决策',
   dispatched: '已派发',
   blocked: '等待处理',
-  unknown: '请到 Orca 核对',
+  unknown: '状态待核对',
   stopped: '已停止',
   starting: '正在派发',
   summarizing: '正在汇总',
@@ -211,15 +211,12 @@ const effortNames = {
   default: 'Default',
 }
 export const effortLabel = (v) => effortNames[v] || v
-export function Model({ agent, value, effort = '', change, disabled = false, original = false }) {
+export function Model({ agent, value, effort = '', change, disabled = false }) {
   if (!agent?.models?.length) return null
   const chosen = agent.models.find((m) => m.id === value)
   const model = chosen || agent.models.find((m) => m.id === agent.model) || agent.models[0]
-  const originalModel = original && !chosen
   const levels = model.efforts || []
-  const fallback = originalModel
-    ? '沿用原会话'
-    : model.defaultEffort
+  const fallback = model.defaultEffort
       ? 'Default · ' + effortLabel(model.defaultEffort)
       : 'Default'
   return (
@@ -227,16 +224,11 @@ export function Model({ agent, value, effort = '', change, disabled = false, ori
       <select
         className="pick-model"
         aria-label={agent.name + ' 模型'}
-        title={(originalModel ? '沿用原会话' : model.label) + ' · 选择模型'}
+        title={model.label + ' · 选择模型'}
         disabled={disabled}
-        value={originalModel ? '' : model.id}
+        value={model.id}
         onChange={(event) => change(event.target.value, '')}
       >
-        {originalModel && (
-          <option value="" disabled>
-            沿用 Orca 模型
-          </option>
-        )}
         {agent.models.map((m) => (
           <option key={m.id} value={m.id}>
             {m.label}
@@ -270,9 +262,9 @@ export function Project({ data, value, change }) {
     <select aria-label="关联项目" value={value} onChange={(ev) => change(ev.target.value)}>
       <option value="">不关联项目</option>
       {data.projects.map((p) => (
-        <option key={p.id} value={p.id}>
+        <option key={p.id} value={p.id} disabled={p.offline}>
           {p.name}
-          {p.branch ? ' / ' + p.branch : ''}
+          {p.offline ? ' · 离线' : p.branch ? ' / ' + p.branch : ''}
         </option>
       ))}
     </select>
@@ -281,4 +273,4 @@ export function Project({ data, value, change }) {
 export const directIds = ['codex', 'antigravity', 'dsh', 'workbuddy', 'claude-code']
 export const shown = (a) => !a.disabled && !a.linkedChat
 export const kind = (a) =>
-  a?.desktop ? '本机直连' : a?.bot ? 'Orca Bot' : a?.persona ? '本地 Bot' : a?.external ? '外部成员' : 'Agent'
+  a?.desktop ? '本机直连' : a?.persona ? '本地 Bot' : a?.external ? '外部成员' : 'Agent'

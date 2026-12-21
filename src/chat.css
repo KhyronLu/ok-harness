@@ -1044,15 +1044,15 @@ dialog:has(.file-preview) h2 {
   }
 }
 
-.orca-connection {
+.client-connection {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 12px;
 }
-.orca-connection .check {
+.client-connection .check {
   margin-bottom: 5px;
 }
-.orca-connection .check small {
+.client-connection .check small {
   margin-left: auto;
   font-size: 12px;
 }

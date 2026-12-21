@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { codexActivity } from '../server/codex-history.mjs'
 import { commandLabel, publicText, activityLog } from '../server/activity.mjs'
-import { orcaProgress } from '../server/orca.mjs'
 import { toolLog } from '../server/tools.mjs'
 
 test('shell comments and quoted prose do not invent commands or filename arguments', () => {
@@ -135,24 +134,4 @@ test('legacy store loads just one matching turn and rejects a shifted cursor', a
   assert.equal((await codexActivity(project, origin, target, run)).steps[0].type, 'compact')
   mismatch = true
   await assert.rejects(codexActivity(project, origin, target, run))
-})
-test('repeated Orca snapshots never double-count calls or treat approval text as public progress', () => {
-  const log = toolLog(Date.now, () => {})
-  const observe = orcaProgress(log)
-  const rows = [
-    { kind: 'approval', text: 'private' },
-    { kind: 'message', role: 'assistant', text: '复核输入' },
-    { kind: 'tool', name: 'Bash', state: 'running' },
-    { kind: 'message', role: 'assistant', text: '已复核' },
-  ]
-  observe(rows, false)
-  observe(rows, false)
-  rows[2].state = 'completed'
-  assert.equal(observe(rows, true)[0].text, '已复核')
-  assert.deepEqual(
-    log.timeline(true).steps.map((t) => t.type),
-    ['note', 'tool'],
-  )
-  assert.doesNotMatch(JSON.stringify(log.timeline(true)), /private|已复核/)
-  assert.equal(log.read(true).tools[0].state, 'completed')
 })

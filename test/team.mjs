@@ -1,3 +1,4 @@
+import { registerFixtures } from './fixtures.mjs'
 import { chromium } from 'playwright'
 import { web, ticket } from '../server/web.mjs'
 import { database } from '../server/store.mjs'
@@ -16,6 +17,7 @@ writeFileSync(join(path, 'README.md'), '# Notes\n')
 git('add', '.')
 git('commit', '-qm', 'init')
 const s = database(folder)
+registerFixtures(s, [{ id: 'p', main: true, name: 'Notes', repo: 'notes', path }])
 s.set('claude-method', 'mock')
 s.set('persona:local:reviewer', {
   id: 'local:reviewer', name: 'Reviewer', persona: true, role: 'Review', provider: 'dsh', model: 'm',
@@ -25,7 +27,6 @@ const workPrompts = []
 const prompts = []
 let hold = null // while set, task calls wait until released or aborted
 const inv = {
-  online: true,
   projects: [{ id: 'p', main: true, name: 'Notes', branch: 'main', repo: 'notes', path }],
   agents: ['codex', 'antigravity', 'dsh'].map((id, i) => ({
     id,
@@ -123,6 +124,11 @@ try {
   await p.locator('.team-bar .team-changes li', { hasText: 'store.js' }).waitFor()
   await p.locator('aside .team-tasks').getByText('实现离线保存').waitFor()
   await snap(p, 'team-done')
+  assert.equal(git('status', '--porcelain').length, 0)
+  await p.locator('.team-bar').getByRole('button', { name: '应用到项目' }).click()
+  await p.getByRole('button', { name: '确认应用' }).click()
+  await p.locator('.team-bar').getByText('已应用到项目').waitFor()
+  assert.match(String(git('status', '--porcelain')), /\?\? store.js/)
 
   // A second, read-only run steered while it works: a note, a skip, a redo.
   hold = []

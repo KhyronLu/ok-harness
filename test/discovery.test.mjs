@@ -110,7 +110,7 @@ test('project selection is scoped to a preview and device identity, deduplicates
   assert.equal(s.rooms().length, 0)
   await assert.rejects(sync.apply('a', keys, true), /过期/)
   assert.deepEqual(
-    (await projectCatalog(s, { online: false })).map((p) => p.path).sort(),
+    (await projectCatalog(s)).map((p) => p.path).sort(),
     [other, path].sort(),
   )
 })

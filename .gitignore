@@ -21,7 +21,6 @@ playwright-report/
 .basic-memory/
 basic-memory/
 .dsh/
-.orca/
 .anta/
 .advanced-agent/
 .ssh/

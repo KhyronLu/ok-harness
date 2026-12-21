@@ -130,7 +130,7 @@ export function ContextPanel({ context, u, details, dashboard, close }) {
       {current ? (
         <div aria-busy={pending}>
           <div className="ctx-line ctx-head">
-            <strong>{result.native && !result.restart ? '整理后的历史预估' : '下轮历史预估'}</strong>
+            <strong>下轮历史预估</strong>
             <b>≈ {format(current.tokens)} tok</b>
           </div>
           <div className="ctx-bar" aria-label="历史文本构成">
@@ -179,7 +179,6 @@ export function ContextPanel({ context, u, details, dashboard, close }) {
             {result.limit
               ? '本对话每次整理的历史最多约 ' + format(result.limit) + ' tok。'
               : '按通道上限与已知模型窗口自动节选。'}
-            {result.native && 'Orca 仅在后台切换会话，原会话保留。'}
             {result.original && '选定接续成员后用量可能变化。'}
             {result.busy ? '请等本轮结束后再调整。' : '仍在当前对话继续。仅本机节选，不调用模型，原文保留。'}
           </div>

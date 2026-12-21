@@ -10,7 +10,6 @@ const candidates = {
   ],
   antigravity: [join(homedir(), '.local/bin/agy')],
   dsh: ['/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'],
-  orca: ['/opt/homebrew/bin/orca', '/Applications/Orca.app/Contents/Resources/bin/orca'],
 }
 const commandName = (id) => (id === 'antigravity' ? 'agy' : id)
 export const bin = (id) => windows
@@ -59,7 +58,7 @@ export function cleanEnv(provider, env = process.env) {
   return Object.fromEntries(
     Object.entries(env).filter(([name]) => {
       if (
-        /^(?:OKH_|ORCA_|CODEX_(?:THREAD|INTERNAL|SHELL|APP_SERVER)|GROK_|GIT_CONFIG_|GITHUB_|GH_TOKEN|NPM_CONFIG_.*AUTH)/i.test(
+        /^(?:OKH_|CODEX_(?:THREAD|INTERNAL|SHELL|APP_SERVER)|GROK_|GIT_CONFIG_|GITHUB_|GH_TOKEN|NPM_CONFIG_.*AUTH)/i.test(
           name,
         )
       )

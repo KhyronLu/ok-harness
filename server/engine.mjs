@@ -3,15 +3,16 @@ import { readQuotes } from './quotes.mjs'
 import { projectHint } from './tools.mjs'
 import { turnMeter } from './usage.mjs'
 import { recordTurn, meteredTask } from './usage-events.mjs'
-import { contextFor, orcaContinuation } from './context.mjs'
+import { contextFor } from './context.mjs'
 import { desktopChat, desktopAgent, isDesktop } from './grok.mjs'
 import { geminiAgent, geminiId, geminiDesktop } from './gemini.mjs'
-import { checkSession, projectKey, verifyProject } from './projects.mjs'
+import { projectKey, verifyProject } from './projects.mjs'
 import { codeId, codeAgent } from './claude-code.mjs'
 import { answer } from './local.mjs'
-import { base, botChat, nativeChat } from './orca.mjs'
+import { base } from './inventory.mjs'
 import { check, external, line, closeRoom, uid } from './store.mjs'
 import { notify } from './relay.mjs'
+import { createTree, pendingTree, verifyTree, treeChanges } from './worktrees.mjs'
 import { worktreeChanges } from './branches.mjs'
 
 export const canCoordinate = (a) => !!(a?.models?.length && !a.disabled && !a.persona && a.id !== codeId)
@@ -112,13 +113,12 @@ export function engine(
       a &&
       !a.disabled &&
       !a.persona &&
-      !a.bot &&
       !a.external &&
-      (a.models?.length > 0 || a.native)
+      (a.models?.length > 0 || a.installed)
     )
   }
   // Only named local personas whose configured model is available may be
-  // added to a group. Native inboxes, relays and desktop bots stay separate.
+  // added to a group. External relays and desktop bots stay separate.
   function groupMember(id) {
     if (directMember(id)) return true
     const a = agent(id)
@@ -193,7 +193,6 @@ export function engine(
         !r.active &&
         !r.queue.length &&
         !r.next &&
-        !s.get('orca-pending:' + r.id) &&
         !s.get('grok-pending:' + r.id),
       '请先结束当前回复或取消等待',
       409,
@@ -205,7 +204,6 @@ export function engine(
       from,
       model: r.models[from] || '',
       effort: r.efforts?.[from] || '',
-      original: r.switchFrom,
     }
     r.members = [to]
     r.models[to] = model
@@ -213,15 +211,7 @@ export function engine(
     r.efforts[to] = level
     delete r.requestAccess
     delete r.hasFiles
-    delete r.switchFrom
-    if (r.handoff.from === to) {
-      // No message has been sent since leaving this agent. Reuse the old
-      // transport only for exactly the same model and reasoning settings.
-      const old = r.handoff.original || r.handoff
-      if (r.sessions[to] && (model !== old.model || level !== old.effort))
-        r.switchFrom = { model: old.model, effort: old.effort }
-      delete r.handoff
-    }
+    if (r.handoff.from === to) delete r.handoff
   }
   function startDiscussion(r, a, targets) {
     if (!a.discuss) return
@@ -331,7 +321,24 @@ export function engine(
         '原分工或关联项目已变化，请重新确认',
         409,
       )
+    const tree = pendingTree(s, r.id)
+    check(!tree?.applied, '请先完成工作树清理')
+    check(
+      !tree ||
+        (tree.binding === binding &&
+          (access !== 'workspace-write' || (a.isolated === true && tree.id === a.treeId))),
+      '请先处理或继续使用原工作树',
+      409,
+    )
+    if (a.isolated)
+      check(access === 'workspace-write' && (tree || (a.base && !a.treeId)), '请重新确认独立工作树', 409)
+    check(!running.has(r.id) || !(tree || a.isolated || r.work?.isolated), '上次执行仍在结束，请稍后再试', 409)
     r.work = {
+      ...(tree
+        ? { isolated: true, changes: previous?.changes, tree: { id: tree.id, branch: tree.branch } }
+        : a.isolated
+          ? { isolated: true, base: a.base, ref: a.ref }
+          : {}),
       id: uid(),
       projectKey: binding,
       synthesis: continuing && previous.synthesis !== undefined ? previous.synthesis : s.latestSynthesis(r.id),
@@ -449,7 +456,11 @@ export function engine(
         )
       const workspace = project(r.project)
       check(workspace?.path, '项目已离线，请刷新')
-      cwd = await verifyProject(s, workspace)
+      if (r.work.isolated) {
+        check(projectKey(s, workspace) === r.work.projectKey, '项目目录已变化，请重新确认分工', 409)
+        const tree = pendingTree(s, r.id) || (await createTree(s, workspace, r))
+        cwd = await verifyTree(s, workspace, tree)
+      } else cwd = await verifyProject(s, workspace)
       if (signal.aborted) return
       check(projectKey(s, project(r.project)) === r.work.projectKey, '项目目录已变化，请重新确认分工', 409)
       const tools = await readTools(provider, cwd, task ? task.title + ' ' + task.spec : r.topic)
@@ -476,7 +487,9 @@ export function engine(
     }
     // Also after stop, skip or redo: a stopped writer may leave partial edits.
     if (cwd && r.work.access === 'workspace-write' && projectKey(s, project(r.project)) === r.work.projectKey)
-      changes = await inspectChanges(cwd).catch(() => null)
+      changes = await (
+        r.work.isolated ? treeChanges(s, project(r.project), pendingTree(s, r.id)) : inspectChanges(cwd)
+      ).catch(() => null)
     const observed = recordTurn(s, r, meter, response, id, {
       signal,
       failed: issue,
@@ -539,14 +552,9 @@ export function engine(
         check(a.expectedMember === r.members[0], '当前接续成员已变化，请确认后重新发送', 409)
       // Original window and CLI sends never enter this path. Once a local continuation has
       // its own first turn, keep its imported prefix but free the native link.
-      if (r.origin && (r.origin.source !== 'orca' || r.handoff || r.independent || r.switchFrom))
-        r.origin.detached = true
-      if (r.handoff || (r.independent && r.origin?.source === 'orca' && r.sessions[r.members[0]] === r.origin.id)) {
-        const old = Object.values(r.sessions)
-        if (old.length) r.previousSessions = [...(r.previousSessions || []), ...old]
-        r.sessions = {}
-        r.returnContext = true
-        if (r.handoff) r.mixed = true
+      if (r.origin) r.origin.detached = true
+      if (r.handoff) {
+        r.mixed = true
         delete r.handoff
       }
       const quotes = readQuotes(s, r, a.quotes)
@@ -596,14 +604,10 @@ export function engine(
         check(access !== 'workspace-write' || project(r.project)?.path, '请先关联项目')
         check(access !== 'danger-full-access' || a.confirmFull === true, '完全访问需要在本机单独确认', 403)
       }
-      if (chat && project(r.project)?.localOnly) {
-        check(local, '本地项目仅允许本机发起请求', 403)
-        check(!s.get('orca-pending:' + r.id), '尚有 Orca 请求，请先取消或等它结束')
-        check(!agent(id)?.bot, '此成员需要 Orca')
-      }
+      if (chat && r.project) check(local, '本地项目仅允许本机发起请求', 403)
       if (access || r.requestAccess || files.length || r.hasFiles) {
         check(
-          r.state === 'open' && !r.active && !r.queue.length && !r.next && !s.get('orca-pending:' + r.id),
+          r.state === 'open' && !r.active && !r.queue.length && !r.next,
           '请先完成或取消上次请求，再发送带附件或指定权限的消息',
         )
         r.requestAccess = access
@@ -652,10 +656,8 @@ export function engine(
           a.members.filter((id) => isDesktop(id) || id === 'grok').length <= 1,
           '每场会议只能连接一个桌面 Bot',
         )
-        if (a.project) check(project(a.project), '请选择已连接项目')
+        if (a.project) check(project(a.project) && !project(a.project).offline, '请选择已连接项目')
         check(!external(a.host), '请选择本机主持人')
-        if (a.members.some((id) => agent(id).bot))
-          check(a.project && !project(a.project)?.localOnly, 'Orca Bot 需要项目作为回邮地址')
         const r = s.create({
           kind: a.kind,
           members: a.members,
@@ -751,7 +753,6 @@ export function engine(
             r.members = [h.from]
             r.models[h.from] = h.model
             r.efforts[h.from] = h.effort
-            if (h.original) r.switchFrom = h.original
             delete r.handoff
             break
           }
@@ -764,27 +765,14 @@ export function engine(
               !r.active &&
                 !r.queue.length &&
                 r.members.includes(id) &&
-                agent(id)?.models &&
-                !s.get('orca-pending:' + r.id),
+                agent(id)?.models,
               '请在当前回复完成或取消等待后切换',
             )
             const value = select([id], { [id]: a.model })[id]
             const effort = reasoning(id, value, a.effort)
             r.efforts ||= {}
-            if (r.sessions[id]) {
-              r.switchFrom ||= { model: r.models[id] || '', effort: r.efforts[id] || '' }
-              if (r.switchFrom.model === value && r.switchFrom.effort === effort) delete r.switchFrom
-            }
             r.models[id] = value
             r.efforts[id] = effort
-            break
-          }
-          case 'keepSession': {
-            check(r.switchFrom && !r.active)
-            const id = r.members[0]
-            r.models[id] = r.switchFrom.model
-            r.efforts[id] = r.switchFrom.effort
-            delete r.switchFrom
             break
           }
           case 'invite':
@@ -796,8 +784,6 @@ export function engine(
             check(r.kind === 'meeting' && !r.members.includes(a.member) && r.members.length < 12)
             if (isDesktop(a.member) || a.member === 'grok')
               check(!r.members.some((id) => isDesktop(id) || id === 'grok'), '每场会议只能连接一个 Grok Bot')
-            if (agent(a.member)?.bot)
-              check(r.project && !project(r.project)?.localOnly, '请在有关联项目的会议邀请 Orca Bot')
             Object.assign(r.models, select([a.member], { [a.member]: a.model }))
             r.efforts ||= {}
             r.efforts[a.member] = reasoning(a.member, r.models[a.member], a.effort)
@@ -866,11 +852,16 @@ export function engine(
             break
           case 'linkProject':
             check(
+              !pendingTree(s, r.id) && !(r.work?.isolated && running.has(r.id)),
+              '请先应用或丢弃独立工作树',
+              409,
+            )
+            check(
               r.group && !r.contextSource && !r.active && !r.queue.length,
               '请在群聊空闲时关联项目',
               409,
             )
-            check(!a.project || project(a.project), '请选择已连接项目')
+            check(!a.project || (project(a.project) && !project(a.project).offline), '请选择已连接项目')
             r.project = a.project || ''
             break
           case 'stop':
@@ -885,7 +876,6 @@ export function engine(
             delete r.hasFiles
             if (r.kind === 'chat') {
               r.delivered = s.recent(r.id, 1)[0]?.seq || r.delivered
-              s.set('orca-pending:' + r.id, null)
               if (r.members.includes(geminiId)) s.set('gemini-pending:' + r.id, null)
             }
             if (r.members.some(isDesktop)) {
@@ -901,6 +891,11 @@ export function engine(
             r.error = null
             break
           case 'close':
+            check(
+              !pendingTree(s, r.id) && !(r.work?.isolated && running.has(r.id)),
+              '还有未处理的独立工作树，请先应用或丢弃',
+              409,
+            )
             if (r.group) check(!r.active && !r.queue.length, '请先停止或等待本轮结束')
             check(r.kind === 'meeting')
             if (r.members.some(isDesktop)) s.set('grok-pending:' + r.id, null)
@@ -936,7 +931,7 @@ export function engine(
     const a = agent(id)
     check(a && !a.disabled, '成员已离线')
     const isChat = r.kind === 'chat'
-    const history = !isChat || a.bot ? transcript(r) : ''
+    const history = !isChat ? transcript(r) : ''
     const prompt =
       '你是' +
       a.name +
@@ -961,88 +956,14 @@ export function engine(
       (m.files || []).filter((f) => f.type.startsWith('image/')).map((f) => readFile(s, r.id, f.id)),
     )
     const follow = pending.length && pending.at(-1).seq !== r.through ? msg : null
-    if (a.desktop || a.bot)
+    if (a.desktop)
       meter.prompt(a.desktop && isChat ? msg : follow ? prompt + '\n待回答的新消息：' + follow : prompt)
     if (id === geminiId) return gemini.answer(r, msg, signal)
     if (a.desktop) return sendDesktop(r, a, isChat ? msg : prompt, signal)
-    if (a.bot)
-      return botChat(
-        id,
-        project(r.project),
-        r.topic,
-        follow ? prompt + '\n待回答的新消息：' + follow : prompt,
-        signal,
-      )
     const direct =
       isChat &&
-      (id === codeId || !r.project || !!r.requestAccess || project(r.project)?.localOnly) &&
       !a.persona &&
       (base.includes(a.provider || id) || id === codeId)
-    if (!direct && isChat && r.project && base.includes(a.provider || id) && !a.persona) {
-      check(msg, '没有待发送的内容')
-      const workspace = project(r.project)
-      check(workspace, '当前项目未连接，请刷新项目列表')
-      const previous = s.get('orca-pending:' + r.id)
-      const continuation = orcaContinuation(r, id)
-      if (continuation.session && !previous)
-        await checkSession(workspace, continuation.session, a.provider || id)
-      check(Buffer.byteLength(msg) <= 180000, '本次消息和附件超过 Orca 接续上限，请选取相关部分或改用直连')
-      let payload = msg
-      if (r.switchFrom || r.returnContext || r.restartContext || (r.origin && !r.sessions[id])) {
-        const h = contextFor(
-          s,
-          continuation.room,
-          pending[0]?.seq,
-          msg,
-          Math.max(0, 180000 - Buffer.byteLength(msg)),
-          r.models[id],
-        )
-        payload = h.text + msg
-        meter.history = h.stats
-      }
-      if (r.contextPins?.length && !meter.history && !previous) {
-        // Native sessions already retain ordinary history. Keep marked text
-        // within the same transport budget without re-uploading attachments.
-        const pins = contextFor(
-          s,
-          r,
-          pending[0]?.seq,
-          msg,
-          Math.min(24000, 180000 - Buffer.byteLength(msg)),
-          r.models[id],
-          true,
-        )
-        payload = pins.text + msg
-        if (pins.stats.partial) meter.history = { ...pins.stats, pinsOnly: true }
-      }
-      meter.prompt(previous?.payload || payload)
-      return nativeChat(
-        a.provider || id,
-        workspace,
-        r.models[id],
-        previous?.payload || payload,
-        previous ? r.sessions[id] : continuation.session,
-        (session) =>
-          s.tx(() => {
-            const now = s.room(r.id)
-            if (now.sessions[id]) now.previousSessions = [...(now.previousSessions || []), now.sessions[id]]
-            delete now.switchFrom
-            delete now.restartContext
-            // Before the first request is acknowledged the handle alone does
-            // not prove it received our history. Keep a failed send resumable.
-            now.returnContext = true
-            now.sessions[id] = session
-            s.save(now)
-          }),
-        signal,
-        previous,
-        (requestId) => {
-          if (!signal.aborted) s.set('orca-pending:' + r.id, { requestId, payload, through: r.through })
-        },
-        r.efforts?.[id],
-        meter.tools,
-      )
-    }
     let cwd
     let input = follow ? prompt + '\n待回答的新消息：' + follow : prompt
     if (isChat && a.persona) {
@@ -1254,15 +1175,7 @@ export function engine(
         const a = agent(r.active)
         const via = a?.desktop
           ? a.linkedChat ? a.name : 'Grok Bot'
-          : a?.bot ||
-              (r.kind === 'chat' &&
-                r.project &&
-                !project(r.project)?.localOnly &&
-                !r.requestAccess &&
-                !a?.persona &&
-                r.active !== codeId)
-            ? 'Orca'
-            : a?.name
+          : a?.name
         const meter = turnMeter({
           via,
           model: r.models[r.active] || a?.model,
@@ -1296,7 +1209,7 @@ export function engine(
           signal: ctrl.signal,
           failed: error,
           provider: a?.persona ? a.provider : r.active,
-          channel: a?.desktop ? 'desktop' : via === 'Orca' ? 'orca' : 'direct',
+          channel: a?.desktop ? 'desktop' : 'direct',
         })
         if (ctrl.signal.aborted) break
         let postedSeq
@@ -1313,9 +1226,9 @@ export function engine(
             s.set('failed-activity:' + id, records || null)
             now.queue.unshift(r.active)
           } else {
-            const channel = r.active === geminiId ? 'gemini' : isDesktop(r.active) ? 'grok' : 'orca'
+            const channel = r.active === geminiId ? 'gemini' : isDesktop(r.active) ? 'grok' : null
             const key = channel + '-pending:' + id
-            const pending = s.get(key)
+            const pending = channel && s.get(key)
             if (r.active === geminiId && pending?.next) {
               const k = 'gemini-link:' + id
               s.set(k, { ...s.get(k), anchor: pending.next })
@@ -1327,20 +1240,12 @@ export function engine(
               history: meter.history,
               access: r.requestAccess || '',
             }
-            if (r.project && (r.requestAccess || project(r.project)?.localOnly)) now.returnContext = true
-            else if (via === 'Orca') delete now.returnContext
             delete now.requestAccess
             delete now.hasFiles
             const same = s.recent(id, 40).find((m) => m.author === r.active)?.body === reply
             if (r.kind === 'chat' || (!same && reply !== '[PASS]')) {
               const posted = s.post(now, r.active, reply.slice(0, 60000))
               postedSeq = posted.seq
-              if (via === 'Orca' && !a?.bot && now.sessions[r.active])
-                now.orcaCursor = {
-                  session: now.sessions[r.active],
-                  through: now.delivered,
-                  reply: posted.seq,
-                }
               const hasActivity = saveActivity(posted.seq, meter)
               if (now.usage.tools || hasActivity)
                 s.set('detail:' + posted.seq, {
@@ -1436,7 +1341,7 @@ export function engine(
     const candidates = team
       ? r.members.filter(groupMember)
       : getInventory()
-          .agents.filter((a) => a.native && a.models)
+          .agents.filter((a) => a.installed && a.models)
           .map((a) => a.id)
     const plan = mode === 'plan'
     if (!plan)
@@ -1508,7 +1413,7 @@ export function engine(
   function recover() {
     s.tx(() => {
       for (const t of s.list('task:')) {
-        if (['creating', 'starting'].includes(t.state)) s.saveTask({ ...t, state: 'unknown' })
+        if (t.kind !== 'relay') continue
         if (t.notice === 'sending') s.saveTask({ ...t, notice: 'unknown' })
       }
       for (const r of s.rooms()) {

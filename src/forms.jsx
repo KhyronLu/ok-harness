@@ -16,7 +16,6 @@ import {
 } from 'lucide-react'
 import { PhoneSettings } from './phone-settings'
 import { Smartphone } from 'lucide-react'
-import { Execution, methodFor } from './collaboration'
 import {
   Button,
   Sheet,
@@ -47,11 +46,11 @@ export function Forms({
 }) {
   const { type, item } = modal
   React.useEffect(() => {
-    if (type !== 'settings' || !['claude', 'orca', 'grok'].includes(item)) return
+    if (type !== 'settings' || !['claude', 'grok'].includes(item)) return
     const handle = requestAnimationFrame(() =>
       document
         .querySelector(
-          item === 'claude' ? '.code-connection' : item === 'grok' ? '.grok-connection' : '.orca-connection',
+          item === 'claude' ? '.code-connection' : '.grok-connection'
         )
         ?.scrollIntoView({ block: 'center' }),
     )
@@ -62,7 +61,7 @@ export function Forms({
     shown(a) &&
     (a.id !== 'claude-code' || (data.local && !(type === 'invite' && r?.auto))) &&
     (!group ||
-      (directIds.includes(a.id) && !a.bot && !a.persona && (a.models?.length || a.native)) ||
+      (directIds.includes(a.id) && !a.persona && (a.models?.length || a.installed)) ||
       (data.local &&
         a.persona &&
         a.role &&
@@ -79,7 +78,6 @@ export function Forms({
                 (item?.fromRoom && r.members[0] === a.id)) &&
               !a.external &&
               !a.desktop &&
-              !a.bot &&
               !a.persona,
           )
           .sort((a, b) => {
@@ -105,8 +103,7 @@ export function Forms({
         )?.id ||
         'codex',
     ),
-    [target, setTarget] = useState(item?.target || 'me'),
-    [method, setMethod] = useState(methodFor(item?.target))
+    [target, setTarget] = useState('me')
   const [code, setCode] = useState(null)
   const [gemini, setGemini] = useState(null)
   const [renew, setRenew] = useState('')
@@ -175,19 +172,12 @@ export function Forms({
       result = await invoke('task', {
         ...f,
         target,
-        model: models[target] || r.models[target],
-        effort: efforts[target] ?? r.efforts?.[target],
-        kind: target === 'me' ? 'note' : agent(target).external ? 'relay' : 'orca',
-        confirm: true,
+        kind: target === 'me' ? 'note' : 'relay',
         spec: f.spec || f.title,
-        draft: item?.id,
       })
-    } else if (type === 'decide')
-      result = await invoke('decide', { taskId: item.id, resolution: f.resolution })
+    }
     else if (type === 'settings') result = await invoke('limit', { limit: Number(f.limit) })
     else if (type === 'thread') result = await invoke('thread', { taskId: item.id, body: f.body })
-    else if (type === 'dispatch' || type === 'stopWorker')
-      result = await invoke(type, { taskId: item.id, method, confirm: true })
     else result = await invoke(type, f)
     if (result !== null) close()
   }
@@ -202,9 +192,6 @@ export function Forms({
     close: r?.group ? '结束群聊' : '结束会议',
     minutes: '编辑纪要',
     rename: '重命名',
-    dispatch: '派发到 Orca',
-    decide: '处理决策',
-    stopWorker: '停止执行',
     thread: '任务讨论',
     inbox: '外部任务',
   }
@@ -214,12 +201,9 @@ export function Forms({
     invite: '邀请',
     persona: '保存',
     settings: '完成',
-    task: target === 'me' ? '添加' : agent(target).external ? '发送外部任务' : '创建 Orca 任务',
+    task: target === 'me' ? '添加' : '发送外部任务',
     close: '结束并生成纪要',
     minutes: '保存',
-    dispatch: '确认派发',
-    decide: '记录决策',
-    stopWorker: '确认停止',
     thread: '发送',
     rename: '保存',
   }
@@ -418,11 +402,11 @@ export function Forms({
                   <ShieldCheck size={16} />
                   {members.some((id) => agent(id).persona)
                     ? '本地 Bot 的职责和记忆只加入它自己的请求。它的回复对其他成员可见。'
-                    : '群聊无需 Orca。成员各自的模型会收到群聊上下文。项目仅用于归类。'}
+                    : '群聊成员会收到讨论上下文，关联项目后可只读查看项目文件。'}
                 </small>
               </>
             ) : (
-              <small>受邀成员可以看到会议历史。只讨论，派发任务需要单独确认。</small>
+              <small>受邀成员可以看到会议历史。需要执行项目任务时，请使用群聊里的「让团队开工」。</small>
             )}
             {members.some((m) => agent(m).desktop) && (
               <small>参会时会将最近会议内容发到已选的 Grok Bot，发送期间会显示它的窗口。</small>
@@ -473,7 +457,7 @@ export function Forms({
               <Avatar id="local" />
               <div>
                 <b>给常用的 Agent 设定角色</b>
-                <small>保存后可以直接对话，也能加入会议。无需 Orca。</small>
+                <small>保存后可以直接对话，也能加入会议。</small>
               </div>
             </div>
             <label>
@@ -558,43 +542,19 @@ export function Forms({
               <select value={target} onChange={(ev) => setTarget(ev.target.value)}>
                 <option value="me">你 · 仅记录</option>
                 {data.agents
-                  .filter(
-                    (a) =>
-                      shown(a) &&
-                      ((a.external && r.members.includes(a.id)) ||
-                        (r.project &&
-                          data.projects.find((p) => p.id === r.project)?.branch &&
-                          a.native &&
-                          a.models)),
-                  )
+                  .filter((a) => shown(a) && a.external && r.members.includes(a.id))
                   .map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.name} · {a.external ? '外部任务' : 'Orca 工作树'}
+                      {a.name} · 外部任务
                     </option>
                   ))}
               </select>
             </label>
-            {agent(target)?.models && (
-              <div className="row">
-                <Model
-                  agent={agent(target)}
-                  value={models[target] || r.models[target]}
-                  effort={efforts[target] ?? r.efforts?.[target]}
-                  change={tune(target)}
-                />
-              </div>
-            )}
-            {target !== 'me' && !agent(target).external && (
-              <label>
-                派发前的决策问题（可选）
-                <input name="question" placeholder="例如，是否采用新的存储格式？" />
-              </label>
-            )}
-            {!r.project && <small>创建会议时关联项目后，可派发到 Orca 工作树。</small>}
           </>
         )}
         {type === 'close' && (
           <>
+            {r.work?.tree && <p role="alert">还有未处理的独立工作树，请先应用到项目或丢弃。</p>}
             <p>
               {r.group
                 ? '结束后不能继续发言。可由第一位成员整理结论、分歧和待办，也可以自己填写纪要。'
@@ -618,32 +578,6 @@ export function Forms({
             <input name="topic" required defaultValue={r.topic} maxLength={200} />
           </label>
         )}
-        {type === 'decide' && (
-          <label>
-            {item.gate.question}
-            <textarea name="resolution" required />
-          </label>
-        )}
-        {type === 'dispatch' && (
-          <>
-            <b>{item.title}</b>
-            <p>{item.spec}</p>
-            <label>
-              执行方式
-              <Execution value={method} change={setMethod} />
-            </label>
-            <small>
-              {method === 'worker'
-                ? '由 Orca 原生派发并收取 Worker 回执，可能需要你确认权限。'
-                : '通过 Orca 项目对话执行，核对本次消息回执和回答后写回任务。'}
-            </small>
-            <p>
-              {agent(item.target).name} 将从 {data.projects.find((p) => p.id === r.project)?.branch}{' '}
-              创建独立工作树并执行任务。更改保留在分支中，权限由 Orca 控制。
-            </p>
-          </>
-        )}
-        {type === 'stopWorker' && <p>停止「{item.title}」的执行进程，保留工作树。</p>}
         {type === 'inbox' && (
           <>
             {!data.externalTasks.length && <small>暂无独立外部任务</small>}
@@ -798,41 +732,9 @@ export function Forms({
               </Button>
             </div>
             {data.local && data.windows && (
-              <div className="orca-connection">
+              <div className="client-connection">
                 <b>Codex 和 Antigravity 原窗口</b>
                 <small>打开并登录桌面客户端后点「刷新」。保持目标对话可见、输入框空白，选好模型和推理强度后可先点「应用到原窗口」。无法核对时会停止，不会改用 CLI 发送。</small>
-              </div>
-            )}
-            {data.local && data.orcaInstalled === false && (
-              <div className="orca-connection">
-                <b>本机直连</b>
-                <small>使用各客户端的登录。项目、群聊和本地 Bot 均可独立使用。Orca 为可选组件。</small>
-              </div>
-            )}
-            {data.local && data.orcaInstalled !== false && (data.canChangeOrca || data.orcaDisabled) && (
-              <div className="orca-connection">
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    disabled={busy || !data.canChangeOrca}
-                    checked={!!data.orcaDisabled}
-                    onChange={(ev) => invoke('orcaMode', { disabled: ev.target.checked })}
-                  />
-                  <b>仅本机直连</b>
-                  <small>
-                    {busy === 'orcaMode'
-                      ? '正在切换…'
-                      : data.orcaDisabled
-                        ? 'Orca 已停用'
-                        : data.online
-                          ? 'Orca 已连接'
-                          : 'Orca 离线'}
-                  </small>
-                </label>
-                <small>
-                  直连使用各客户端的登录。保留本机对话、项目与群聊，停用 Orca 原生 Bot、Worker 和工作树派发。
-                  {!data.canChangeOrca ? '本次启动已固定为直连。' : ''}
-                </small>
               </div>
             )}
             {data.local && (
@@ -993,8 +895,6 @@ export function Forms({
                       ? a.installed === false
                         ? '未找到 CLI'
                         : '未接入'
-                      : a.native
-                        ? 'Orca 已识别'
                         : a.persona
                           ? '本地 Bot'
                           : a.external
@@ -1015,9 +915,6 @@ export function Forms({
               新建本地 Bot
             </Button>
             <Button onClick={() => show({ type: 'inbox' })}>外部任务 · {data.externalTasks.length}</Button>
-            {!data.online && data.orcaInstalled !== false && !data.orcaDisabled && (
-              <Button onClick={() => invoke('launch')}>启动 Orca</Button>
-            )}
             <b>配对另一窗口</b>
             <small>仅把配对码交给自己的设备，配对后可以操作本机项目。5 分钟内有效一次。</small>
             {token ? (

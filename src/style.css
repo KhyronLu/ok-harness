@@ -811,16 +811,6 @@ form footer {
   }
 }
 
-.coordinate select {
-  font-size: 12px;
-  padding: 5px 3px;
-}
-.coordinate {
-  margin-bottom: 10px;
-}
-.coordinate .row {
-  gap: 7px;
-}
 
 .member > div {
   min-width: 0;
@@ -997,106 +987,10 @@ form footer {
   color: var(--paper);
 }
 
-dialog:has(.batch) {
-  width: min(640px, 94vw);
-}
-.batch fieldset {
-  margin: 0;
-  padding: 12px;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--rail);
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-}
-.batch fieldset b {
-  white-space: nowrap;
-}
-.batch input,
-.batch textarea,
-.batch select {
-  padding: 7px 9px;
-  font-size: 14px;
-}
-.batch .assignment {
-  display: grid;
-  grid-template-columns: 0.85fr 1.2fr 1fr;
-  gap: 7px;
-}
-.batch fieldset button {
-  flex: none;
-  padding: 4px;
-}
-.batch .row > button {
-  flex: none;
-}
-.coordinate .team-start {
-  margin: 10px 0 8px;
-  padding: 7px 12px;
-  border: 1px solid var(--edge);
-  width: 100%;
-  justify-content: center;
-}
-.coordinate .row button {
-  flex: none;
-}
-.coordinate .row:has(button:nth-child(3)) {
-  flex-wrap: wrap;
-}
-.coordinate .row:has(button:nth-child(3)) select {
-  flex-basis: 100%;
-}
-.batch-progress {
-  padding: 10px 0;
-}
-.task-lines {
-  display: flex;
-  gap: 4px;
-  margin: 8px 0 3px;
-}
-.task-lines span {
-  border-radius: 3px;
-  flex: 1;
-  height: 5px;
-  background: var(--edge);
-}
-.task-lines span.completed {
-  background: var(--green);
-}
-.task-lines span.dispatched {
-  background: var(--accent);
-}
-.task-lines span:is(.failed, .unknown, .blocked) {
-  background: #ed9e35;
-}
-.receipt {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  color: var(--muted);
-  font-size: 12px;
-  margin-top: 4px;
-}
 .task-error {
   font-size: 13px;
   color: #c45d31;
   overflow-wrap: anywhere;
-}
-@media (max-width: 560px) {
-  .batch .assignment {
-    grid-template-columns: 1fr 1fr;
-  }
-  .batch .assignment select:last-child {
-    grid-column: 1/-1;
-  }
-  .batch .row {
-    flex-wrap: wrap;
-  }
-  .batch .row input {
-    flex: 1;
-  }
 }
 
 select:disabled {
@@ -1130,9 +1024,6 @@ select:disabled {
   margin-top: 4px;
   padding: 4px;
 }
-.batch .assignment {
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr);
-}
 .origin.row button {
   flex: none;
   font-size: 12px;
@@ -1145,12 +1036,6 @@ select:disabled {
   }
   .choices .row .check {
     grid-column: 1/-1;
-  }
-  .batch .assignment {
-    grid-template-columns: 1fr 1fr;
-  }
-  .batch .assignment select:last-child {
-    grid-column: auto;
   }
   .origin.row small {
     font-size: 11px;

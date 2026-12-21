@@ -5,13 +5,12 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { web, ticket } from '../server/web.mjs'
 import { database } from '../server/store.mjs'
-import { inventory } from '../server/orca.mjs'
+import { inventory } from '../server/inventory.mjs'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'okh-first-run-')))
 const folder = join(root, 'Notes')
 mkdirSync(folder)
 const store = database(root)
-let native = 0
 let desktop = null
 let authenticated = false
 let authRequests = 0
@@ -41,10 +40,6 @@ const app = web(store, resolve('dist'), {
   load: () =>
     inventory({
       has: (id) => tools.has(id),
-      callNative: async () => {
-        native++
-        throw new Error('Orca not available')
-      },
       discover: async (id) => [{ id: 'demo', label: id + ' demo' }],
       listCodex: async () => [{ id: 'sample', label: 'Sample' }],
     }),
@@ -68,7 +63,6 @@ const click = (name) => p.getByRole('button', { name, exact: true }).first().cli
 try {
   await p.goto('http://127.0.0.1:' + app.server.address().port + '/#' + ticket(store))
   await p.getByText('连接第一个 Agent').waitFor()
-  assert(!/Orca/.test(await p.locator('body').innerText()))
   assert.deepEqual(store.rooms(), [])
   if (process.env.OKH_SHOTS) {
     mkdirSync(process.env.OKH_SHOTS, { recursive: true })
@@ -81,7 +75,6 @@ try {
   if (process.platform !== 'win32') assert.equal(loginChecks, 0)
   await click('管理连接')
   await p.getByText('OAuth 登录', { exact: true }).waitFor()
-  await p.getByText('本机直连', { exact: true }).waitFor()
   assert(!authenticated)
   await p.getByRole('button', { name: '使用 Google 登录' }).waitFor()
   assert.equal(loginChecks, 1)
@@ -97,7 +90,6 @@ try {
   await p.getByRole('button', { name: '继续官方登录' }).waitFor({ state: 'hidden' })
   await p.locator('.oauth-settings button:enabled', { hasText: '重新授权' }).waitFor()
   assert.equal(authRequests, 2)
-  assert.equal(await p.getByText('启动 Orca').count(), 0)
   await p.keyboard.press('Escape')
   tools.add('antigravity')
   await click('重新检测')
@@ -116,7 +108,7 @@ try {
   assert.equal(await draft.inputValue(), '检查笔记')
   await click('新建项目')
   await click('添加已有项目')
-  await p.getByText(/本机管理 · 无需 Orca/).waitFor()
+  await p.getByText(/本机管理/).waitFor()
   await p.locator('#folder').fill(folder)
   await click('添加项目')
   await p.locator('.welcome').getByText('Notes', { exact: true }).first().waitFor({ state: 'attached' })
@@ -143,9 +135,8 @@ try {
   assert.equal(grokActions.at(-1), 'returnToChat')
   assert.equal(await reconnect.count(), 0)
   assert.deepEqual(sent, ['antigravity'])
-  assert.equal(native, 0)
   assert.deepEqual(errors, [])
-  console.log('Fresh profile, no Orca: onboarding, detection, local project and direct chat passed')
+  console.log('Fresh profile: onboarding, detection, local project and direct chat passed')
 } finally {
   await browser.close()
   await new Promise((done) => app.server.close(done))

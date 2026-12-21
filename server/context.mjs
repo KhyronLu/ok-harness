@@ -145,15 +145,6 @@ function loadHistory(s, r, before, pinsOnly, trace) {
       room.id,
       Number.isFinite(limit) ? limit : Number.MAX_SAFE_INTEGER,
     )) {
-      // Native Orca sessions retain their own transcript. Only carry the gap
-      // created by direct turns, plus any explicitly marked earlier evidence.
-      if (
-        room.id === r.id &&
-        r.skipNative &&
-        !marked.has(m.seq) &&
-        (m.seq <= r.skipNative.through || m.seq === r.skipNative.reply)
-      )
-        continue
       if (pinsOnly && !marked.has(m.seq)) continue
       const detail = m.detail ? JSON.parse(m.detail) : null
       if (detail?.quotes) m.quotes = detail.quotes
@@ -313,13 +304,4 @@ export function prepareContext(s, r, before, msg, cap, model, pinsOnly = false, 
 }
 export function contextFor(s, r, before, msg, cap, model, pinsOnly = false) {
   return prepareContext(s, r, before, msg, cap, model, pinsOnly)()
-}
-
-export function orcaContinuation(room, member) {
-  const session = room.sessions[member]
-  if (!session || room.switchFrom || room.restartContext) return { room, session: null }
-  if (!room.returnContext) return { room, session }
-  const cursor = room.orcaCursor
-  if (cursor?.session !== session || !Number.isSafeInteger(cursor.through)) return { room, session: null }
-  return { room: { ...room, skipNative: cursor }, session }
 }

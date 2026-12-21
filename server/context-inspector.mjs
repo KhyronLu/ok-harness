@@ -43,15 +43,7 @@ export function contextInspector(s, e, a) {
   const persona = id?.startsWith('local:') && s.get('persona:' + id)?.persona
   check(group || (r.kind === 'chat' && (supported.has(id) || persona)), '当前成员自行管理历史')
   const global = limits(s, r).global
-  const native =
-    !group &&
-    !persona &&
-    id !== 'claude-code' &&
-    !!r.project &&
-    !e.project(r.project)?.localOnly &&
-    !r.requestAccess &&
-    !a.direct
-  const perMessage = group || persona ? 165000 : native || id === 'antigravity' ? 180000 : 420000
+  const perMessage = group || persona ? 165000 : id === 'antigravity' ? 180000 : 420000
   // Submitted only to the loopback service on explicit inspection. No disk
   // or remote model receives draft text. Attachments and images are excluded.
   const query = typeof a.query === 'string' ? a.query.slice(-2400) : ''
@@ -62,7 +54,6 @@ export function contextInspector(s, e, a) {
     r.queue.length ||
     r.next ||
     r.summarizing ||
-    s.get('orca-pending:' + r.id) ||
     r.state === 'closed'
   )
   const revision = () =>
@@ -71,16 +62,12 @@ export function contextInspector(s, e, a) {
         through,
         r.members,
         r.models,
-        r.sessions,
-        r.switchFrom,
         r.handoff,
         r.contextPins,
         r.contextSource,
         r.contextLimit,
         r.compaction,
-        r.restartContext,
         global,
-        native,
         query,
         r.usage?.window,
       ]),
@@ -95,8 +82,6 @@ export function contextInspector(s, e, a) {
       else delete r.contextLimit
     } else if (action === 'undo') {
       check(r.compaction, '没有可撤销的压缩')
-      if (r.restartContext === 'compact') delete r.restartContext
-      else if (r.sessions[id]) r.restartContext = 'restore'
       delete r.compaction
     } else check(action === 'compact', '无效的上下文操作')
   }
@@ -132,7 +117,6 @@ export function contextInspector(s, e, a) {
       proposal = { tokens: preview.tokens, included: preview.included }
       if (action === 'compact') {
         r.compaction = { ...plan, at: Date.now(), from: current.tokens, to: preview.tokens }
-        if (r.sessions[id]) r.restartContext = 'compact'
         current = measure(r.compaction, true)
       }
     }
@@ -152,8 +136,6 @@ export function contextInspector(s, e, a) {
     thresholdOptions: caps.filter((n) => !global || n <= global),
     pinCount: (r.contextPins?.length || 0) + (r.contextSource?.pins?.length || 0),
     compaction: r.compaction,
-    native: native && !!r.sessions[id],
-    restart: r.restartContext,
     original: id === 'claude-history',
     draft: !!query,
   }

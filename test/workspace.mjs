@@ -63,7 +63,7 @@ const saved = s.post(
 const calls = [],
   errors = []
 const app = web(s, resolve('dist'), {
-  load: async () => ({ online: false, agents, projects: [] }),
+  load: async () => ({ agents, projects: [] }),
   historyList: async () => ({ items: [] }),
   ask: async (id, prompt) => {
     calls.push({ id, prompt })

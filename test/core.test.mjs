@@ -12,7 +12,6 @@ import { engine } from '../server/engine.mjs'
 import { relay, mcp, deliver, tool } from '../server/relay.mjs'
 import { web, ticket } from '../server/web.mjs'
 const inv = () => ({
-  online: true,
   agents: ['codex', 'antigravity', 'dsh'].map((id) => ({ id, name: id, models: [] })),
   projects: [],
 })
@@ -257,7 +256,7 @@ test('planning only proposes tasks, explicit model change affects subsequent tur
   const calls = []
   const get = () => ({
     ...inv(),
-    agents: [{ id: 'codex', name: 'Codex', native: true, models: [{ id: 'a' }, { id: 'b' }], model: 'a' }],
+    agents: [{ id: 'codex', name: 'Codex', installed: true, models: [{ id: 'a' }, { id: 'b' }], model: 'a' }],
   })
   const e = engine(s, get, async (_, prompt, m) => {
     calls.push(m)

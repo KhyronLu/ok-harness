@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const denies =
-  /(?:^|\/)(?:\.env(?:\.|$)|\.(?:ssh|codex|claude(?:\.json)?|gemini|basic-memory|dsh|orca|gnupg|npmrc|netrc|auth)(?:$|\/)|(?:private|basic-memory|build|dist|node_modules|captures|attachments|screenshots|replay-(?:data|results))\/|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)|[^/]*(?:secret|credential|oauth|token|cookie|^auth)[^/]*\.(?:json|ya?ml|txt|toml|log|ini)$)|(?:^|\/)auth\.json$|\.(?:db|sqlite)[^/]*$|\.(?:p8|pfx|p12|pem|key|har|log|trace|session|jsonl|ndjson|zip|tgz|dmg|bundle|keychain-db)$|\.private\./i
+  /(?:^|\/)(?:\.env(?:\.|$)|\.(?:ssh|codex|claude(?:\.json)?|gemini|basic-memory|dsh|gnupg|npmrc|netrc|auth)(?:$|\/)|(?:private|basic-memory|build|dist|node_modules|captures|attachments|screenshots|replay-(?:data|results))\/|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$)|[^/]*(?:secret|credential|oauth|token|cookie|^auth)[^/]*\.(?:json|ya?ml|txt|toml|log|ini)$)|(?:^|\/)auth\.json$|\.(?:db|sqlite)[^/]*$|\.(?:p8|pfx|p12|pem|key|har|log|trace|session|jsonl|ndjson|zip|tgz|dmg|bundle|keychain-db)$|\.private\./i
 const rules = [
   [
     'account files',

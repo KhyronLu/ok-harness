@@ -64,7 +64,7 @@ export function routines(s, e, dashboard, { ready = () => true, now = Date.now }
   const unread = () => list().filter((r) => r.unread).length
   function projectKey(id) {
     const p = e.project(id)
-    check(p?.path, '请选择已连接的本机项目')
+    check(p?.path && !p.offline, '请选择已连接的本机项目')
     let path, info
     try {
       path = realpathSync(p.path)
@@ -75,7 +75,7 @@ export function routines(s, e, dashboard, { ready = () => true, now = Date.now }
   }
   function validate(r) {
     check(projectKey(r.project) === r.pathKey, '项目路径已变化，请重新确认')
-    const codex = e.roster().find((a) => a.id === 'codex' && !a.disabled && !a.bot && !a.persona)
+    const codex = e.roster().find((a) => a.id === 'codex' && !a.disabled && !a.persona)
     check(r.model && codex?.models?.some((m) => m.id === r.model), '所选 Codex 模型暂不可用')
   }
   function update(a, prev) {

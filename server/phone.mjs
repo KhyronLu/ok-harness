@@ -53,13 +53,12 @@ export function phones(
       '请先选择 Codex 或 Antigravity 单聊，或已关联项目的群聊',
     )
     const project = e.project(r.project)
-    check(!r.project || project?.path, '项目未连接', 409)
+    check(!r.project || (project?.path && !project.offline), '项目未连接', 409)
     const original =
       direct &&
       r.origin?.source === member &&
       !r.origin.detached &&
       r.origin.through === last.get(id)?.seq &&
-      !Object.keys(r.sessions).length &&
       !r.active &&
       !r.queue.length
     check(!original || !r.origin.archived, '归档对话无法实时跟随')
@@ -67,7 +66,7 @@ export function phones(
     const viewOnly = original && (r.origin.client === 'cli' || !!r.nativeChoice)
     // Lock each grant to the reviewed route. A desktop handoff or local
     // continuation invalidates a grant rather than redirecting a phone message.
-    const route = team ? 'harness' : original ? 'native' : r.project && !project.localOnly ? 'orca' : 'harness'
+    const route = team ? 'harness' : original ? 'native' : 'harness'
     return {
       id,
       member: direct ? member : undefined,
@@ -86,7 +85,7 @@ export function phones(
   }
   function grant(id, write) {
     const g = scope(id)
-    return { ...g, write: write === true && !g.viewOnly && !g.group && g.route !== 'orca', seen: last.get(id)?.seq || 0 }
+    return { ...g, write: write === true && !g.viewOnly && !g.group, seen: last.get(id)?.seq || 0 }
   }
   function names(r) {
     const roster = typeof e.roster === 'function' ? e.roster() : []
@@ -129,7 +128,7 @@ export function phones(
   async function snapshot(g) {
     valid(g)
     const project = e.project(s.room(g.id).project)
-    if (project?.localOnly) await verifyProject(s, project)
+    if (project) await verifyProject(s, project)
     let snap
     if (g.route === 'native') {
       check(follow, '自动同步未就绪', 503)
@@ -263,7 +262,7 @@ export function phones(
         if (outcome === 'stopped') stopped.set(g.id, origin.through)
         result = { outcome }
       } else {
-        check(g.route === 'harness' && !r.switchFrom && r.state === 'open', '请在 Mac 处理当前状态', 409)
+        check(g.route === 'harness' && r.state === 'open', '请在 Mac 处理当前状态', 409)
         check(
           op === 'stop' || (!r.requestAccess && !r.hasFiles),
           '本轮带有临时权限或附件，请等回复后发送',

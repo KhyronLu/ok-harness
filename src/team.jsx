@@ -27,7 +27,18 @@ export const canWrite = (agent, id) => {
 
 /* ---------- Home: pick one member to chat, or 2–4 to form a team ---------- */
 
-export function MemberPicker({ options, picked, team, setTeam, pick, lead, setLead, discuss, setDiscuss, agent }) {
+export function MemberPicker({
+  options,
+  picked,
+  team,
+  setTeam,
+  pick,
+  lead,
+  setLead,
+  discuss,
+  setDiscuss,
+  agent,
+}) {
   return (
     <div className="member-picker">
       <div className="mode-switch" role="radiogroup" aria-label="对话方式">
@@ -166,7 +177,7 @@ function Steps({ work, agent, verifying, steer }) {
 
 export function Changes({ work, changes }) {
   const c = changes || work?.changes
-  if (!c || (work && work.access !== 'workspace-write')) return null
+  if (!c || (work && !work.isolated && work.access !== 'workspace-write')) return null
   if (!c.git) return <small className="team-changes">不是 Git 仓库，无法列出改动</small>
   if (!c.count) return <small className="team-changes">项目里没有未提交的改动</small>
   const additions = c.stat?.match(/([\d,]+) insertion(?:s)?\(\+\)/)?.[1],
@@ -195,10 +206,74 @@ export function Changes({ work, changes }) {
         {c.count > c.files.length && <li>……共 {c.count} 项</li>}
       </ul>
       {c.stat && <pre>{c.stat}</pre>}
-      <small>用 git diff 查看细节；要全部撤销可用 git stash -u（含新文件）。</small>
+      <small>
+        {work?.isolated ? '相对工作树起点，含新增文件，不含 Git 忽略的文件。' : '用 git diff 查看细节。'}
+      </small>
     </details>
   )
 }
+function TreeActions({ work, act }) {
+  const [action, choose] = useState('')
+  const [busy, setBusy] = useState(false)
+  const tree = work.tree
+  if (!tree) return work.resolution ? <small>{work.resolution}</small> : null
+  const applying = action === 'apply'
+  const title = tree.applied ? '重试清理' : applying ? '应用到项目' : '丢弃独立工作树'
+  const close = () => {
+    if (!busy) choose('')
+  }
+  async function submit() {
+    setBusy(true)
+    try {
+      await act('teamTree', { action, treeId: tree.id, confirm: true })
+      choose('')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="team-head">
+      <small className="cut" title={tree.branch}>
+        独立工作树 · {tree.branch}
+      </small>
+      {work.ended && act && (
+        <>
+          <Button className="primary" onClick={() => choose('apply')}>
+            {tree.applied ? '重试清理' : '应用到项目'}
+          </Button>
+          {!tree.applied && (
+            <Button className="outline" onClick={() => choose('discard')}>
+              丢弃
+            </Button>
+          )}
+        </>
+      )}
+      {action && (
+        <Sheet title={title} close={close}>
+          <div className="switch-dialog">
+            <b>{tree.branch}</b>
+            <p>
+              {tree.applied
+                ? '改动已应用。只清理工作树和临时分支，不会再次写入原项目。'
+                : applying
+                  ? '改动将作为未提交的修改写入原项目，随后删除临时工作树和分支。Git 忽略的文件不会复制。主工作区有改动或分支已变化时会停止。'
+                  : '将永久删除该工作树、其中的所有本地文件和临时分支。原项目保持不变。'}
+            </p>
+            <footer>
+              <Button disabled={busy} onClick={close}>
+                取消
+              </Button>
+              <Button disabled={busy} className="primary" onClick={submit}>
+                {busy ? '正在处理…' : tree.applied ? '确认清理' : applying ? '确认应用' : '确认丢弃'}
+              </Button>
+            </footer>
+          </div>
+        </Sheet>
+      )}
+    </div>
+  )
+}
+
 export function TeamBar({ r, data, agent, act, plan }) {
   const work = r.work
   const linked = data.projects.find((p) => p.id === r.project)
@@ -227,17 +302,20 @@ export function TeamBar({ r, data, agent, act, plan }) {
           steer={(task, op) => act('teamTask', { task, op })}
         />
         <Changes work={work} />
+        <TreeActions key={work.id} work={work} act={act} />
       </div>
     )
   if (r.active || r.queue?.length) return null
-  if (work && work.ended && Date.now() - work.ended < 36e5 * 12) {
+  if (work && work.ended && (work.tree || Date.now() - work.ended < 36e5 * 12)) {
     const left = work.tasks.filter((t) => ['failed', 'skipped'].includes(t.state))
     const done = work.tasks.filter((t) => t.state === 'done').length
     return (
       <div className={'team-bar ' + work.state}>
         <div className="team-head">
           {work.state === 'done' ? <Check size={16} /> : <TriangleAlert size={16} />}
-          <b>{work.state === 'done' ? '团队已完成分工' : work.state === 'failed' ? '执行中断' : '已停止执行'}</b>
+          <b>
+            {work.state === 'done' ? '团队已完成分工' : work.state === 'failed' ? '执行中断' : '已停止执行'}
+          </b>
           <small>
             {done} / {work.tasks.length} 项完成
           </small>
@@ -261,6 +339,7 @@ export function TeamBar({ r, data, agent, act, plan }) {
         </div>
         {work.state !== 'done' && <Steps work={work} agent={agent} />}
         <Changes work={work} />
+        <TreeActions key={work.id} work={work} act={act} />
       </div>
     )
   }
@@ -270,7 +349,11 @@ export function TeamBar({ r, data, agent, act, plan }) {
       <div className="team-head">
         <Rocket size={16} />
         <b>讨论好了？</b>
-        <small>{linked ? '让成员按分工在「' + linked.name + '」里把事情做完' : '关联本机项目后，成员可以按分工把事情做完'}</small>
+        <small>
+          {linked
+            ? '让成员按分工在「' + linked.name + '」里把事情做完'
+            : '关联本机项目后，成员可以按分工把事情做完'}
+        </small>
         <span className="spacer" />
         {!linked && !r.contextSource && (
           <Project data={data} value="" change={(project) => act('linkProject', { project })} />
@@ -302,10 +385,12 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
   const [confirmed, confirm] = useState(false)
   const [verify, setVerify] = useState(true)
   const [tree, setTree] = useState(null)
+  const [isolate, setIsolate] = useState(true)
+  const [available, setAvailable] = useState(false)
   const [dirtyOk, allowDirty] = useState(false)
   const [scope] = useState({ id: r.id, project: r.project })
   const project = data.projects.find((p) => p.id === scope.project)
-  const changed = !project || r.id !== scope.id || r.project !== scope.project
+  const changed = !project || project.offline || r.id !== scope.id || r.project !== scope.project
   const writers = (tasks || []).some((t) => canWrite(agent, t.target))
   const writing = write && writers
   useEffect(() => {
@@ -315,21 +400,28 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
     setTree(null)
     allowDirty(false)
     confirm(false)
-    run('teamCheck', scope)
-      .then((value) => !cancelled && setTree(value))
+    run('teamCheck', { ...scope, isolated: isolate })
+      .then((value) => {
+        if (cancelled) return
+        if (isolate) setAvailable(!!value.base)
+        if (isolate && !value.base && !r.work?.tree) setIsolate(false)
+        else setTree(value)
+      })
       .catch((err) => !cancelled && setError(err.message))
     return () => {
       cancelled = true
     }
-  }, [writing, changed])
-  const risky = writing && tree && (!tree.git || tree.count > 0)
+  }, [writing, changed, isolate, r.work?.tree?.id])
+  const risky = writing && !isolate && tree && (!tree.git || tree.count > 0)
   // The confirmation sits below the task list; bring it into view when needed.
   const confirmRow = useRef()
   useEffect(() => {
     if (writing) confirmRow.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [writing, risky])
   const ready =
-    !changed && !busy && tasks?.length > 0 &&
+    !changed &&
+    !busy &&
+    tasks?.length > 0 &&
     tasks.every((t) => t.title.trim() && members.includes(t.target)) &&
     (!writing || (confirmed && tree?.projectKey && (!risky || dirtyOk)))
   async function split() {
@@ -358,6 +450,8 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
         tasks: tasks.map((t) => ({ ...t, title: t.title.trim(), spec: t.spec.trim() || t.title.trim() })),
         access: writing ? 'workspace-write' : 'read-only',
         confirmWrite: writing && confirmed,
+        isolated: writing && isolate,
+        ...(writing && isolate && { base: tree.base, ref: tree.ref, treeId: tree.treeId }),
         allowDirty: writing && dirtyOk,
         lead,
         verify,
@@ -376,13 +470,20 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
         {!tasks ? (
           <div className="plan-start">
             <p>
-              {planner ? '由一位成员把讨论结论拆成 1–5 项任务，或自己填写。' : '当前成员不支持自动拆分，请自己填写任务。'}
+              {planner
+                ? '由一位成员把讨论结论拆成 1–5 项任务，或自己填写。'
+                : '当前成员不支持自动拆分，请自己填写任务。'}
               确认后，成员会在「{project?.name}」里按顺序执行，每人做完在群里汇报。
             </p>
             <div className="row">
               {planner && (
                 <>
-                  <select aria-label="拆分人" value={planner} disabled={!!busy} onChange={(ev) => setLead(ev.target.value)}>
+                  <select
+                    aria-label="拆分人"
+                    value={planner}
+                    disabled={!!busy}
+                    onChange={(ev) => setLead(ev.target.value)}
+                  >
                     {planners.map((id) => (
                       <option key={id} value={id}>
                         由 {agent(id).name} 拆分
@@ -394,13 +495,17 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
                   </Button>
                 </>
               )}
-              <Button disabled={!!busy || changed} onClick={() => setTasks([{ ...blank(), target: fallback }])}>自己写</Button>
+              <Button disabled={!!busy || changed} onClick={() => setTasks([{ ...blank(), target: fallback }])}>
+                自己写
+              </Button>
             </div>
             {busy === 'plan' && <small className="typing">{agent(planner).name} 正在阅读讨论并拆分任务…</small>}
           </div>
         ) : (
           <>
-            {initial?.resume && <small>继续时会带上此前的补充说明和已完成任务的汇报。请重新确认本轮权限。</small>}
+            {initial?.resume && (
+              <small>继续时会带上此前的补充说明和已完成任务的汇报。请重新确认本轮权限。</small>
+            )}
             <ol className="plan-tasks">
               {tasks.map((t, i) => (
                 <li key={i}>
@@ -448,7 +553,11 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
               ))}
             </ol>
             {tasks.length < 6 && (
-              <Button icon={Plus} className="add-task" onClick={() => setTasks([...tasks, { ...blank(), target: fallback }])}>
+              <Button
+                icon={Plus}
+                className="add-task"
+                onClick={() => setTasks([...tasks, { ...blank(), target: fallback }])}
+              >
                 添加任务
               </Button>
             )}
@@ -462,7 +571,13 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
                 </span>
               </label>
               <label className={write ? 'on' : ''} aria-disabled={!writers}>
-                <input type="radio" name="access" disabled={!writers} checked={write} onChange={() => setWrite(true)} />
+                <input
+                  type="radio"
+                  name="access"
+                  disabled={!writers}
+                  checked={write}
+                  onChange={() => setWrite(true)}
+                />
                 <span>
                   允许 Codex 修改项目文件
                   <small>
@@ -472,29 +587,53 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
                   </small>
                 </span>
               </label>
+              {writing && tree?.git && available && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={isolate}
+                    disabled={!!r.work?.tree}
+                    onChange={(ev) => {
+                      setTree(null)
+                      confirm(false)
+                      setIsolate(ev.target.checked)
+                    }}
+                  />
+                  <span>
+                    在独立工作树里改（推荐）
+                    <small>
+                      {r.work?.tree
+                        ? '继续使用 ' + r.work.tree.branch
+                        : '从当前提交开始，不带入未提交的改动。验收后可应用或丢弃。'}
+                    </small>
+                  </span>
+                </label>
+              )}
               {writing && (
                 <label className="check confirm-write">
                   <input type="checkbox" checked={confirmed} onChange={(ev) => confirm(ev.target.checked)} />
                   我确认允许 Codex 修改「{project?.name}」里的文件
                 </label>
               )}
-              {writing && !tree && !changed && !error && <small className="tree-note">正在检查项目工作区…</small>}
+              {writing && !tree && !changed && !error && (
+                <small className="tree-note">正在检查项目工作区…</small>
+              )}
               {risky && (
                 <div className="tree-warning">
                   <TriangleAlert size={16} />
                   <div>
-                    <b>
-                      {tree.git
-                        ? '项目里已有 ' + tree.count + ' 处未提交的改动'
-                        : '这个项目不是 Git 仓库'}
-                    </b>
+                    <b>{tree.git ? '项目里已有 ' + tree.count + ' 处未提交的改动' : '这个项目不是 Git 仓库'}</b>
                     <small>
                       {tree.git
                         ? '团队的修改会和它们混在一起，事后不好区分。建议先提交或 git stash。'
                         : '改动无法用 git 检查或撤销，建议先初始化 Git 并提交一次。'}
                     </small>
                     <label className="check">
-                      <input type="checkbox" checked={dirtyOk} onChange={(ev) => allowDirty(ev.target.checked)} />
+                      <input
+                        type="checkbox"
+                        checked={dirtyOk}
+                        onChange={(ev) => allowDirty(ev.target.checked)}
+                      />
                       我知道，仍然开工
                     </label>
                   </div>
@@ -518,7 +657,11 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
             </div>
           </>
         )}
-        {(changed || error) && <p role="alert" className="form-error">{changed ? '关联项目已变化，请重新打开分工并确认项目。' : error}</p>}
+        {(changed || error) && (
+          <p role="alert" className="form-error">
+            {changed ? '关联项目已变化，请重新打开分工并确认项目。' : error}
+          </p>
+        )}
         <footer>
           <small className={tasks && writing && (!confirmed || (risky && !dirtyOk)) ? 'needs' : ''}>
             {tasks && writing && !confirmed
@@ -526,8 +669,10 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
               : tasks && risky && !dirtyOk
                 ? '请先处理上方的未提交改动提醒。'
                 : tasks
-              ? '按顺序执行，共 ' + (tasks.length + (verify ? 1 : 0)) + ' 次成员调用，使用各自的额度。'
-              : planner ? '拆分会调用一次所选成员。' : '手动分工不会调用成员。'}
+                  ? '按顺序执行，共 ' + (tasks.length + (verify ? 1 : 0)) + ' 次成员调用，使用各自的额度。'
+                  : planner
+                    ? '拆分会调用一次所选成员。'
+                    : '手动分工不会调用成员。'}
           </small>
           <Button onClick={close}>取消</Button>
           {tasks && (
@@ -542,7 +687,7 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
 }
 
 // Details pane: the latest run, kept after the bar above the composer is gone.
-export function TeamTasks({ r, agent }) {
+export function TeamTasks({ r, agent, act }) {
   const work = r.work
   if (!work) return <small>讨论出方案后，用「让团队开工」把任务分给成员。</small>
   return (
@@ -550,10 +695,16 @@ export function TeamTasks({ r, agent }) {
       <small>
         {{ running: '执行中', done: '已完成', failed: '执行中断', stopped: '已停止' }[work.state]} ·{' '}
         {work.access === 'workspace-write' ? 'Codex 可改文件' : '只读'} ·{' '}
-        {new Date(work.started).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+        {new Date(work.started).toLocaleString('zh-CN', {
+          month: 'numeric',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })}
       </small>
       <Steps work={work} agent={agent} verifying={r.phase === 'verify'} />
       <Changes work={work} />
+      <TreeActions key={work.id} work={work} act={act} />
     </div>
   )
 }

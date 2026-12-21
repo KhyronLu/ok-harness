@@ -38,8 +38,6 @@ const calls = [],
   errors = []
 const app = web(s, resolve('dist'), {
   load: async () => ({
-    online: false,
-    orcaDisabled: true,
     agents: ['codex', 'antigravity'].map((id) => ({
       id,
       name: id === 'codex' ? 'Codex' : 'Antigravity',

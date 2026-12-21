@@ -66,7 +66,7 @@ const app = web(s, resolve('dist'), {
       ? { title: '草稿保存测试', anchor: 'a'.repeat(64), temporary: true }
       : { answer: 'Gemini 已收到草稿。', anchor: 'b'.repeat(64) }
   }),
-  load: async () => ({ online: false, orcaDisabled: true, projects: [], agents }),
+  load: async () => ({ projects: [], agents }),
   historyList: async () => ({ items: [] }),
   readSnapshot: async (p, origin) => {
     assert.equal(p.id, project.id)

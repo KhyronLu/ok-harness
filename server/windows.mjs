@@ -48,7 +48,7 @@ export function windowsCommand(
   name,
   { env = process.env, home = homedir(), node = process.execPath, file = isFile, read = readShim } = {},
 ) {
-  if (!/^(?:codex|dsh|agy|orca|git|basic-memory|claude|pdftotext)$/.test(name)) return
+  if (!/^(?:codex|dsh|agy|git|basic-memory|claude|pdftotext)$/.test(name)) return
   const local = windowsPath(env.LOCALAPPDATA)
   const roaming = windowsPath(env.APPDATA)
   const folders = [

@@ -1,3 +1,4 @@
+import { registerFixtures } from './fixtures.mjs'
 import { chromium, webkit } from 'playwright'
 import { strict as assert } from 'node:assert'
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
@@ -14,12 +15,13 @@ const models = ['GPT-6.3-Astra', 'GPT-6.2-Astra', 'GPT-6.2-Sol', 'GPT-6.1', 'GPT
   efforts: ['low', 'medium', 'high', 'xhigh', 'persistent'].map((value) => ({ value })),
 }))
 const project = { name: '项目笔记', repo: 'studio', id: 'studio', main: true, path: folder, branch: 'main' }
+registerFixtures(s,[project])
 const agents = ['Codex', 'Antigravity', 'DeepSeek', 'WorkBuddy'].map((name, i) => ({
   id: ['codex', 'antigravity', 'dsh', 'workbuddy'][i],
   name,
   model: models[0].id,
   models,
-  native: true,
+  installed: true,
 }))
 const records = Array.from({ length: 24 }, (_, i) => ({
   title:
@@ -42,7 +44,7 @@ const text =
 const inputs = [],
   errors = []
 const app = web(s, resolve('dist'), {
-  load: async () => ({ agents, online: true, projects: [project] }),
+  load: async () => ({ agents, projects: [project] }),
   historyList: async (_p, cursor, archived) =>
     archived
       ? { items: [{ ...records[0], archived: true, id: 'archive-1', title: '旧版原型' }] }
@@ -125,7 +127,7 @@ try {
   await click(p, '选择访问权限')
   await p.locator('.access-option').filter({ hasText: '完全访问' }).click()
   await click(p, '取消')
-  assert.match(await p.locator('.access-trigger').innerText(), /Orca/)
+  assert.match(await p.locator('.access-trigger').innerText(), /只读/)
   await click(p, '选择访问权限')
   await p.locator('.access-option').filter({ hasText: '只读' }).click()
   const chooser = p.waitForEvent('filechooser')

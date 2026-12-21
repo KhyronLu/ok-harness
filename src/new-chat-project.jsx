@@ -12,8 +12,10 @@ export function NewChatProject({ data, value, change, create }) {
   const label = selected?.name || (value ? '重新选择项目' : independent)
   const term = query.trim().toLowerCase()
   const items = anchor
-    ? data.projects.filter((p) =>
-        [p.name, p.branch, data.local && p.path].some((part) => part && part.toLowerCase().includes(term)),
+    ? data.projects.filter(
+        (p) =>
+          !p.offline &&
+          [p.name, p.branch, data.local && p.path].some((part) => part && part.toLowerCase().includes(term)),
       )
     : []
   const counts = new Map()

@@ -9,7 +9,6 @@ export function useHistoryFollow(room) {
     room?.followable &&
     !room.active &&
     !room.queue.length &&
-    !Object.keys(room.sessions).length &&
     (room.messages.at(-1)?.seq || 0) === room.origin.through
       ? room.id
       : null
@@ -136,7 +135,6 @@ export function Continuation({ room, label, follow, act, toast, settings }) {
   else if (source === 'workbuddy') hint = '仅支持导入 · 选择成员后独立续写'
   else if (!original)
     hint = room.members[0] === 'claude-history' ? '请在下方选择接续成员' : '发送后独立保存，原会话不变'
-  else if (source === 'orca') hint = '由 Orca 管理原会话'
   else if (info.needsCode) hint = '启用 Claude Code 后可发回原会话'
   else if (window && info.choice) hint = '发送时在原窗口切换并核对模型'
   else if (window) hint = '发到原窗口 · 请保持此对话可见'
@@ -204,9 +202,7 @@ export function Continuation({ room, label, follow, act, toast, settings }) {
       {!follow &&
         info &&
         !info.detached &&
-        source !== 'orca' &&
         !room.active &&
-        !Object.keys(room.sessions).length &&
         (room.messages.at(-1)?.seq || 0) === origin.through && (
           <Button
             title={'同步 ' + label + ' 原会话'}

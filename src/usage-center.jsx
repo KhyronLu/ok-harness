@@ -30,7 +30,7 @@ const channels = {
   app: 'App',
   cli: 'CLI',
   direct: '直连',
-  orca: 'Orca',
+  history: '历史渠道',
   desktop: '桌面 Bot',
   legacy: '旧版快照',
 }

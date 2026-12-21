@@ -80,8 +80,6 @@ export function PhoneSettings({ id }) {
               ? '命令行原会话在手机上仅可查看，请在 Mac 上续写。'
               : room.route === 'native'
               ? '跟随原客户端。发言和停止需保持 Mac 已解锁，原窗口显示此对话，并允许辅助功能。'
-              : room.route === 'orca'
-                ? 'Orca 托管任务仅可查看，请在原客户端控制。'
                 : '手机操作保存在当前 Harness 对话，运行时的补充会排在本轮之后。'}
           </small>
         </>
@@ -163,7 +161,7 @@ export function PhoneSettings({ id }) {
           ) : (
             room && (
               <>
-                {room.route !== 'orca' && !room.group && !room.viewOnly && (
+                {!room.group && !room.viewOnly && (
                   <label className="check">
                     <input type="checkbox" checked={write} onChange={(e) => allow(e.target.checked)} />
                     允许手机在此对话发言、补充指令和停止任务

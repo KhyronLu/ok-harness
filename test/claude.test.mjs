@@ -1,3 +1,4 @@
+import { registerFixtures } from './fixtures.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
@@ -63,7 +64,6 @@ test('Claude Code login detection projects only a known auth method and credenti
   const env = {
     ANTHROPIC_API_KEY: 'a',
     CLAUDE_CODE_OAUTH_TOKEN: 'b',
-    ORCA_KEY: 'hidden',
     OPENAI_API_KEY: 'c',
     GITHUB_TOKEN: 'hidden',
     OKH_AUTH: 'hidden',
@@ -298,16 +298,16 @@ test('Claude history counts repeated blocks and forks once and preserves the ori
   assert.equal((await read()).totals.count, 3)
   assert.equal(s.db.prepare('select count(*) as n from usage_events').get().n, 0)
 })
-test('Claude Code is separate from Desktop and Orca and cannot be remotely driven or assigned an automatic meeting', async (t) => {
+test('Claude Code is separate from Desktop and cannot be remotely driven or assigned an automatic meeting', async (t) => {
   const { s, root } = setup(t),
     calls = []
   const project = { id: 'project', path: root, name: 'sample', branch: 'main' }
+  registerFixtures(s,[project])
   const e = engine(
     s,
     () => ({
       agents: [{ id: 'codex', model: 'demo', models: [{ id: 'demo' }] }],
       projects: [project],
-      online: true,
     }),
     async (id, prompt, model, signal, delta, list, effort, options) => {
       calls.push({
@@ -336,7 +336,6 @@ test('Claude Code is separate from Desktop and Orca and cannot be remotely drive
   await wait()
   assert.deepEqual(calls[0], { id: codeId, method: 'claude.ai', cwd: root, mode: 'read-only', chat: true })
   assert.equal(s.room(id).usage.via, 'Claude Code')
-  assert.deepEqual(s.room(id).sessions, {})
   assert.throws(() => e.action('post', { id, body: 'remote' }))
   await assert.rejects(e.coordinate(id, 'plan', codeId))
   e.action('handoff', { id, member: 'codex', from: codeId }, { local: true })

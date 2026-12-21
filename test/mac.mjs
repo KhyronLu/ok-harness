@@ -23,7 +23,7 @@ const app = web(s, resolve('dist'), {
     unavailable: [],
   }),
   historyList: async () => ({ items: [] }),
-  load: async () => ({ online: false, projects: [], agents: [{ id: 'codex', name: 'Codex' }] }),
+  load: async () => ({ projects: [], agents: [{ id: 'codex', name: 'Codex' }] }),
 })
 let requests = 0,
   shared = false

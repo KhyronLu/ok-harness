@@ -202,7 +202,7 @@ export async function deliver(s, send = fetch) {
       s.save(r)
       return { meetingId: r.id, event: r.waiting.grok.event }
     }
-    const t = s.list('task:').find((t) => t.notice === 'queued')
+    const t = s.list('task:').find((t) => t.kind === 'relay' && t.notice === 'queued')
     if (t) {
       t.notice = 'sending'
       s.saveTask(t)

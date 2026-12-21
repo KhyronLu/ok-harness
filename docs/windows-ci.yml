@@ -25,7 +25,6 @@ jobs:
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
       OKH_NO_OPEN: '1'
-      OKH_ORCA: 'off'
       TARGET_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

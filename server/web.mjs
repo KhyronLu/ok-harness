@@ -22,9 +22,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHmac } from 'node:crypto'
 import { check, line, hash, uid, secret, stateOf } from './store.mjs'
-import { collaboration } from './collaboration.mjs'
 import { canCoordinate, engine } from './engine.mjs'
-import * as orca from './orca.mjs'
+import { base, inventory as loadLocal } from './inventory.mjs'
 import { probeDesktop, desktopAgent, openDesktop, isDesktop } from './grok.mjs'
 import { geminiDesktop, geminiId } from './gemini.mjs'
 import { officialLogin } from './official-login.mjs'
@@ -42,6 +41,7 @@ import {
   syncHistory,
 } from './projects.mjs'
 import { projectPreview } from './preview.mjs'
+import { pendingTree, resolveTree, treeBase, verifyTree } from './worktrees.mjs'
 import { branches, switchBranch, worktreeChanges } from './branches.mjs'
 import { prepareFiles, readFile } from './files.mjs'
 import { tool } from './relay.mjs'
@@ -58,24 +58,23 @@ export function web(
   s,
   dist,
   {
-    load = orca.inventory,
+    load = loadLocal,
     ask,
     shutdown,
-    probe = !windows && load === orca.inventory ? probeDesktop : async () => null,
+    probe = !windows && load === loadLocal ? probeDesktop : async () => null,
     sendDesktop,
-    gemini = process.platform === 'darwin' && load === orca.inventory ? geminiDesktop(s) : null,
-    accounts = load === orca.inventory ? officialLogin() : null,
+    gemini = process.platform === 'darwin' && load === loadLocal ? geminiDesktop(s) : null,
+    accounts = load === loadLocal ? officialLogin() : null,
     historyList = threads,
     scanHistory,
     readHistory,
-    readSnapshot = load === orca.inventory ? nativeSnapshot : null,
+    readSnapshot = load === loadLocal ? nativeSnapshot : null,
     readActivity = (p, o, t) => (o.source === 'codex' ? codexActivity(p, o, t) : desktopActivity(p, o, t)),
     measurements,
     mobile,
     continuation,
-    clients = process.platform === 'darwin' && load === orca.inventory ? installedClients() : [],
+    clients = process.platform === 'darwin' && load === loadLocal ? installedClients() : [],
     clientOps,
-    configureOrca,
     checkCode = probeCode,
     memory = localMemory(),
     inspectChanges = worktreeChanges,
@@ -87,7 +86,7 @@ export function web(
   const follow = readSnapshot && historyFollower(s, readSnapshot)
   const changes = s.db.prepare('SELECT total_changes() AS n')
   const externalChanges = s.db.prepare('PRAGMA data_version')
-  let inv = { online: false, projects: [], agents: [] }
+  let inv = { projects: [], agents: [] }
   const discovery = projectDiscovery(s, () => inv, scanHistory)
   let projectRevision = 0
   // Sidebar searches may expand every project at once. Bound simultaneous
@@ -121,7 +120,7 @@ export function web(
   // conversation should not start a CLI just to populate a hidden panel.
   let deferLogin = !windows && !!accounts
   const refresh = async (checkLogin = false) => {
-    const nativeWindows = windows && load === orca.inventory
+    const nativeWindows = windows && load === loadLocal
     if (nativeWindows) {
       // A closed client must not silently turn an existing desktop draft into a CLI send.
       for (const id of await installedClients()) if (!clients.includes(id)) clients.push(id)
@@ -130,7 +129,7 @@ export function web(
     const [data, status, geminiState, loginState] = await Promise.all([
       nativeWindows ? load({ desktopClients: clients }) : load(), probe(), gemini?.availability(), deferLogin && !checkLogin ? inv.loginState : accounts?.list(),
     ])
-    if (clients.includes('codex') && load === orca.inventory) {
+    if (clients.includes('codex') && load === loadLocal) {
       const a = data.agents.find((item) => item.id === 'codex')
       if (a && !a.models?.length) {
         a.models = cachedCodexModels()
@@ -145,7 +144,7 @@ export function web(
       }
     }
     const defer = loading && process.platform === 'darwin' ? protectedProject : undefined
-    inv = { ...data, gemini: !!gemini, geminiState, loginState, projects: await projectCatalog(s, data, defer) }
+    inv = { ...data, gemini: !!gemini, geminiState, loginState, projects: await projectCatalog(s, defer) }
     updateDesktop(status)
     loading = false
     epoch = uid()
@@ -161,7 +160,6 @@ export function web(
   const phone = phones(s, dist, e, follow, mobile)
   const original = continuations(s, e, follow, phone.busy, continuation)
   const startClient = desktopNew(s, e, clients, clientOps)
-  const jobs = collaboration(s, e)
   const usageApi = dashboard(s, measurements)
   const busy = new Set(),
     previews = new Map()
@@ -186,7 +184,6 @@ export function web(
           codex: 'Codex',
           claude: r.origin.client === 'cli' ? 'Claude Code' : 'Claude Desktop',
           antigravity: 'Antigravity',
-          orca: 'Orca',
           dsh: 'DeepSeek',
           workbuddy: 'WorkBuddy',
         }[r.origin.source] + ' 历史',
@@ -220,47 +217,12 @@ export function web(
       if (a.kind === 'relay') return tool(s, 'host', 'relay_create_task', { ...data, key: a.key })
       if (a.kind === 'note')
         return s.once('me', 'note', a.key, () => s.makeTask({ ...data, target: 'me', kind: 'note' }))
-      check(
-        a.kind === 'orca' && (orca.base.includes(a.target) || a.target === 'workbuddy') && a.confirm === true,
-      )
-      check(
-        e.project(r.project)?.branch && e.roster().some((m) => m.id === a.target && m.native),
-        '需要 Git 项目和可用的 Orca 成员',
-      )
-      return exclusive('create:' + r.id, async () => {
-        let created = false
-        const model = e.select([a.target], a.model ? { [a.target]: a.model } : r.models)[a.target]
-        const effort = e.reasoning(a.target, model, a.effort ?? r.efforts?.[a.target])
-        const t = s.once('me', 'orca', line(a.key), () => {
-          created = true
-          return s.saveTask({ ...s.makeTask({ ...data, kind: 'orca' }), model, effort })
-        })
-        return created ? jobs.prepare(r, t, a.question) : s.task(t.id)
-      })
+      check(false, '不支持的任务类型')
     }
     return exclusive('task:' + a.taskId, async () => {
       const t = s.task(a.taskId)
-      if (op === 'toggle') {
-        check(t.kind === 'note')
-        return s.saveTask({ ...t, state: t.state === 'completed' ? 'pending' : 'completed' })
-      }
-      check(t.kind === 'orca')
-      const run = s.get('run:' + t.meetingId)
-      if (op === 'decide') {
-        check(t.state === 'gate')
-        await orca.resolveGate(run, t, a.resolution)
-        return s.saveTask({ ...t, state: 'ready' })
-      }
-      if (op === 'dispatch') {
-        check(a.confirm === true, '请确认派发')
-        return jobs.start(t, a.method || 'worker')
-      }
-      if (op === 'stopWorker') {
-        check(a.confirm === true)
-        return jobs.stop(t)
-      }
-      check(op === 'report')
-      return jobs.observe(t.id)
+      check(t.kind === 'note', '只有待办事项可以切换完成状态', 403)
+      return s.saveTask({ ...t, state: t.state === 'completed' ? 'pending' : 'completed' })
     })
   }
   function idleAt(p) {
@@ -269,31 +231,21 @@ export function web(
       rooms.some(
         (r) =>
           r.active ||
+          e.running.has(r.id) ||
           r.queue.length ||
           r.next ||
-          s.get('orca-pending:' + r.id) ||
           s.get('grok-pending:' + r.id) ||
-          ['running', 'summarizing'].includes(jobs.group(r.batch)?.state) ||
           phone.busy.has(r.id) ||
           busy.has('coordinate:' + r.id),
       )
     )
       return false
-    return !s
-      .list('task:')
-      .some(
-        (t) =>
-          t.kind === 'orca' &&
-          rooms.some((r) => r.id === t.meetingId) &&
-          ['creating', 'starting', 'dispatched', 'blocked', 'gate', 'ready'].includes(t.state),
-      )
+    return true
   }
   const tasks = routines(s, e, usageApi, {
     ready: () =>
-      !loading && !busy.has('orcaMode') && !jobs.busy.size && ![...busy].some((b) => b.startsWith('switch:')),
+      !loading && ![...busy].some((b) => b.startsWith('switch:')),
   })
-  let pendingApi = 0
-  const modeLocked = process.env.OKH_ORCA === 'off' || !configureOrca
   async function api(op, a, session, local) {
     if (windows && (op === 'phone' || op === 'desktop' || op === 'gemini'))
       check(false, '此连接目前只支持 macOS', 403)
@@ -353,39 +305,6 @@ export function web(
         return current
       })
     }
-    if (op === 'orcaMode') {
-      check(local && !modeLocked && typeof a.disabled === 'boolean', '当前启动方式不允许更改 Orca 连接', 403)
-      check(
-        !loading &&
-          !busy.size &&
-          !pendingApi &&
-          !jobs.busy.size &&
-          !e.running.size &&
-          !s
-            .rooms()
-            .some((r) => r.summarizing || r.active || r.queue.length || s.get('orca-pending:' + r.id)) &&
-          !s
-            .list('task:')
-            .some(
-              (t) => t.kind === 'orca' && ['starting', 'creating', 'dispatched', 'blocked'].includes(t.state),
-            ),
-        '有操作尚未结束，请稍后再切换连接',
-        409,
-      )
-      return exclusive('orcaMode', async () => {
-        const old = inv
-        try {
-          configureOrca(a.disabled)
-          await refresh()
-          s.set('disable-orca', a.disabled)
-          return { disabled: a.disabled }
-        } catch (error) {
-          configureOrca(!!old.orcaDisabled)
-          inv = old
-          throw error
-        }
-      })
-    }
     if (['usageDashboard', 'usageQuotas', 'usageRate', 'usagePreferences'].includes(op)) {
       check(local, '用量中心仅限本机查看', 403)
       return usageApi(op, a)
@@ -400,24 +319,8 @@ export function web(
         for (const item of inv.projects)
           if (samePath(item.path, p.path)) {
             item.branchVersion = uid()
-            if (!item.localOnly && item.branch) item.branch = result.current
+            item.branch = result.current
           }
-        s.tx(() => {
-          for (const room of s.rooms()) {
-            if (!samePath(e.project(room.project)?.path, p.path)) continue
-            // An existing Orca run/session may have been created against
-            // the old base. Never silently resume it on a different branch.
-            if (s.get('run:' + room.id)) s.set('run:' + room.id, null)
-            if (room.kind === 'chat' && Object.keys(room.sessions).length) {
-              room.previousSessions = [...(room.previousSessions || []), ...Object.values(room.sessions)]
-              room.sessions = {}
-              delete room.switchFrom
-              if (room.handoff) delete room.handoff.original
-              room.returnContext = true
-              s.set('room:' + room.id, room)
-            }
-          }
-        })
         epoch = uid()
         return result
       })
@@ -429,13 +332,12 @@ export function web(
         'original',
         'resume',
         'round',
-        'dispatch',
-        'collaborate',
         'coordinate',
         'teamRun',
         'teamTask',
+        'linkProject',
+        'close',
         'task',
-        'decide',
       ].includes(op)
     ) {
       const roomId = op === 'create' ? null : a.id || (a.taskId && s.get('task:' + a.taskId)?.meetingId)
@@ -528,24 +430,15 @@ export function web(
       check(local, '仅限本机', 403)
       return exclusive('register', async () => {
         check(!loading, '请等待本机项目加载完成')
-        const standalone = !inv.online || a.localOnly === true
-        const path = await registerProject(a, standalone ? null : orca.orca)
-        if (standalone) {
-          const existing = inv.projects.find((p) => samePath(p.path, path))
-          if (existing) {
-            check(existing.localOnly, '此目录已由 Orca 管理，可在对话中选择直连权限')
-            await verifyProject(s, existing)
-            return existing
-          }
-          const p = await rememberLocal(s, path)
-          inv.projects = [...inv.projects, p]
-          epoch = uid()
-          return p
+        const path = await registerProject(a)
+        const existing = inv.projects.find((p) => samePath(p.path, path))
+        if (existing) {
+          await verifyProject(s, existing)
+          return existing
         }
-        inv.projects = await projectCatalog(s, { online: true, projects: await orca.projectList() })
+        const p = await rememberLocal(s, path)
+        inv.projects = [...inv.projects, p]
         epoch = uid()
-        const p = inv.projects.find((p) => samePath(p.path, path))
-        check(p, '已添加到 Orca，请稍后刷新项目列表')
         return p
       })
     }
@@ -563,7 +456,7 @@ export function web(
         '仅可读取本项目已导入的历史',
         403,
       )
-      if (project.localOnly) await verifyProject(s, project)
+      await verifyProject(s, project)
       const target = s.db.prepare('SELECT author,body,at FROM msgs WHERE room=? AND seq=?').get(r.id, a.seq)
       check(target, '原消息不在此对话中', 404)
       return exclusive('activity:' + r.id + ':' + a.seq, () => readActivity(project, r.origin, target))
@@ -576,13 +469,13 @@ export function web(
       check(local && follow, '仅限本机', 403)
       const r = s.room(a.id)
       const project = e.project(r.project)
-      if (project?.localOnly) await verifyProject(s, project)
+      if (project) await verifyProject(s, project)
       return follow(project, r.id, a.version)
     }
     if (op === 'syncHistory') {
       check(local, '仅限本机', 403)
       const r = s.room(a.id)
-      if (e.project(r.project)?.localOnly) await verifyProject(s, e.project(r.project))
+      if (r.project) await verifyProject(s, e.project(r.project))
       return exclusive('sync:' + r.id, () => syncHistory(s, e.project(r.project), r.id, readHistory))
     }
     if (op === 'projectThreads' || op === 'importHistory') {
@@ -590,8 +483,7 @@ export function web(
       const p = e.project(a.project)
       check(p?.path, '请刷新项目列表')
       const indexOnly = op === 'projectThreads' && process.platform === 'darwin' && cachedProjectIndex(s, p)
-      if (!indexOnly && (p.localOnly || a.bulk === true)) await verifyProject(s, p)
-      check(!(op === 'importHistory' && p.localOnly && a.source === 'orca'), '此项目未连接 Orca')
+      if (!indexOnly) await verifyProject(s, p)
       if (op === 'projectThreads') return listProject(p, a.cursor, a.archived === true, a.recent === true)
       return exclusive('import:' + a.source + ':' + a.thread, async () => {
         if (a.preserve) {
@@ -615,7 +507,7 @@ export function web(
             phone.busy.delete(r.id)
           }
         }
-        if (a.bulk === true && a.source !== 'orca') {
+        if (a.bulk === true) {
           const old = s
             .rooms()
             .find(
@@ -629,7 +521,6 @@ export function web(
             if (
               old.active ||
               old.queue.length ||
-              Object.keys(old.sessions).length ||
               (s.recent(old.id, 1)[0]?.seq || 0) !== old.origin.through ||
               old.origin.archived !== !!a.archived
             )
@@ -664,29 +555,13 @@ export function web(
       } else await refresh(local && a.checkLogin === true)
       return {}
     }
-    if (op === 'workerOpen') {
-      const task = s.task(a.taskId)
-      check(task.kind === 'orca' && task.workspace)
-      await orca.orca('worktree', 'activate', '--worktree', 'id:' + task.workspace)
-      return {}
-    }
-    if (op === 'open') {
-      check(e.project(a.id) && !e.project(a.id).localOnly, '此项目仅在本机管理')
-      await orca.orca('worktree', 'activate', '--worktree', 'id:' + a.id)
-      return {}
-    }
-    if (op === 'launch') {
-      await orca.orca('open')
-      await refresh()
-      return {}
-    }
     if (op === 'limit') {
       check(Number.isInteger(a.limit) && a.limit > 0 && a.limit <= 20)
       return s.set('limit', a.limit)
     }
     if (op === 'persona') {
       const provider = a.provider
-      check(orca.base.includes(provider) || provider === 'workbuddy')
+      check(base.includes(provider) || provider === 'workbuddy')
       const name = line(a.name, 28)
       check(
         !/[\s@]/.test(name) &&
@@ -707,6 +582,13 @@ export function web(
         effort: e.reasoning(provider, model, a.effort),
       })
     }
+    if (op === 'teamTree') {
+      check(local, '请在本机管理工作树', 403)
+      const r = s.room(a.id)
+      const p = e.project(r.project)
+      check(r.group && p?.path && r.work?.ended && idleAt(p), '请等待项目空闲后再处理工作树', 409)
+      return exclusive('switch:' + pathKey(p.path), () => resolveTree(s, p, r, a, () => idleAt(p)))
+    }
     if (op === 'teamCheck' || (op === 'teamRun' && a.access === 'workspace-write')) {
       check(local, '请在本机让团队开工', 403)
       const r = s.room(a.id)
@@ -715,12 +597,28 @@ export function web(
       const binding = projectKey(s, p)
       const changed = '关联项目已变化，请重新打开分工并确认项目'
       check(a.project === r.project && (op === 'teamCheck' || a.projectKey === binding), changed, 409)
-      const state = await inspectChanges(await verifyProject(s, p))
+      const cwd = await verifyProject(s, p)
+      const pending = pendingTree(s, r.id)
+      const isolated = a.isolated === true
+      let state
+      if (isolated && pending) {
+        await verifyTree(s, p, pending)
+        state = { git: true, base: pending.base, ref: pending.ref, treeId: pending.id }
+      } else if (isolated) state = await treeBase(cwd)
+      else state = await inspectChanges(cwd)
       // Both filesystem operations yield to other clients. Recheck the room
       // and catalog before accepting the result or entering the engine.
       check(s.room(a.id).project === r.project && projectKey(s, e.project(r.project)) === binding, changed, 409)
       check(!busy.has('switch:' + pathKey(p.path)), '此项目正在切换 Git 分支，请稍后重试', 409)
       if (op === 'teamCheck') return { ...state, projectKey: binding }
+      if (isolated) {
+        check(
+          state.git && state.base && state.base === a.base && state.ref === a.ref && state.treeId === a.treeId,
+          '工作树或分支已变化，请重新确认',
+          409,
+        )
+        return e.action(op, { ...a, baseline: 0 }, { local })
+      }
       check(state.git || a.allowDirty === true, '这个项目不是 Git 仓库，改动无法用 git 检查或撤销。请确认后再开工', 409)
       check(
         !state.count || a.allowDirty === true,
@@ -729,13 +627,11 @@ export function web(
       )
       a.baseline = state.count
     }
-    if (op === 'collaborate') return jobs.batch(a)
     if (op === 'coordinate')
       return exclusive('coordinate:' + a.id, () => e.coordinate(a.id, a.mode, a.leader))
     if (op === 'thread')
       return tool(s, 'host', 'relay_post_message', { thread: a.taskId, body: a.body, key: a.key })
-    if (['task', 'dispatch', 'toggle', 'decide', 'report', 'stopWorker'].includes(op))
-      return taskAction(op, a)
+    if (['task', 'toggle'].includes(op)) return taskAction(op, a)
     if (op === 'state') {
       // SQLite data_version observes the relay connection, total_changes observes our own.
       const revision = [
@@ -755,6 +651,7 @@ export function web(
       const rooms = s.rooms()
       const r = a.id ? rooms.find((r) => r.id === a.id) : null
       const mode = local && r ? original.describe(r) : undefined
+      const archived = local && r && s.get('run:' + r.id)
       const selected = r
         ? {
             ...r,
@@ -762,8 +659,10 @@ export function web(
             followable: !!mode?.followable,
             status: stateOf(r),
             usage: r.usage || preview(r),
-            collaboration: r.batch ? jobs.group(r.batch) : undefined,
-            checkingOrca: Boolean(s.get('orca-pending:' + r.id)),
+            historyRun: archived?.historyLabel && {
+              label: archived.historyLabel,
+              result: typeof archived.result === 'string' ? archived.result : undefined,
+            },
             checkingDesktop: Boolean(s.get('grok-pending:' + r.id) || s.get('gemini-pending:' + r.id)),
             geminiTitle: local && r.members.includes(geminiId) ? s.get('gemini-link:' + r.id)?.title : undefined,
             partial: e.partials.get(r.id),
@@ -787,10 +686,6 @@ export function web(
         reminders: local ? tasks.unread() : 0,
         codeEnabled: local && !!s.get('claude-method'),
         usageCaps: preferences(s),
-        online: inv.online,
-        orcaDisabled: inv.orcaDisabled,
-        orcaInstalled: inv.orcaInstalled,
-        canChangeOrca: local && !modeLocked,
         loading,
         relayOnline,
         revision: selected?.messages.length === 2000 ? null : revision,
@@ -828,17 +723,12 @@ export function web(
             members,
             project,
             origin,
-            sessions,
-            previousSessions,
-            handoff,
           }) => ({
-            previousSessions,
             sideOf,
             group,
             id,
             project,
             origin,
-            session: kind === 'chat' ? sessions[handoff?.from || members[0]] : undefined,
             topic,
             kind,
             pin,
@@ -941,7 +831,6 @@ export function web(
         s.db.prepare('DELETE FROM records WHERE k=?').run('stop:' + hash(a.token))
         check(
           !busy.size &&
-            !jobs.busy.size &&
             !phone.busy.size &&
             !tasks.busy() &&
             !e.running.size &&
@@ -975,15 +864,7 @@ export function web(
         check(local, '仅限本机', 403)
         return json(200, { token: ticket(s) })
       }
-      if (['state', 'orcaMode', 'usageQuotas', 'usageDashboard', 'followHistory'].includes(op))
-        return json(200, await api(op, a, session, local))
-      check(!busy.has('orcaMode'), '正在切换本机连接，请稍后重试', 409)
-      pendingApi++
-      try {
-        json(200, await api(op, a, session, local))
-      } finally {
-        pendingApi--
-      }
+      json(200, await api(op, a, session, local))
     } catch (err) {
       json(err.status || 500, { error: err.status ? err.message : '操作失败，请检查连接或输入' })
     }
@@ -991,11 +872,9 @@ export function web(
   server.once('listening', tasks.start)
   server.once('close', phone.stop)
   server.once('close', tasks.close)
-  server.once('close', jobs.close)
   server.once('close', () => void memory.close())
   return {
     server,
-    jobs,
     refresh,
     engine: e,
     phone,

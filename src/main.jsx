@@ -31,8 +31,6 @@ import {
   UserRound,
   ArrowDown,
   Search,
-  GitFork,
-  CircleCheck,
   Smartphone,
 } from 'lucide-react'
 import {
@@ -55,7 +53,6 @@ import { Phone } from './phone'
 import { BrandMark } from './brand'
 import { Changes, MemberPicker, TeamBar, TeamPlan, TeamTasks } from './team'
 import { Forms } from './forms'
-import { Collaboration, Planning } from './collaboration'
 import { ProjectTree, ProjectDialog, ProjectSync, sources } from './projects'
 import { Composer, rememberAccess, moveNewDraft } from './composer'
 import { Connection, canStart, useClientStart } from './client-start'
@@ -356,7 +353,7 @@ function App() {
   const groupable = (a) =>
     shown(a) &&
     (a.id !== 'claude-code' || data.local) &&
-    ((directIds.includes(a.id) && !a.bot && !a.persona && (a.models?.length || a.native)) ||
+    ((directIds.includes(a.id) && !a.persona && (a.models?.length || a.installed)) ||
       (data.local &&
         a.persona &&
         a.role &&
@@ -376,7 +373,7 @@ function App() {
     if (!team) {
       setIndependent('')
       setWho(id)
-      if (!agent(id).models && !agent(id).bot && !agent(id).client) setProject('')
+      if (!agent(id).models && !agent(id).client) setProject('')
       return
     }
     const next = members.includes(id) ? members.filter((m) => m !== id) : [...members, id].slice(-4)
@@ -433,7 +430,7 @@ function App() {
   const selected = agent(who)
   const useDesktop = !team && selected.client && (selected.clientOnly || independent !== who)
   const providers = data.agents.filter(
-    (x) => directIds.includes(x.id) && shown(x) && !x.bot && !x.persona && !x.external && x.models?.length,
+    (x) => directIds.includes(x.id) && shown(x) && !x.persona && !x.external && x.models?.length,
   )
   const canHandoff =
     !!r && data.local && !meeting && !r.sideOf && [...directIds, 'claude-history'].includes(r.members[0])
@@ -452,13 +449,6 @@ function App() {
     : sources[r?.origin?.source]
   const status = r?.reason === 'limit' ? '已达上限' : labels[r?.status]
   const showRight = right && !!r && !pane
-  const canTeam =
-    !!projectName?.branch &&
-    !projectName.localOnly &&
-    !projectName.folder &&
-    r?.members.some((m) => agent(m).canCoordinate) &&
-    data.agents.some((a) => a.native && a.models)
-  const runningTeam = ['running', 'summarizing'].includes(r?.collaboration?.state)
   return (
     <PreviewContext.Provider value={preview}>
       <div className="app">
@@ -605,23 +595,6 @@ function App() {
             <div className="spacer" />
             {r && (
               <>
-                {canTeam && (
-                  <Button
-                    icon={GitFork}
-                    className="outline"
-                    title="Orca 协同执行"
-                    onClick={() =>
-                      runningTeam
-                        ? details()
-                        : open(
-                            'collaborate',
-                            r.members.find((m) => agent(m).canCoordinate),
-                          )
-                    }
-                  >
-                    <span>{runningTeam ? '协作进度' : '协同执行'}</span>
-                  </Button>
-                )}
                 {data.local && !data.windows && !meeting && ['codex', 'antigravity'].includes(r.members[0]) && (
                   <Button icon={Smartphone} title="手机连接" onClick={() => open('phone')} />
                 )}
@@ -762,10 +735,16 @@ function App() {
           ) : (
             r && (
               <>
-                {projectName?.localOnly && !r.origin && !r.contextSource && (
+                {projectName && !r.origin && !r.contextSource && (
                   <div className="origin">
                     <small>
-                      {meeting ? '本机项目 · 仅讨论，不读取项目文件' : '本机项目 · 直连本机 Agent'}
+                      {projectName.offline
+                        ? '项目已离线，请核对原目录后刷新'
+                        : r.group
+                          ? '本机项目 · 讨论只读，修改需确认'
+                          : meeting
+                            ? '本机项目 · 仅讨论，不读取项目文件'
+                            : '本机项目 · 直连本机 Agent'}
                     </small>
                   </div>
                 )}
@@ -797,11 +776,6 @@ function App() {
                   <div className="origin row">
                     <small>由 {agent(r.members[0]).name} 接着答 · {r.origin ? '独立续写，原会话不变' : '发送时共享可用历史，访问权限已重置'}</small>
                     <Button onClick={() => act('undoHandoff')}>撤销切换</Button>
-                  </div>
-                ) : r.switchFrom && !projectName?.localOnly ? (
-                  <div className="origin row">
-                    <small>已切换模型设置。下次使用 Orca 时将带上最近对话，开启新会话。</small>
-                    <Button onClick={() => act('keepSession')}>撤销切换</Button>
                   </div>
                 ) : r.origin && (
                   <Continuation room={r} label={originLabel} {...{ follow, act, toast }}
@@ -843,7 +817,7 @@ function App() {
                       icon={RefreshCw}
                       onClick={() => (r.requestAccess === 'danger-full-access' ? retry(r.id) : act('resume'))}
                     >
-                      {r.checkingDesktop || r.checkingOrca ? '读取回复' : '重试'}
+                      {r.checkingDesktop ? '读取回复' : '重试'}
                     </Button>
                     <Button onClick={() => act('stop')}>取消</Button>
                   </div>
@@ -895,7 +869,6 @@ function App() {
                         dashboard: data.local ? () => open('usage', id) : null,
                         value: native ? nativeModel.model : r.models[r.members[0]],
                         effort: native ? nativeModel.effort : r.efforts?.[r.members[0]],
-                        original: !!r.sessions[r.members[0]],
                         continuing: true,
                         providers: canHandoff ? providers : undefined,
                         handoff: (member, model, effort) =>
@@ -1073,23 +1046,23 @@ function App() {
               {r.group && (
                 <section>
                   <h3>团队任务</h3>
-                  <TeamTasks {...{ r, agent }} />
+                  <TeamTasks {...{ r, agent }} act={data.local ? act : undefined} />
                 </section>
               )}
               <section>
                 <h3>
-                  关联任务
+                  待办与外部任务
                   <Button icon={Plus} onClick={() => open('task')}>
                     添加任务
                   </Button>
                 </h3>
-                {!r.group && r.members.some((m) => agent(m).canCoordinate) && (
-                  <Coordination
-                    key={r.id + '-' + r.members.join(',')}
-                    {...{ r, agent, run, open, toast, canTeam, runningTeam }}
-                  />
+                {r.historyRun && (
+                  <div className="task">
+                    <small>{r.historyRun.label} · 只读</small>
+                    {r.historyRun.result && <Rich body={r.historyRun.result} />}
+                  </div>
                 )}
-                {!r.tasks.length && !r.plan?.length && <small>暂无关联任务</small>}
+                {!r.historyRun && !r.tasks.length && <small>暂无待办</small>}
                 {r.tasks.map((t) => (
                   <div className="task" key={t.id}>
                     <div className="row">
@@ -1108,32 +1081,9 @@ function App() {
                         {agent(t.target).name} {t.notice && labels[t.notice]}
                       </small>
                     )}
-                    {t.state === 'gate' && <Button onClick={() => open('decide', t)}>处理决策</Button>}
-                    {t.state === 'ready' && <Button onClick={() => open('dispatch', t)}>派发到 Orca</Button>}
+                    {t.kind === 'history' && <small>{t.historyLabel} · 只读</small>}
                     {t.kind === 'relay' && <Button onClick={() => open('thread', t)}>任务讨论</Button>}
-                    {(t.dispatchId || t.requestId) && ['blocked', 'dispatched'].includes(t.state) && (
-                      <div className="row">
-                        <Button icon={RefreshCw} onClick={() => act('report', { taskId: t.id })}>
-                          查看进度
-                        </Button>
-                        {t.dispatchId && ['dispatched', 'blocked'].includes(t.state) && (
-                          <Button onClick={() => open('stopWorker', t)}>停止</Button>
-                        )}
-                      </div>
-                    )}
-                    {t.state === 'blocked' && <small>请到 Orca 查看权限请求</small>}
-                    {t.receipt && (
-                      <div className="receipt">
-                        <CircleCheck size={14} />
-                        {t.receipt === 'worker_done' ? '已收到 Worker 回执' : '项目对话结果已核对'}
-                      </div>
-                    )}
                     {t.error && <div className="task-error">{t.error}</div>}
-                    {t.workspace && (
-                      <Button icon={Layers3} onClick={() => act('workerOpen', { taskId: t.id })}>
-                        打开工作树
-                      </Button>
-                    )}
                     {t.result && <Rich body={t.result} />}
                   </div>
                 ))}
@@ -1196,13 +1146,6 @@ function App() {
             <UsageCenter close={() => show(null)} room={r?.id} initialRoom={modal.item} />
           ) : modal.type === 'teamPlan' && r ? (
             <TeamPlan {...{ r, data, agent, run }} initial={modal.item} close={() => show(null)} />
-          ) : modal.type === 'collaborate' && r ? (
-            <Collaboration
-              {...{ r, data, agent, run }}
-              leader={modal.item}
-              close={() => show(null)}
-              showDetails={details}
-            />
           ) : modal.type === 'projectSync' ? (
             <ProjectSync {...{ run, data, toast }} close={() => show(null)}
               cancel={() => show(modal.fromSettings ? { type: 'settings' } : null)} />
@@ -1249,95 +1192,6 @@ function App() {
         )}
       </div>
     </PreviewContext.Provider>
-  )
-}
-function Coordination({ r, agent, run, open, toast, canTeam, runningTeam }) {
-  const leaders = r.members.filter((m) => agent(m).canCoordinate)
-  const [leader, choose] = useState(leaders.includes(r.host) ? r.host : leaders[0])
-  const [working, set] = useState('')
-  const go = async (mode) => {
-    set(mode)
-    try {
-      await run('coordinate', { mode, leader, id: r.id })
-    } catch (err) {
-      toast(err.message)
-    } finally {
-      set('')
-    }
-  }
-  return (
-    <div className="coordinate">
-      <div className="row">
-        <select aria-label="统筹成员" value={leader} onChange={(ev) => choose(ev.target.value)}>
-          {leaders.map((m) => (
-            <option key={m} value={m}>
-              {agent(m).name} 统筹
-            </option>
-          ))}
-        </select>
-        <Button disabled={!!working || runningTeam} onClick={() => go('plan')}>
-          {working === 'plan' ? '拆分中…' : '拆分任务'}
-        </Button>
-        {r.tasks.some((t) => t.result) && (
-          <Button disabled={!!working} onClick={() => go('digest')}>
-            {working === 'digest' ? '汇总中…' : '汇总结果'}
-          </Button>
-        )}
-      </div>
-      {working === 'plan' && <Planning who={agent(leader).name} />}
-      {canTeam && !runningTeam && (
-        <Button
-          icon={GitFork}
-          className="team-start"
-          disabled={!!working}
-          onClick={() => open('collaborate', leader)}
-        >
-          {r.plan?.filter((d) => !r.tasks.some((t) => t.draft === d.id)).length > 1
-            ? '确认分工并执行'
-            : '协同执行'}
-        </Button>
-      )}
-      {r.collaboration && (
-        <div className="batch-progress">
-          <div className="row">
-            <b>Orca 协作</b>
-            <small>{labels[r.collaboration.state]}</small>
-          </div>
-          <div className="task-lines">
-            {r.collaboration.tasks.map((id) => {
-              const t = r.tasks.find((t) => t.id === id)
-              return <span key={id} className={t?.state} title={t?.title + ' · ' + labels[t?.state]} />
-            })}
-          </div>
-          <small>
-            {r.collaboration.error ||
-              r.tasks.filter((t) => t.batch === r.batch && t.state === 'completed').length +
-                ' / ' +
-                r.collaboration.tasks.length +
-                ' 项已完成'}
-          </small>
-        </div>
-      )}
-      {r.plan
-        ?.filter((d) => !r.tasks.some((t) => t.draft === d.id))
-        .map((d) => (
-          <Button
-            key={d.id}
-            className="todo"
-            icon={Plus}
-            title={'确认草案 ' + d.title}
-            onClick={() => open('task', d)}
-          >
-            {d.title} · {agent(d.target).name}
-          </Button>
-        ))}
-      {r.digest && (
-        <>
-          <b>结果汇总</b>
-          <Rich body={r.digest} />
-        </>
-      )}
-    </div>
   )
 }
 function HistoryReference({ item }) {

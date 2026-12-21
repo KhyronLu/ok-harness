@@ -4,7 +4,7 @@ Windows 版使用独立窗口和系统托盘，与本机网页版共用项目、
 
 ## 首次打开
 
-1. 在 Windows 11 的「设置 → 系统 → 系统信息」查看系统类型。Intel 和 AMD 电脑选 x64，ARM 电脑选 arm64。桌面版需要 [.NET Framework](https://dotnet.microsoft.com/en-us/download/dotnet-framework) 和对应架构的 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。便携包已包含 Node.js，无需另装 Node、编译工具或 Orca。
+1. 在 Windows 11 的「设置 → 系统 → 系统信息」查看系统类型。Intel 和 AMD 电脑选 x64，ARM 电脑选 arm64。桌面版需要 [.NET Framework](https://dotnet.microsoft.com/en-us/download/dotnet-framework) 和对应架构的 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。便携包已包含 Node.js，无需另装 Node 或编译工具。
 2. 取得与目标提交和系统类型对应的 Windows 压缩包及同名 `.sha256` 文件。当前提供源码和构建脚本，可按下文从源码运行或构建便携包。
 3. 在 ZIP 所在目录打开 PowerShell，运行下面的命令。仅保留当前架构的一个 Windows ZIP。校验值用于核对文件完整性，测试包没有 Windows 发布者签名。请核对下载来源和提交，遇到系统安全拦截时保留防护并停止安装。
 

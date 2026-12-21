@@ -105,10 +105,9 @@ const agents = [
     id: 'codex',
     models: [{ id: 'test-model', label: 'Test Model' }],
     model: 'test-model',
-    native: true,
+    installed: true,
   },
 ]
-let noOrca = false
 const seen = [],
   saved = []
 const memory = {
@@ -131,11 +130,8 @@ const memory = {
   },
 }
 const app = web(s, resolve('dist'), {
-  load: async () => ({ agents, online: false, projects: [], orcaDisabled: noOrca }),
+  load: async () => ({ agents, projects: [] }),
   memory,
-  configureOrca: (off) => {
-    noOrca = off
-  },
   checkCode: async () => ({ state: 'ready', method: 'claude.ai', label: 'claude.ai' }),
   measurements: {
     root: folder,
@@ -184,14 +180,6 @@ try {
   await p.goto('http://127.0.0.1:' + app.server.address().port + '/#' + ticket(s))
   const draft = p.locator('.box textarea').first()
   await click('设置')
-  if (process.env.OKH_ORCA !== 'off') {
-    await p.getByRole('checkbox', { name: /仅本机直连/ }).click()
-    await p.getByText('Orca 已停用', { exact: true }).waitFor()
-    assert.equal(s.get('disable-orca'), true)
-    await p.getByRole('checkbox', { name: /仅本机直连/ }).click()
-    await p.getByText('Orca 离线', { exact: true }).waitFor()
-    assert.equal(s.get('disable-orca'), false)
-  }
   await click('检测登录')
   await click('启用 Claude Code')
   await btn('停用 Claude Code').waitFor()

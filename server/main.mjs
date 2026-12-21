@@ -5,7 +5,7 @@ import { resolve, dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { database, secret, hash, check } from './store.mjs'
 import { web, ticket, proof } from './web.mjs'
-import { disableOrca } from './orca.mjs'
+import { migrate } from './migration.mjs'
 import { startRelay } from './relay.mjs'
 process.umask(0o077)
 const args = process.argv.slice(2)
@@ -106,9 +106,8 @@ async function main() {
     }
     return
   }
-  disableOrca(s.get('disable-orca') === true)
+  await migrate(s)
   const app = web(s, resolve(dirname(file), '../dist'), {
-    configureOrca: disableOrca,
     shutdown: stop,
   })
   await new Promise((resolve, reject) => app.server.once('error', reject).listen(port, '127.0.0.1', resolve))
@@ -130,7 +129,6 @@ async function main() {
   }
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, stop)
   await app.refresh()
-  app.jobs.resume()
   if (!args.includes('--background')) {
     console.log('OK Harness', url, '· 配对请用 npm run pair')
     if ((windows || process.platform === 'darwin') && !process.env.OKH_NO_OPEN) await pair(true)

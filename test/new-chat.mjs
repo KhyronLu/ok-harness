@@ -30,7 +30,6 @@ const app = web(s, resolve('dist'), {
     messages: [{ author: 'me', body: starts[0].text }],
   }),
   load: async () => ({
-    online: false,
     agents: [{ id: 'codex', name: 'Codex', models: [{ id: 'sample', label: 'Sample' }], model: 'sample' }],
     projects: [],
   }),

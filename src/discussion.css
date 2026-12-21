@@ -293,7 +293,6 @@ dialog:has(.group-form, .persona-form) header {
 :is(.persona-form, .group-form) select,
 .group-form .choices .row select,
 .member :is(.pick-model, .pick-effort),
-.coordinate select,
 .choices .row select,
 .start-pickers select {
   -webkit-appearance: none;
@@ -317,8 +316,7 @@ dialog:has(.group-form, .persona-form) header {
 .group-form .choices .row select {
   height: 35px;
 }
-.member :is(.pick-model, .pick-effort),
-.coordinate select {
+.member :is(.pick-model, .pick-effort) {
   min-height: 29px;
   padding-block: 4px;
   padding-left: 8px;
@@ -331,11 +329,11 @@ dialog:has(.group-form, .persona-form) header {
 .member .pick-effort {
   color: var(--level);
 }
-:is(.group-form, .persona-form, .member, .coordinate) select:hover {
+:is(.group-form, .persona-form, .member) select:hover {
   border-color: var(--muted);
 }
 @media (forced-colors: active) {
-  :is(.group-form, .persona-form, .member, .coordinate, .choices, .start-pickers) select {
+  :is(.group-form, .persona-form, .member, .choices, .start-pickers) select {
     appearance: auto;
   }
 }

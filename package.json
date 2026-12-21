@@ -1,6 +1,6 @@
 {
   "name": "ok-harness",
-  "version": "0.7.14",
+  "version": "0.7.15",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -25,7 +25,8 @@
     "stop": "node server/main.mjs --stop",
     "test:quality": "node scripts/quality.mjs",
     "check:public": "node scripts/check-public.mjs",
-    "push:public": "node scripts/check-public.mjs --strict && git push --no-follow-tags origin HEAD:refs/heads/main"
+    "push:public": "node scripts/check-public.mjs --strict && git push --no-follow-tags origin HEAD:refs/heads/main",
+    "test:migration": "node test/migration-guard.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^0.29.0",

@@ -34,7 +34,7 @@ const completion = new Promise((ok) => {
   release = ok
 })
 const app = web(s, resolve('dist'), {
-  load: async () => ({ agents, projects: [], online: false, orcaDisabled: true }),
+  load: async () => ({ agents, projects: [] }),
   historyList: async () => ({ items: [] }),
   readActivity: async (p, o, t) => {
     reads++

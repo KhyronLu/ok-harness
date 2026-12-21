@@ -113,7 +113,7 @@ export function recordTurn(s, room, meter, reply, member, { signal, failed, phas
     // Local conversations may use a new ephemeral transport on each turn.
     // Keep those separate when looking for provider cache anomalies.
     if (event.status === 'error') event.failure = failureKind(failed)
-    if (channel !== 'orca' && room.turn) event.run = alias('turn', room.turn)
+    if (room.turn) event.run = alias('turn', room.turn)
     if (parts.length === 1 && event.ttftMs == null && result.ttftMs != null) event.ttftMs = result.ttftMs
     const { lastInsertRowid } = q.run(event.at, JSON.stringify(event))
     if (lastInsertRowid % 500 === 0)

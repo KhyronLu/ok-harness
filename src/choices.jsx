@@ -11,7 +11,6 @@ import {
   ShieldAlert,
   LockKeyhole,
   FolderPen,
-  SlidersHorizontal,
   Activity,
   Search,
   MessagesSquare,
@@ -213,7 +212,6 @@ export function ModelTools({
   change,
   disabled,
   refresh,
-  original,
   native,
   client,
   u,
@@ -232,7 +230,6 @@ export function ModelTools({
   const models = pickerModels(a)
   const selected = models.find((m) => m.id === value)
   const current = native || client ? selected : selected || models.find((m) => m.id === a?.model) || models[0]
-  const inherit = original && !selected
   const [menu, set] = useState(),
     [busy, wait] = useState(false)
   const [unit, setUnit] = usePref('usage-unit', 'percent'),
@@ -281,7 +278,7 @@ export function ModelTools({
   const group = !!context?.room?.group
   const tps = rate === 'whole' ? u?.wholeTps : u?.tps
   const pct = contextText(u, unit)
-  const name = inherit ? '沿用 Orca 模型' : displayName(current) ||
+  const name = displayName(current) ||
     (client ? '跟随客户端模型' : native ? [value, level(effort)].filter(Boolean).join(' ') || a.name + ' · 选择模型' : '选择接续成员')
   return (
     <>
@@ -318,7 +315,7 @@ export function ModelTools({
             </span>
           )}
           <span className="cut">{name}</span>
-          {!inherit && current?.efforts?.length > 0 && (
+          {current?.efforts?.length > 0 && (
             <span className="strength">{level(effort || (!native && current.defaultEffort)) || 'Default'}</span>
           )}
           <ChevronDown size={14} />
@@ -409,7 +406,7 @@ export function ModelTools({
                   {multi && <div className="model-section">{query ? '搜索结果' : focused?.name}</div>}
                   {!choices.length && <p>没有匹配的模型，请更换关键词或刷新。</p>}
                   {choices.map(({ m, provider }) => {
-                    const active = provider.id === a.id && m.id === current?.id && !inherit
+                    const active = provider.id === a.id && m.id === current?.id
                     return (
                       <Button
                         className="choice"
@@ -511,7 +508,6 @@ export function ModelTools({
                     <span className="spacer" />
                     {currentChoice.id === a.id &&
                       chosen.id === current?.id &&
-                      !inherit &&
                       (effort || '') === o.value && <Check size={17} />}
                   </Button>
                 ))}
@@ -570,8 +566,7 @@ export function Access({ a, project, local, value, onChange, disabled, images })
     agy = a.id === 'antigravity',
     code = a.id === 'claude-code',
     linked = !!project
-  const original = linked && !code && !project.localOnly && !a.desktop && !a.external
-  const direct = linked && (images || (project.localOnly && (codex || agy)))
+  const direct = local && linked && (codex || agy)
   const current = value || (direct ? (codex ? 'read-only' : 'sandbox') : '')
   const options = [
     ...(!direct
@@ -582,8 +577,6 @@ export function Access({ a, project, local, value, onChange, disabled, images })
               ? linked
                 ? '只读'
                 : '仅对话'
-              : original
-                ? 'Orca 管理'
                 : codex
                   ? '只读'
                   : agy
@@ -593,13 +586,11 @@ export function Access({ a, project, local, value, onChange, disabled, images })
                       : a.external
                         ? '外部成员'
                         : '成员默认',
-            icon: original ? SlidersHorizontal : ShieldCheck,
+            icon: ShieldCheck,
             detail: code
               ? linked
                 ? 'Claude Code 只能在项目内读取和搜索文件。'
                 : 'Claude Code 不调用工具。'
-              : original
-                ? '使用项目的 Orca 会话及其权限设置。'
                 : codex
                   ? '在临时目录中只读运行，限制网络访问。'
                   : agy
@@ -651,10 +642,10 @@ export function Access({ a, project, local, value, onChange, disabled, images })
       {anchor && (
         <Menu anchor={anchor} align="left" label="访问权限" close={() => set(null)}>
           <div className="cap">访问权限</div>
-          {(codex || agy) && !original && (
+          {(codex || agy) && (
             <p>{a.name} CLI 在本机运行，无需打开桌面窗口。{codex && '此处不启用 Computer Use 桌面插件。'}</p>
           )}
-          {direct && images && <p>图片将通过本机模型发送，本轮不调用 Orca。</p>}
+          {direct && images && <p>图片将通过本机模型发送。</p>}
           {options.map((o) => (
             <Button
               key={o.id}

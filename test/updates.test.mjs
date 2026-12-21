@@ -1,15 +1,15 @@
+import { registerFixtures } from './fixtures.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { database } from '../server/store.mjs'
 import { engine } from '../server/engine.mjs'
-import { registerProject, importHistory, syncHistory, orcaRow } from '../server/projects.mjs'
+import { registerProject, importHistory, syncHistory } from '../server/projects.mjs'
 import { visibleThread, visibleTurns } from '../server/codex-history.mjs'
 import { desktopAgent, desktopChat } from '../server/grok.mjs'
-import { collaboration } from '../server/collaboration.mjs'
 import { prepareFiles, readFile } from '../server/files.mjs'
 import { estimate, turnMeter } from '../server/usage.mjs'
 import { verifySandbox } from '../server/codex.mjs'
@@ -38,8 +38,9 @@ function setup(t, ask, inspectChanges) {
     name: id,
     models,
     model: 'A',
-    native: true,
+    installed: true,
   }))
+  registerFixtures(s,[p])
   const e = engine(s, () => ({ projects: [p], agents }), ask || (async () => 'done'), undefined, inspectChanges)
   return { s, p, e, agents }
 }
@@ -53,17 +54,12 @@ async function until(done) {
 const single = { topic: '计划', kind: 'chat', members: ['codex'] }
 test('new project and folder registration distinguish Git, avoid path escapes and overwrites', async (t) => {
   const { p } = setup(t)
-  const requests = []
-  const register = (...args) => requests.push(args)
   const input = { name: 'demo', path: p.path, mode: 'create' }
-  const dir = await registerProject(input, register)
+  const dir = await registerProject(input)
   assert(existsSync(join(dir, '.git', 'HEAD')))
-  assert.equal(requests[0].at(-1), 'git')
-  await assert.rejects(registerProject(input, register), /同名/)
-  await assert.rejects(registerProject({ ...input, name: '../bad' }, register), /名称/)
-  await registerProject({ mode: 'import', path: p.path }, register)
-  assert.equal(requests[1].at(-1), 'folder')
-  assert.equal(requests.length, 2)
+  await assert.rejects(registerProject(input), /同名/)
+  await assert.rejects(registerProject({ ...input, name: '../bad' }), /名称/)
+  assert.equal(await registerProject({ mode: 'import', path: p.path }), realpathSync(p.path))
 })
 test('local history enforces exact project, excludes subagents and imports only user and final answer', () => {
   const t = { id: 'abc', source: 'vscode', cwd: '/demo', model: 'GPT' }
@@ -76,7 +72,6 @@ test('local history enforces exact project, excludes subagents and imports only 
     { model: 'Claude' },
   ])
     assert(!visibleThread({ ...t, ...mod }, t.cwd))
-  assert.equal(orcaRow({ kind: 'chat', hostId: 'remote' }, {}), null)
   const messages = visibleTurns([
     {
       startedAt: 1000,
@@ -325,52 +320,4 @@ test('Grok Bot waits for the same window after a timeout and never repeats the s
     ],
   )
   assert.deepEqual(calls[1].before, ['old'])
-})
-test('Orca parallel launch requires confirmation and joins verified chat and worker results once', async (t) => {
-  const summaries = []
-  const { s, p, e } = setup(t, async (_id, prompt) => {
-    summaries.push(prompt)
-    return 'both done'
-  })
-  const r = s.create({ ...single, project: p.id })
-  let runs = 0
-  const efforts = []
-  const ops = {
-    prepareRun: async () => ({ from: 'host', runId: 'run' + ++runs }),
-    prepareTask: async (_, t) => ({ taskId: 'ref-' + t.id }),
-    startIsolatedChat: async (task) => {
-      efforts.push(task.effort)
-      return { workspace: 'w1', session: 'session', requestId: 'job' }
-    },
-    dispatch: async (_, task) => {
-      efforts.push(task.effort)
-      return { workspace: 'w2', dispatchId: 'dispatch' }
-    },
-    report: async () => ({ state: 'completed', receipt: 'worker_done', result: 'verified-worker' }),
-    reportChat: async () => ({ state: 'completed', receipt: 'chat', result: 'verified-chat' }),
-  }
-  const jobs = collaboration(s, e, ops)
-  t.after(() => jobs.close())
-  const req = {
-    id: r.id,
-    key: 'first',
-    leader: 'codex',
-    items: [
-      { method: 'chat', target: 'codex', title: 'first', spec: 'a', model: 'A', effort: 'high' },
-      { method: 'worker', target: 'dsh', title: 'second', spec: 'b', model: 'B', effort: 'low' },
-    ],
-  }
-  assert.throws(() => jobs.batch(req), /确认/)
-  assert.equal(s.list('task:').length, 0)
-  const batch = jobs.batch({ ...req, confirm: true })
-  assert.equal(jobs.batch({ ...req, confirm: true }).id, batch.id)
-  await until(() => batch.tasks.every((id) => s.task(id).state === 'dispatched'))
-  assert.equal(runs, 1)
-  assert.deepEqual(efforts.sort(), ['high', 'low'])
-  assert.equal(new Set(batch.tasks.map((id) => s.task(id).workspace)).size, 2)
-  await Promise.all(batch.tasks.map((id) => jobs.observe(id)))
-  await until(() => jobs.group(batch.id).state === 'completed')
-  assert.equal(summaries.length, 1)
-  assert(summaries[0].includes('verified-chat') && summaries[0].includes('verified-worker'))
-  assert.equal(s.room(r.id).digest, 'both done')
 })

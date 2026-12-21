@@ -188,7 +188,7 @@ final class PreviewTabs: NSObject, WKScriptMessageHandler, WKNavigationDelegate,
     }
 
     private func errorPage(_ page: WKWebView, _ error: Error?) {
-        if let error, (error as NSError).code == NSURLErrorCancelled { return }
+        if let error, (error as NSError).code == URLError.cancelled.rawValue { return }
         guard let id = pages.first(where: { $0.value === page })?.key else { return }
         failed.insert(id)
         page.isHidden = true

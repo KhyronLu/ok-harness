@@ -208,7 +208,6 @@ export async function answer(
       for (const m of items) {
         const current = m.value === opt.currentValue
         let detail = current ? effortInfo(s.configOptions) : {}
-        // Some account-backed models exist in ACP but not in Orca's cached list.
         // Ask this temporary, unprompted session about those specific models.
         if (
           !current &&

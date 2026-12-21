@@ -1,3 +1,4 @@
+import { registerFixtures } from './fixtures.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, symlinkSync, renameSync, realpathSync } from 'node:fs'
@@ -13,10 +14,9 @@ import { projectHint, toolLog } from '../server/tools.mjs'
 import { importedPrompt, presentMessage, referenceText } from '../server/imported.mjs'
 import { projectCatalog, registerProject, rememberLocal, verifyProject } from '../server/projects.mjs'
 function setup(t, ask = async () => 'ok', inspectChanges) {
-  const root = mkdtempSync(join(tmpdir(), 'harness-discussion-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'harness-discussion-')))
   const s = database(root)
   const inv = {
-    online: false,
     agents: ['codex', 'antigravity', 'dsh', 'workbuddy'].map((id) => ({
       id,
       name: id,
@@ -175,7 +175,6 @@ test('file references, annotations and GFM preserve the original Codex record an
   )
   assert.doesNotMatch(JSON.stringify(visible), /not-opened/)
   assert.equal(m.body, original)
-  assert.equal(presentMessage({ ...room, origin: { source: 'orca', through: 1 } }, m), m)
   assert.equal(presentMessage(room, { ...m, seq: 11 }).body, original)
   const quote =
     '# Response annotations:\n<response-annotations>' +
@@ -243,11 +242,11 @@ test('bounded recall keeps remote facts and neighbors, prioritizes pins, honors 
   }
   assert.equal(s.read(room.id).length, 422)
 })
-test('local projects work without Orca and replaced directories cannot inherit access', async (t) => {
+test('local projects work and replaced directories cannot inherit access', async (t) => {
   const { s, root, inv, e } = setup(t)
   const path = await registerProject({ mode: 'create', path: root, name: 'offline' }, null)
   const linked = await rememberLocal(s, path)
-  inv.projects = await projectCatalog(s, inv)
+  inv.projects = await projectCatalog(s)
   assert.equal(inv.projects[0].id, linked.id)
   const { id } = e.action(
     'create',
@@ -256,20 +255,17 @@ test('local projects work without Orca and replaced directories cannot inherit a
   )
   await done(e)
   assert.equal(s.read(id).at(-1).body, 'ok')
-  assert.equal(s.room(id).returnContext, true)
   assert.throws(() => e.action('post', { id, body: 'remote' }), /本机/)
-  const orca = { ...linked, localOnly: false, id: 'worktree', repo: 'parent', branch: 'main' }
-  const online = await projectCatalog(s, { online: true, projects: [orca] })
-  assert.equal(online.filter((p) => p.alias).length, 1)
-  const cached = await projectCatalog(s, { online: false })
-  assert(cached.every((p) => p.localOnly && !p.branch))
+  const cached = await projectCatalog(s)
+  assert.equal(cached.length, 1)
   renameSync(path, path + '-old')
   mkdirSync(path)
-  const deferred = await projectCatalog(s, { online: false }, () => true)
-  assert.deepEqual(deferred, cached)
+  const deferred = await projectCatalog(s, () => true)
+  assert.equal(deferred[0].id, cached[0].id)
+  assert.equal(cached[0].branch, 'main')
   await assert.rejects(verifyProject(s, deferred[0]), /已移动|替换/)
   await assert.rejects(verifyProject(s, linked), /已移动|替换/)
-  assert.deepEqual(await projectCatalog(s, { online: false }), [])
+  assert.equal((await projectCatalog(s))[0].offline, true)
   e.action('post', { id, body: 'new' }, { local: true })
   await done(e)
   assert.match(s.room(id).error, /被替换/)
@@ -443,7 +439,7 @@ test('native follow-up pins respect the remaining byte budget and exclude unmark
   }
 })
 
-test('handoff keeps one room, restores unsent native handles and replays each responder exactly once', async (t) => {
+test('handoff keeps one room, restores unsent member choices and replays each responder exactly once', async (t) => {
   const calls = []
   const { s, e } = setup(t, async (id, prompt, model, signal, delta, l, effort, options) => {
     calls.push({ id, prompt, model, effort, options })
@@ -457,7 +453,6 @@ test('handoff keeps one room, restores unsent native handles and replays each re
   })
   await done(e)
   const before = s.room(id)
-  before.sessions.codex = 'native-1'
   s.save(before)
   const change = { id, from: 'codex', member: 'antigravity', model: 'a', effort: 'high' }
   const swap = (args) => e.action('handoff', { ...change, ...args }, { local: true })
@@ -471,13 +466,11 @@ test('handoff keeps one room, restores unsent native handles and replays each re
   assert.equal(calls.length, 1)
   assert.throws(() => e.action('post', { id, body: 'stale', expectedMember: 'codex' }), /成员已变化/)
   e.action('undoHandoff', { id }, { local: true })
-  assert.equal(s.room(id).sessions.codex, 'native-1')
   assert.deepEqual(s.room(id).members, ['codex'])
   swap()
   e.action('post', { id, body: 'next-two', expectedMember: 'antigravity' })
   assert.throws(() => swap({ from: 'antigravity', member: 'codex' }))
   await done(e)
-  assert.deepEqual(s.room(id).previousSessions, ['native-1'])
   assert.equal(calls[1].effort, 'high')
   assert.equal(calls[1].options.sandbox, 'read-only')
   swap({ from: 'antigravity', member: 'codex', model: 'b', effort: '' })
@@ -577,22 +570,6 @@ test('four long answers and reviews keep the question and every member in the fi
   assert(s.room(id).usage.history.partial)
 })
 
-test('reopening a previous Orca session goes back to the single mixed room', async (t) => {
-  const { s } = setup(t)
-  const { importHistory } = await import('../server/projects.mjs')
-  const project = { id: 'demo' }
-  const r = s.create({ kind: 'chat', topic: 'Same timeline', members: ['antigravity'], project: project.id })
-  r.previousSessions = ['previous-handle']
-  r.sessions.antigravity = 'current-handle'
-  s.save(r)
-  for (const handle of ['previous-handle', 'current-handle']) {
-    const opened = await importHistory(s, project, 'orca', handle, () =>
-      assert.fail('must not be reimported'),
-    )
-    assert.equal(opened.id, r.id)
-  }
-  assert.equal(s.rooms().length, 1)
-})
 
 test('standalone groups support opt-in local bots without copying their profile into another request', async (t) => {
   const calls = []
@@ -659,6 +636,7 @@ test('team work runs confirmed tasks in order, lets only Codex write after confi
     return 'Report ' + calls.length
   })
   inv.projects = [{ id: 'p', path: root, name: 'demo' }]
+  registerFixtures(s, inv.projects)
   const { id } = e.action('create', { ...params, project: 'p' })
   const tasks = [
     { title: 'Edit', spec: 'Change file', target: 'codex' },
@@ -742,10 +720,10 @@ test('writing team work checks the Git worktree first and records what changed',
   git('commit', '-qm', 'init')
   const s = database(root)
   const inv = {
-    online: true,
     agents: ['codex', 'antigravity'].map((id) => ({ id, name: id, model: 'a', models: [{ id: 'a' }] })),
     projects: [{ id: 'p', path: repo, name: 'repo' }],
   }
+  registerFixtures(s, inv.projects)
   const app = web(s, '.', {
     load: async () => inv,
     ask: async (id, prompt, _m, _s, _d, _l, _e, options) => {
@@ -817,6 +795,7 @@ test('during team work the user can add notes, skip tasks, redo the running one 
     assert(test())
   }
   inv.projects = [{ id: 'p', path: root, name: 'demo' }]
+  registerFixtures(s, inv.projects)
   const { id } = e.action('create', { ...params, project: 'p' })
   e.action(
     'teamRun',
@@ -909,6 +888,7 @@ test('a stopped or redone writer leaves its partial edits listed', async (t) => 
     async () => ({ git: true, count: ++inspected, files: [{ state: 'M', path: 'todo.mjs' }], stat: '' }),
   )
   inv.projects = [{ id: 'p', path: root, name: 'demo' }]
+  registerFixtures(s, inv.projects)
   const { id } = e.action('create', { ...params, project: 'p' })
   e.action(
     'teamRun',
@@ -947,6 +927,7 @@ test('a group linked to a project lets members read it while discussing', async 
   })
   writeFileSync(join(root, 'todo.mjs'), 'export {}\n')
   inv.projects = [{ id: 'p', path: root, name: 'demo' }]
+  registerFixtures(s, inv.projects)
   e.action('create', { ...params, project: 'p', body: '看看 todo.mjs', discuss: true, lead: 'codex' })
   await done(e)
   const first = calls.filter((c) => c.prompt.includes('看看 todo.mjs')).slice(0, 2)
@@ -976,6 +957,7 @@ test('skipping twice while cancellation drains keeps the correct task, member an
     return 'ok'
   })
   inv.projects = [{ id: 'p', path: root }]
+  registerFixtures(s, inv.projects)
   const { id } = e.action('create', { ...params, project: 'p' })
   const tasks = [teamTask('A', 'antigravity'), teamTask('B', 'codex'), teamTask('C', 'antigravity')]
   e.action('teamRun', { id, tasks, access: 'workspace-write', confirmWrite: true, verify: false }, localTeam)
@@ -992,7 +974,6 @@ test('skipping twice while cancellation drains keeps the correct task, member an
 test('write approval cannot follow another client to a new project or a replaced directory', async (t) => {
   const { web, ticket } = await import('../server/web.mjs')
   const { s, inv, root } = setup(t)
-  inv.online = true
   inv.projects = ['A', 'B'].map((id) => {
     const path = join(root, id)
     mkdirSync(path)
@@ -1002,6 +983,7 @@ test('write approval cannot follow another client to a new project or a replaced
   const release = Promise.withResolvers()
   let pause = false
   const calls = []
+  registerFixtures(s, inv.projects)
   const app = web(s, '.', {
     load: async () => inv,
     inspectChanges: async (cwd) => {
@@ -1073,6 +1055,7 @@ test('resuming a stopped plan preserves notes and reports beyond 2000 messages w
     return 'report from ' + id
   })
   inv.projects = [{ id: 'p', path: root }]
+  registerFixtures(s, inv.projects)
   const { id } = e.action('create', { ...params, project: 'p' })
   s.tx(() => {
     for (let i = 0; i < 2000; i++) s.append(id, 'me', 'earlier', [])
@@ -1113,6 +1096,7 @@ test('skipping the entire queue during cancellation ends the run without a stale
     return 'discard this'
   })
   inv.projects = [{ id: 'p', path: root }]
+  registerFixtures(s, inv.projects)
   const { id } = e.action('create', { ...params, project: 'p' })
   const tasks = [teamTask('A', 'antigravity'), teamTask('B', 'codex')]
   e.action('teamRun', { id, tasks, verify: true }, localTeam)
@@ -1136,6 +1120,7 @@ test('a refreshed catalog cannot redirect the next writing task to a different p
   })
   mkdirSync(join(root, 'other'))
   inv.projects = [{ id: 'p', path: root }]
+  registerFixtures(s, inv.projects)
   const { id } = e.action('create', { ...params, project: 'p' })
   const tasks = [teamTask('A', 'antigravity'), teamTask('B', 'codex')]
   e.action('teamRun', { id, tasks, access: 'workspace-write', confirmWrite: true }, localTeam)

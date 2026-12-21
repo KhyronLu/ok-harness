@@ -103,7 +103,6 @@ export function database(folder = home) {
       state: 'open',
       waiting: {},
       queue: [],
-      sessions: {},
       pin: false,
     })
   }
@@ -171,6 +170,7 @@ export function database(folder = home) {
     })
   return {
     db,
+    folder,
     append,
     get,
     set,

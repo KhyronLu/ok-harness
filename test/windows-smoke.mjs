@@ -88,8 +88,8 @@ export async function verifySession(url, code, first, project) {
   if (first) await api('projectSync', { action: 'skip' })
   assert.equal((await api('state')).suggestProjectSync, false)
   assert.equal((await api('projectSync', { action: 'preview' })).projects.length, 0)
-  const row = await api('projectAdd', { mode: 'import', path: project, localOnly: true })
-  assert(row.localOnly && row.name === basename(project))
+  const row = await api('projectAdd', { mode: 'import', path: project })
+  assert(row.id.startsWith('folder:') && row.name === basename(project))
   assert.equal((await api('state')).projects.length, 1)
 }
 
@@ -135,7 +135,6 @@ async function smoke(root, temp) {
     APPDATA: join(temp, 'Roaming'),
     OKH_HOME: join(temp, '应用 数据'),
     OKH_NO_OPEN: '1',
-    OKH_ORCA: 'off',
     OKH_PORT: String(port),
     OKH_RELAY_PORT: String(relayPort),
   }

@@ -178,22 +178,17 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
     const o = r.origin
     if (!o || r.kind !== 'chat' || r.sideOf) return
     const project = engine.project(r.project)
-    const orca = o.source === 'orca'
     const detached = !!(
       o.detached ||
       r.mixed ||
-      (!orca && (Object.keys(r.sessions).length || (s.recent(r.id, 1)[0]?.seq || 0) !== o.through))
+      (s.recent(r.id, 1)[0]?.seq || 0) !== o.through
     )
-    const linked = !detached && !r.handoff && !o.archived && !!project?.path
+    const linked = !detached && !r.handoff && !o.archived && !!project?.path && !project.offline
     const followable = linked && !!o.id && !!follow && sources.includes(o.source)
-    const channel = orca
-      ? 'orca'
-      : ['claude', 'dsh'].includes(o.source) || o.client === 'cli'
+    const channel = ['claude', 'dsh'].includes(o.source) || o.client === 'cli'
         ? 'cli'
         : 'window'
-    const available = orca
-      ? linked && !project.localOnly && r.sessions[r.members[0]] === o.id
-      : followable && r.members[0] === (o.source === 'claude' ? 'claude-history' : o.source)
+    const available = followable && r.members[0] === (o.source === 'claude' ? 'claude-history' : o.source)
     const mode = available && !r.independent ? 'original' : 'independent'
     const tunable = ['codex', 'antigravity', 'claude'].includes(o.source)
     return {

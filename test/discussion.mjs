@@ -17,7 +17,6 @@ const agents = ['codex', 'antigravity', 'dsh', 'workbuddy'].map((id, i) => ({
   id,
   name: ['Codex', 'Antigravity', 'DeepSeek', 'WorkBuddy'][i],
   model: 'primary',
-  native: false,
   models: [
     {
       id: 'primary',
@@ -37,7 +36,7 @@ const message = s.post(r, 'codex', '先保留两份草稿，在冲突提示中�
 r.origin = { source: 'codex', through: message.seq }
 s.save(r)
 const app = web(s, resolve('dist'), {
-  load: async () => ({ online: false, orcaDisabled: true, agents, projects: [] }),
+  load: async () => ({ agents, projects: [] }),
   historyList: async () => ({ items: [] }),
   ask: async (id, prompt, model, signal, delta, list, effort, opts) => {
     seen.push([id, effort])

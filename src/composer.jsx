@@ -456,13 +456,13 @@ export function Composer({
               native={original && r.continuation}
               context={
                 !original && r && data.local && (r.group || a?.persona || a?.historyOnly || directIds.includes(a?.id))
-                  ? { room: r, direct: !!(access || images || project?.localOnly), query: text.slice(-2400) }
+                  ? { room: r, direct: !!(access || images || project), query: text.slice(-2400) }
                   : null
               }
               a={original && a.id === 'claude-history'
                 ? tune.providers?.find((provider) => provider.id === 'claude-code') || a
                 : a}
-              disabled={!!r?.continuation?.busy || !!r?.active || !!r?.queue.length || r?.checkingOrca || busy}
+              disabled={!!r?.continuation?.busy || !!r?.active || !!r?.queue.length || busy}
               refresh={() => act('refresh')}
               u={value}
             />
@@ -476,8 +476,7 @@ export function Composer({
                 title={
                   r.group
                     ? '停止本轮'
-                    : (r.project && a?.id !== 'claude-code' && !project?.localOnly && !r.requestAccess) ||
-                        a.desktop
+                    : a.desktop
                       ? '停止等待，原窗口继续运行'
                       : '停止回复'
                 }

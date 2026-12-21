@@ -12,7 +12,7 @@ import { classify, dashboard, summarize, costOf } from '../server/usage-dashboar
 import { count, recordTurn, numbers } from '../server/usage-events.mjs'
 import { codexWindows, quotaReader } from '../server/quotas.mjs'
 import { powerTools, cliGenerations } from '../server/powertools.mjs'
-import { contextFor, orcaContinuation } from '../server/context.mjs'
+import { contextFor } from '../server/context.mjs'
 import { turnMeter, estimate } from '../server/usage.mjs'
 
 const when = Date.now() - 1000000
@@ -343,7 +343,7 @@ test('monitoring and project discovery require pairing and deny remote clients e
   const { root, s } = setup(t)
   let probes = 0
   const app = web(s, resolve('dist'), {
-    load: async () => ({ online: false, agents: [], projects: [] }),
+    load: async () => ({ agents: [], projects: [] }),
     measurements: {
       root,
       readLimits: async () => {
@@ -412,80 +412,4 @@ test('monitoring and project discovery require pairing and deny remote clients e
   ])
     assert.equal((await post(op, true, auth.cookie)).status, 403)
   assert.equal(probes, 0)
-})
-
-test('returning to the confirmed Orca session includes only the direct gap and pinned evidence', (t) => {
-  const { s } = setup(t)
-  const r = s.create({ kind: 'chat', topic: 'Gap', members: ['codex'] })
-  const pin = s.post(r, 'me', 'PINNED evidence').seq
-  const through = s.post(r, 'me', 'PAST message already in native session').seq
-  const queued = s.post(r, 'me', 'QUEUED while native tool is active').seq
-  const reply = s.post(r, 'codex', 'REPLY already in native session').seq
-  s.post(r, 'codex', 'DIRECT reply to ' + queued)
-  const next = s.post(r, 'me', 'NEW').seq
-  const saved = {
-    ...r,
-    sessions: { codex: 'one' },
-    returnContext: true,
-    orcaCursor: { session: 'one', through, reply },
-    contextPins: [pin],
-  }
-  const c = orcaContinuation(saved, 'codex')
-  assert.equal(c.session, 'one')
-  const h = contextFor(s, c.room, next, 'NEW', 420000, 'example')
-  assert.equal(h.stats.included, 3)
-  for (const good of ['QUEUED', 'DIRECT', 'PINNED']) assert(h.text.includes(good))
-  assert(!/PAST|REPLY|NEW/.test(h.text))
-  assert.equal(orcaContinuation({ ...saved, switchFrom: {} }, 'codex').session, null)
-  assert.equal(orcaContinuation({ ...saved, sessions: { codex: 'different' } }, 'codex').session, null)
-  assert.equal(orcaContinuation({ ...saved, orcaCursor: undefined }, 'codex').session, null)
-  assert.equal(orcaContinuation({ ...saved, returnContext: false }, 'codex').room.skipNative, undefined)
-})
-test('local-only connection toggle persists, protects pending work and rolls back a failed refresh', async (t) => {
-  const { s, root } = setup(t)
-  let off = false,
-    broken = false
-  const p = { name: 'Local', path: root, id: 'p1', repo: 'p1', main: true, branch: 'main' }
-  const app = web(s, resolve('dist'), {
-    configureOrca: (v) => {
-      off = v
-    },
-    load: async () => {
-      if (broken) throw Error()
-      return { online: !off, orcaDisabled: off, agents: [], projects: off ? [] : [p] }
-    },
-  })
-  await app.refresh()
-  await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok))
-  t.after(() => app.server.close())
-  let cookie = ''
-  const call = async (op, data = {}) => {
-    const res = await fetch('http://127.0.0.1:' + app.server.address().port + '/api/' + op, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-OKH': '1', cookie },
-      body: JSON.stringify(data),
-    })
-    if (op === 'pair') cookie = res.headers.get('set-cookie').split(';')[0]
-    return { status: res.status, data: await res.json() }
-  }
-  await call('pair', { token: ticket(s) })
-  if (process.env.OKH_ORCA === 'off') {
-    assert.equal((await call('orcaMode', { disabled: false })).status, 403)
-    return
-  }
-  const r = s.create({ topic: 'work', kind: 'chat', members: ['codex'], project: p.id })
-  s.set('orca-pending:' + r.id, { requestId: 'pending' })
-  assert.equal((await call('orcaMode', { disabled: true })).status, 409)
-  s.set('orca-pending:' + r.id, null)
-  assert.equal((await call('orcaMode', { disabled: true })).status, 200)
-  assert.equal(s.get('disable-orca'), true)
-  assert((await call('state')).data.projects[0].localOnly)
-  broken = true
-  assert.equal((await call('orcaMode', { disabled: false })).status, 500)
-  assert(off && s.get('disable-orca'))
-  broken = false
-  assert.equal((await call('orcaMode', { disabled: false })).status, 200)
-  assert.equal((await call('state')).data.projects[0].branch, 'main')
-  assert.equal(s.get('disable-orca'), false)
-  assert.equal(s.room(r.id).project, p.id)
 })

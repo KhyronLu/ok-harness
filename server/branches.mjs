@@ -1,38 +1,10 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { git } from './git.mjs'
 import { access, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { samePath } from './windows.mjs'
-import { cleanEnv, command } from './runtime.mjs'
 import { check } from './store.mjs'
 import { verifyProject } from './projects.mjs'
 
-const run = promisify(execFile)
-async function git(cwd, ...args) {
-  const env = Object.fromEntries(Object.entries(cleanEnv()).filter(([key]) => !key.startsWith('GIT_')))
-  const { stdout } = await run(
-    ...command('git', [
-      '--no-optional-locks',
-      '-c',
-      'core.hooksPath=/dev/null',
-      '-c',
-      'core.fsmonitor=false',
-      '-c',
-      'submodule.recurse=false',
-      '-c',
-      'advice.detachedHead=false',
-      ...args,
-    ]),
-    {
-      windowsHide: true,
-      cwd,
-      env: { ...env, GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1' },
-      timeout: 30000,
-      maxBuffer: 8 * 1024 * 1024,
-    },
-  )
-  return stdout.replace(/\r?\n$/, '')
-}
 async function inspect(cwd) {
   const root = await git(cwd, 'rev-parse', '--show-toplevel').catch(() => null)
   if (!root || !samePath(await realpath(root), await realpath(cwd))) return { git: false }
@@ -84,26 +56,7 @@ export async function switchBranch(s, p, args, idle = () => true) {
     check(!desired.inUse, '目标分支已在另一工作树中使用', 409)
   }
   await inspectTarget()
-  const gitDir = await git(cwd, 'rev-parse', '--absolute-git-dir')
-  const operations = [
-    'MERGE_HEAD',
-    'rebase-merge',
-    'rebase-apply',
-    'CHERRY_PICK_HEAD',
-    'REVERT_HEAD',
-    'BISECT_START',
-    'index.lock',
-    'sequencer',
-  ]
-  const active = await Promise.all(
-    operations.map(async (key) =>
-      access(join(gitDir, key)).then(
-        () => true,
-        () => false,
-      ),
-    ),
-  )
-  check(!active.some(Boolean), '仓库正在处理其他 Git 操作，请完成后再试', 409)
+  await checkGitIdle(cwd)
   const dirty = await git(cwd, 'status', '--porcelain=v1', '-z', '--untracked-files=normal').catch(() => null)
   check(dirty === '', '项目有未提交的修改或无法确认工作区状态，已保留原分支', 409)
   check((await verifyProject(s, p)) === cwd, '项目位置已变化', 409)
@@ -135,4 +88,27 @@ export async function worktreeChanges(cwd) {
   }
   const stat = files.length ? await git(cwd, 'diff', '--stat=96', 'HEAD', '--', '.').catch(() => '') : ''
   return { git: true, count: files.length, files: files.slice(0, 40), stat: stat.slice(-4000) }
+}
+
+export async function checkGitIdle(cwd) {
+  const gitDir = await git(cwd, 'rev-parse', '--absolute-git-dir')
+  const operations = [
+    'MERGE_HEAD',
+    'rebase-merge',
+    'rebase-apply',
+    'CHERRY_PICK_HEAD',
+    'REVERT_HEAD',
+    'BISECT_START',
+    'index.lock',
+    'sequencer',
+  ]
+  const active = await Promise.all(
+    operations.map(async (key) =>
+      access(join(gitDir, key)).then(
+        () => true,
+        () => false,
+      ),
+    ),
+  )
+  check(!active.some(Boolean), '仓库正在处理其他 Git 操作，请完成后再试', 409)
 }

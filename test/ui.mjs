@@ -9,7 +9,6 @@ import { setTimeout as wait } from 'node:timers/promises'
 const folder = mkdtempSync(join(tmpdir(), 'okh-ui-'))
 const s = database(folder)
 const inv = {
-  online: true,
   projects: [{ id: 'id', main: true, name: '产品设计', branch: 'main', repo: 'demo' }],
   agents: ['Codex', 'Antigravity', 'DeepSeek', 'WorkBuddy'].map((name, i) => ({
     name,
@@ -18,7 +17,7 @@ const inv = {
       { id: 'test', label: ['GPT-6.3-Astra', 'Gemini 4 Neon', 'DeepSeek-V4.1-Flash', 'Hy4 flash'][i] },
     ],
     model: 'test',
-    native: true,
+    installed: true,
   })),
 }
 const app = web(s, resolve('dist'), {
@@ -90,11 +89,7 @@ try {
   await p.getByText('细化产品方案文档').waitFor()
   await p.getByText('下一轮').waitFor()
   await snap(p, 'meeting')
-  await click(p, '拆分任务')
-  await click(p, '确认草案 验证离线保存')
-  assert.equal(await p.locator('textarea[name=spec]').inputValue(), '断网后编辑并重开')
-  await click(p, '添加')
-  await p.getByText('验证离线保存', { exact: true }).waitFor()
+  assert.equal(await p.getByRole('button', {name:'拆分任务'}).count(),0)
   await click(p, '邀请成员')
   await p.locator('input[name=member]').first().check()
   await click(p, '邀请')

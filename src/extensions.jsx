@@ -11,7 +11,6 @@ import {
   Clock3,
   CodeXml,
   FileSearch,
-  GitFork,
   Pause,
   Pencil,
   Play,
@@ -111,21 +110,6 @@ export function Plugins({ data, open, pinned, close }) {
       status: data.codeEnabled ? '已启用' : '未启用',
       about: '用本机官方 CLI 单聊、互评和汇总，以本人的登录方式计费。',
       ready: data.codeEnabled,
-    },
-    {
-      id: 'orca',
-      title: 'Orca',
-      icon: GitFork,
-      status:
-        data.orcaInstalled === false
-          ? '可选 · 未安装'
-          : data.orcaDisabled
-            ? '已停用'
-            : data.online
-              ? '已连接'
-              : '未连接',
-      about: '连接原生项目会话、Bot 与工作树，派发任务需要单独确认。',
-      ready: data.online && !data.orcaDisabled,
     },
   ]
   return (
@@ -384,7 +368,7 @@ export function Routines({ close, data, project, select }) {
   const [pending, wait] = useState(false),
     [error, issue] = useState(''),
     [confirm, ask] = useState(null)
-  const projects = data.projects.filter((p) => p.path)
+  const projects = data.projects.filter((p) => p.path && !p.offline)
   const models = data.agents.find((a) => a.id === 'codex' && !a.disabled)?.models || []
   const load = async (action = 'list', r, values = {}) => {
     if (pending) return

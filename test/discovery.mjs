@@ -22,7 +22,7 @@ const rows = [
 ]
 const reply = [{ author: 'me', body: 'hello', at: 1234 }]
 const app = web(s, resolve('dist'), {
-  load: async () => ({ online: false, projects: [], agents: [{ id: 'codex', name: 'Codex' }] }),
+  load: async () => ({ projects: [], agents: [{ id: 'codex', name: 'Codex' }] }),
   scanHistory: async (archives) => {
     scans++
     return { rows: rows.filter((t) => archives || !t.archived), unavailable: [] }

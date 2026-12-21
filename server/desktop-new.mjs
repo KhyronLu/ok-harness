@@ -108,7 +108,6 @@ export function desktopNew(s, engine, clients, { control = bridge, list = recent
       const p = project || {
         id: 'unbound:' + hash(source + ':' + row.id),
         path: row.path,
-        localOnly: true,
         folder: true,
       }
       const record = await history(p, source, row.id).catch(() => null)

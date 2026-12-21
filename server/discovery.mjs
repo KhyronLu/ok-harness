@@ -50,12 +50,12 @@ function eligible(path) {
   return !excluded.some((root) => samePath(path, root) || pathKey(path).startsWith(pathKey(root) + sep))
 }
 
-const same = (a, b) => a.every((v, i) => v === b[i])
+const same = (a, b) => a.every((v, i) => v === b?.[i])
 // Keep paths, source session keys and directory identities bound to this
 // local browser's preview. The apply request can only select opaque keys.
 export function projectDiscovery(s, inventory, scan = historyIndex, allowed = eligible) {
   const plans = new Map()
-  const existing = (path) => inventory().projects.find((p) => samePath(p.path, path) && !p.alias)
+  const existing = (path) => inventory().projects.find((p) => samePath(p.path, path))
   async function preview(session, archives) {
     const { rows, unavailable } = await scan(archives)
     const byPath = new Map()
@@ -81,7 +81,7 @@ export function projectDiscovery(s, inventory, scan = historyIndex, allowed = el
       const path = stamp[0]
       const record = localRecord(path, stamp)
       const previous = s.get('registered:' + record.linked.id)
-      if (previous && !same(stamp, previous.identity)) {
+      if (previous && (previous.linked.offline || !same(stamp, previous.identity))) {
         skipped++
         continue
       }
