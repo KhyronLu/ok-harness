@@ -6,7 +6,7 @@ import { chromium, webkit } from 'playwright'
 import { web, ticket } from '../server/web.mjs'
 import { database } from '../server/store.mjs'
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), 'okh-new-chat-')))
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'okh-new-chat-')))
 const s = database(root)
 const clients = [],
   starts = []

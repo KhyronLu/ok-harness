@@ -92,7 +92,8 @@ test('Windows npm shims resolve to Node and a concrete script, never a command i
 })
 
 function fixture(t) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'okh-win-')))
+  // Expand Windows 8.3 temp paths like fs.promises.realpath in the project identity check.
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'okh-win-')))
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 }))
   return dir
 }
