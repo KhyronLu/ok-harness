@@ -29,12 +29,12 @@ test('desktop-only mode rejects Codex CLI launches before spawn', (t) => {
 
 test('desktop receipts require matching workspace, source, parent and start time', async (t) => {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'okh-client-')))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
   const state = new DatabaseSync(join(dir, 'state_5.sqlite'))
   const history = new DatabaseSync(join(dir, 'thread_history_1.sqlite'))
   t.after(() => {
     state.close()
     history.close()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
   })
   state.exec(
     `create table threads(id,cwd,name,title,source,model,reasoning_effort,created_at,updated_at,history_mode,attached_thread_parent_id,archived);`,

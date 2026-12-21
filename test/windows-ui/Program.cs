@@ -2,6 +2,7 @@
 // vendor credentials, command line agent, test endpoint or test mode in the app.
 using System;
 using System.Drawing;
+using System.Windows.Automation;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using OKHarness;
@@ -22,7 +23,7 @@ internal sealed class WindowTest : Form
     {
         Text = "Original chat";
         ClientSize = new Size(570, 340);
-        var area = new Panel { Left = 12, Top = 213, Width = 525, Height = 110 };
+        var area = new Panel { AccessibleName = "Composer", AccessibleRole = AccessibleRole.Grouping, Left = 12, Top = 213, Width = 525, Height = 110 };
         area.Controls.AddRange(new Control[] { editor, model, send });
         Controls.AddRange(new Control[] { area, question, new Label { Left = 10, Top = 38, Width = 515, Text = Reply }, menu });
         model.Click += (s, e) => menu.Visible = true;
@@ -63,6 +64,16 @@ internal sealed class WindowTest : Form
         };
         Action<string> run = expected => {
             string result = WindowActions.Execute(window, input);
+            if (result != expected)
+            {
+                // Only inspect our own fixture. Do not print text or window titles.
+                var controls = AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants, Condition.TrueCondition);
+                Console.WriteLine("Fixture interactive=" + Environment.UserInteractive);
+                foreach (AutomationElement el in controls)
+                    Console.WriteLine(el.Current.ControlType.ProgrammaticName + " offscreen=" + el.Current.IsOffscreen +
+                        " focused=" + el.Current.HasKeyboardFocus + " value=" + el.GetCurrentPropertyValue(AutomationElement.IsValuePatternAvailableProperty) +
+                        " text=" + el.GetCurrentPropertyValue(AutomationElement.IsTextPatternAvailableProperty));
+            }
             Assert(result == expected, input.agent + " " + input.command + " expected " + expected + " got " + result);
         };
         run("ready");
@@ -111,7 +122,10 @@ internal sealed class WindowTest : Form
             form.Shown += async (s, e) => {
                 try
                 {
+                    form.BringToFront();
                     form.Activate();
+                    form.editor.Focus();
+                    await Task.Delay(450);
                     IntPtr hwnd = form.Handle;
                     await Task.Run(() => { form.Test(hwnd, true); form.Test(hwnd, false); });
                     code = 0;

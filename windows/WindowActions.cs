@@ -150,7 +150,7 @@ namespace OKHarness
             area = null;
             for (int i = 0; i < 14; i++)
             {
-                ancestor = TreeWalker.ControlViewWalker.GetParent(ancestor);
+                ancestor = TreeWalker.RawViewWalker.GetParent(ancestor);
                 if (ancestor == null || Automation.Compare(ancestor, root) || ancestor.Current.ControlType == ControlType.Document) break;
                 var controls = Find(ancestor, Actions).ToArray();
                 if (controls.Any(IsModel) || controls.Any(el => Send.Concat(Stop).Concat(Queue).Contains(Label(el))))
@@ -159,7 +159,7 @@ namespace OKHarness
                     break;
                 }
             }
-            Require(area != null, "editor");
+            Require(area != null, "composer");
         }
         bool Project()
         {
@@ -398,7 +398,7 @@ namespace OKHarness
             {
                 try { root.SetFocus(); } catch (InvalidOperationException) { }
             }
-            Require(Wait(Foreground), "inactive");
+            Require(Wait(Foreground, 20), "inactive");
             if (creating && !Fresh())
             {
                 Require(!request.draftOnly, "newPage");
