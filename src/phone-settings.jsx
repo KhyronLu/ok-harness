@@ -77,7 +77,9 @@ export function PhoneSettings({ id }) {
             {room.group
               ? '团队执行进度会实时同步到手机。当前仅支持查看，补充说明和停止任务请在 Mac 的原群聊中操作。'
               : room.viewOnly
-              ? '命令行原会话在手机上仅可查看，请在 Mac 上续写。'
+              ? '此原会话在手机上仅可查看，请在 Mac 上续写。'
+              : room.directCodex
+              ? '使用 Mac 上现有的 Codex 本地服务，项目只读。仅能停止 Harness 发起的本轮任务。'
               : room.route === 'native'
               ? '跟随原客户端。发言和停止需保持 Mac 已解锁，原窗口显示此对话，并允许辅助功能。'
                 : '手机操作保存在当前 Harness 对话，运行时的补充会排在本轮之后。'}
@@ -167,7 +169,7 @@ export function PhoneSettings({ id }) {
                     允许手机在此对话发言、补充指令和停止任务
                   </label>
                 )}
-                {write && !room.viewOnly && room.route === 'native' && (
+                {write && !room.viewOnly && !room.directCodex && room.route === 'native' && (
                   <>
                     <small>手机指令沿用原客户端的当前权限，可能修改项目。只授权给自己的手机。</small>
                     <div className="row">

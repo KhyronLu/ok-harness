@@ -252,6 +252,7 @@ export async function importHistory(s, project, source, id, read, archived = fal
       source,
       id,
       client: record.client,
+      ...(source === 'codex' && record.client !== 'cli' ? { title: record.title } : {}),
       model: record.model,
       effort: record.effort,
       archived: !!record.archived,
@@ -345,13 +346,16 @@ export async function syncHistory(s, project, id, read) {
       409,
     )
     const extra = record.messages.slice(old.length)
+    const rename = now.origin.title && now.topic === now.origin.title && record.title &&
+      record.title !== now.origin.title
     if (
-      !extra.length &&
+      !rename && !extra.length &&
       now.origin.limited === !!record.limited &&
       (!record.client || now.origin.client === record.client) &&
       (!record.model || (record.model === now.origin.model && record.effort === now.origin.effort))
     )
       return { added: 0 }
+    if (rename) now.topic = now.origin.title = record.title
     for (const m of extra) now.delivered = s.append(id, m.author, m.body, [], m.at).seq
     now.origin = {
       ...now.origin,

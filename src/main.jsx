@@ -281,8 +281,9 @@ function App() {
         // A state poll can observe the in-flight lock. Refresh after errors
         // too, without replaying the send or resetting the composer.
         if (ref.current === roomId) {
-          err.shown = !!err.windowCode || inspecting
-          setWindowStatus(err.shown ? { ...round, code: err.windowCode, message: err.message } : null)
+          const code = r?.continuation?.channel === 'appServer' ? 'appServer' : err.windowCode
+          err.shown = !!code || inspecting
+          setWindowStatus(err.shown ? { ...round, code, message: err.message } : null)
         }
         await load()
       }
@@ -410,7 +411,7 @@ function App() {
         id: r.id, command: 'send', through: r.origin.through,
         expectedMember: options.expectedMember ?? r.members[0], body, quotes: options.quotes,
       })
-      if (!result.echoed)
+      if (!result.echoed && r.continuation.channel !== 'appServer')
         toast(result.outcome === 'queued' ? '已在原窗口排队，等待回读' : '已提交，等待原会话回读，请勿重复发送')
       return result
     }
@@ -1448,6 +1449,10 @@ function Timeline({ r, live, agent, act, picking, jump, saveMemory, local }) {
               </div>
             </div>
           ))}
+        {live?.preview && live.pending && live.through === r.messages.at(-1)?.seq &&
+          r.messages.at(-1)?.author === 'me' && (
+            <div className="message answer"><div><Rich body={live.preview} /></div></div>
+          )}
         {r.error && <ToolActivity data={r.failedTools} />}
         {r.active && !r.group && (
           <div className="message answer">

@@ -165,3 +165,34 @@ test('client-only models come from matching desktop history and keep separate st
   assert.throws(() => e.reasoning('antigravity', 'gemini-one', 'low'), /推理强度/)
   assert.throws(() => e.reasoning('antigravity', 'gemini-one', 'other', true), /推理强度/)
 })
+
+test('App Server creation binds only its returned thread, with no same-text scan or window recovery', async (t) => {
+  const { s, p, engine, record, request } = await fixture(t, 'codex')
+  const id = uid()
+  let attempts = 0,
+    readable = false
+  const start = desktopNew(s, engine, ['codex'], {
+    list: () => assert.fail('no recent-thread search'),
+    control: () => assert.fail('no window control'),
+    shared: {
+      async submit({ cwd, choice, onCreated, text }) {
+        assert.equal(cwd, p.path)
+        assert.equal(text, request.body)
+        assert.equal(choice.effort, request.effort)
+        attempts++
+        onCreated(id)
+        return { outcome: 'sent' }
+      },
+    },
+    async history(project, source, thread) {
+      assert.equal(thread, id)
+      return readable ? record : null
+    },
+  })
+  assert((await start(request)).waiting)
+  readable = true
+  const result = await start({ ...request, checkOnly: true })
+  assert.equal(s.room(result.id).origin.id, id)
+  assert.deepEqual(await start(request), result)
+  assert.equal(attempts, 1)
+})

@@ -222,7 +222,7 @@ export function ModelTools({
   continuing,
   context,
 }) {
-  const windowMode = client || native?.channel === 'window'
+  const windowMode = client || ['window', 'appServer'].includes(native?.channel)
   const pickerModels = (provider) => (provider?.models || []).map((model) =>
     windowMode && provider.id === a.id && model.windowEfforts
       ? { ...model, efforts: model.windowEfforts } : model,
@@ -241,7 +241,7 @@ export function ModelTools({
   const multi = !!providers?.length && !!handoff
   const currentChoice = menu?.provider || a
   const list = multi
-    ? (client || native?.channel === 'window') && !providers.some((p) => p.id === a.id)
+    ? windowMode && !providers.some((p) => p.id === a.id)
       ? [a, ...providers]
       : providers
     : [a]
@@ -264,7 +264,7 @@ export function ModelTools({
     try {
       if (provider.id !== a.id) await handoff(provider.id, m.id, v)
       else {
-        const effort = client || native?.channel === 'window' || (native?.tunable && a.id === 'antigravity')
+        const effort = windowMode || (native?.tunable && a.id === 'antigravity')
           ? v || m.defaultEffort || '' : v
         await change(m.id, effort)
       }
@@ -386,7 +386,9 @@ export function ModelTools({
                 />
               </div>
               {disabled && <p>回复完成后可切换模型和强度。</p>}
-              {focused?.observed && <p>仅列出历史中用过的模型，其他选项可在原窗口切换。</p>}
+              {focused?.observed && <p>{focused.shared
+                ? '暂时无法连接 Codex 本地服务，显示已缓存的选项。'
+                : '仅列出历史中用过的模型，其他选项可在原窗口切换。'}</p>}
               <div className="model-columns">
                 {multi && (
                   <div className="agent-rail" role="group" aria-label="切换成员">
@@ -434,7 +436,9 @@ export function ModelTools({
               {(multi || native) && continuing && (
                 <p className="handoff-hint">{native
                   ? native.tunable
-                    ? native.channel === 'window'
+                    ? native.channel === 'appServer'
+                      ? '由 Codex 本地服务直接发送，模型和推理强度在下一条消息生效。项目只读。'
+                      : native.channel === 'window'
                       ? '发送时在原客户端切换模型，沿用窗口权限。换成员会独立续写。'
                       : '选定后通过 CLI 写回原会话，项目只读。换成员或建群会独立续写。'
                     : '原端控制当前模型。换模型时可选择独立续写，原记录保留。'

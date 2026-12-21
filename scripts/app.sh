@@ -61,7 +61,7 @@ for helper in GrokBridge GeminiBridge PhoneBridge ReadPDF; do
   swiftc -O -target "$target" "mac/$helper.swift" -o "$APP/Contents/MacOS/$helper"
   codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/$helper"
 done
-for license in vendor/agent-icons vendor/grok-bot-mcp vendor/agy-powertools node_modules/gpt-tokenizer node_modules/qrcode.react node_modules/web-push node_modules/image-size node_modules/dompurify node_modules/mdast-util-from-markdown; do
+for license in node_modules/ws vendor/agent-icons vendor/grok-bot-mcp vendor/agy-powertools node_modules/gpt-tokenizer node_modules/qrcode.react node_modules/web-push node_modules/image-size node_modules/dompurify node_modules/mdast-util-from-markdown; do
   src="$license/LICENSE"
   if [[ ! -f "$src" ]]; then src="$license/license"; fi
   cp "$src" "$RES/$(basename "$license")-LICENSE"

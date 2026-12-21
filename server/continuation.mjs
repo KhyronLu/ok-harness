@@ -168,7 +168,7 @@ export async function resumeCLI(
   }
 }
 
-export function continuations(s, engine, follow, busy, { control = bridge, resume = resumeCLI } = {}) {
+export function continuations(s, engine, follow, busy, { control = bridge, resume = resumeCLI, shared } = {}) {
   function validateChoice(agent, model, effort, forWindow = false) {
     const selected = engine.select([agent], { [agent]: model }, forWindow)[agent]
     check(selected && selected === model, '请选择可用的模型')
@@ -187,7 +187,7 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
     const followable = linked && !!o.id && !!follow && sources.includes(o.source)
     const channel = ['claude', 'dsh'].includes(o.source) || o.client === 'cli'
         ? 'cli'
-        : 'window'
+        : shared && o.source === 'codex' ? 'appServer' : 'window'
     const available = followable && r.members[0] === (o.source === 'claude' ? 'claude-history' : o.source)
     const mode = available && !r.independent ? 'original' : 'independent'
     const tunable = ['codex', 'antigravity', 'claude'].includes(o.source)
@@ -196,6 +196,7 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       available,
       followable,
       channel,
+      canInterrupt: channel === 'appServer' && shared.owns(o.id),
       tunable,
       choice: tunable ? r.nativeChoice : undefined,
       detached,
@@ -226,7 +227,7 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       if (a.model !== undefined) {
         check(info.mode === 'original' && info.followable, '续写方式已变化，请重新选择', 409)
         const agent = r.origin.source === 'claude' ? 'claude-code' : r.members[0]
-        const choice = validateChoice(agent, a.model, a.effort, a.mode === 'original' && info.channel === 'window')
+        const choice = validateChoice(agent, a.model, a.effort, a.mode === 'original' && info.channel !== 'cli')
         if (a.mode === 'original') {
           check(info.tunable && !info.needsCode, '当前原端不支持指定模型，请独立续写', 409)
           r.nativeChoice = choice
@@ -283,10 +284,10 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       command === 'send'
         ? quotedRequest({ body: line(a.body, 24000), quotes: readQuotes(s, r, a.quotes) })
         : ''
-    check(!busy.has(id) && !busy.has('native'), '正在处理其他操作，请稍候', 409)
+    const window = originalChannel === 'window'
+    check(!busy.has(id) && (!window || !busy.has('native')), '正在处理其他操作，请稍候', 409)
     busy.add(id)
-    busy.add('native')
-    let window = true
+    if (window) busy.add('native')
     try {
       const cwd = await verifyProject(s, project)
       const snap = await follow(project, id, undefined, true, true)
@@ -300,7 +301,6 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       const origin = mirror(s, project, id)
       check(origin.id === r.origin.id && snap.through === a.through, '原项目或会话已变化，请刷新', 409)
       check(describe(now).channel === originalChannel, '原会话的发送方式已变，请核对后重新操作', 409)
-      window = originalChannel === 'window'
       if (window)
         check(snap.native?.client !== 'cli' && snap.native?.app !== 'antigravity-cli', '请刷新 CLI 会话', 409)
       const dest = window && target(s, now, snap)
@@ -312,15 +312,24 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
         check(['running', 'ready'].includes(outcome), '未确认原窗口', 409)
         return { id, outcome }
       }
-      if (command === 'stop') check(window && snap.pending, '当前没有可以停止的原窗口任务', 409)
-      if (!window) {
-        busy.delete('native')
-        check(!snap.pending, '原会话仍在运行，请等本轮结束', 409)
-      }
+      if (command === 'stop') check((window || originalChannel === 'appServer') && snap.pending, '当前没有可以停止的原会话任务', 409)
+      if (originalChannel === 'cli') check(!snap.pending, '原会话仍在运行，请等本轮结束', 409)
       const at = Date.now()
       s.set(receipt, { at, intent })
       let outcome
-      if (window) {
+      if (originalChannel === 'appServer') {
+        const choice = command === 'send' && describe(now).choice
+        if (choice) validateChoice('codex', choice.model, choice.effort, true)
+        const sent = await shared.submit({ threadId: origin.id, native: snap.native, cwd, text, choice, command })
+        outcome = sent.outcome
+        // The per-turn override has been consumed. Later changes in another
+        // client should be visible here, including a different model/effort.
+        if (choice) {
+          const updated = s.room(id)
+          delete updated.nativeChoice
+          s.save(updated)
+        }
+      } else if (window) {
         const choice = command !== 'stop' && describe(now).choice
         if (choice) validateChoice(origin.source, choice.model, choice.effort, true)
         outcome = await control({ ...dest, command, text, ...(choice ? { choice } : {}) })

@@ -16,6 +16,7 @@ export function useHistoryFollow(room) {
   const [snapshot, set] = useState(null)
   const [attempt, retry] = useState(0)
   const stopped = paused.has(id)
+  const direct = room?.continuation?.channel === 'appServer'
   function toggle() {
     const next = new Set(paused)
     if (stopped) next.delete(id)
@@ -57,7 +58,7 @@ export function useHistoryFollow(room) {
           })
         }
         failures = 0
-        delay = result.pending ? 1400 : 2600
+        delay = direct ? (result.pending ? 450 : 1300) : result.pending ? 1400 : 2600
       } catch (err) {
         if (disposed || request.signal.aborted) return
         version = undefined
@@ -94,7 +95,7 @@ export function useHistoryFollow(room) {
       request?.abort()
       document.removeEventListener('visibilitychange', visibility)
     }
-  }, [id, stopped, attempt])
+  }, [id, stopped, attempt, direct])
   if (!id) return null
   const current = snapshot?.id === id ? snapshot : null
   const error = current?.error
@@ -123,6 +124,7 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
   const { origin, continuation: info } = room
   const source = origin.source
   const original = info?.mode === 'original'
+  const direct = info?.channel === 'appServer'
   const window = info?.channel === 'window'
   const target = { id: room.id, through: origin.through, expectedMember: room.members[0] }
   const open = () =>
@@ -130,7 +132,7 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
   let hint
   if (!info) hint = '请在本机管理续写方式'
   else if (original && window && status?.checking) hint = '正在检查原窗口，不会发送消息'
-  else if (original && window && status?.message) hint = status.message
+  else if (original && (window || direct) && status?.message) hint = status.message
   else if (info.busy) hint = '正在提交原会话，请勿重复发送'
   else if (info.detached) hint = '独立续写 · 原会话已保留'
   else if (origin.archived) hint = '归档记录 · 仅可独立续写'
@@ -138,6 +140,8 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
   else if (!original)
     hint = room.members[0] === 'claude-history' ? '请在下方选择接续成员' : '发送后独立保存，原会话不变'
   else if (info.needsCode) hint = '启用 Claude Code 后可发回原会话'
+  else if (direct && follow?.current?.pending) hint = info.canInterrupt ? '正在回复' : '原会话正在其他客户端运行，请稍后发送'
+  else if (direct) hint = info.choice ? '本地服务直连 · 下条消息使用所选模型和强度' : '本地服务直连 · 跟随原端模型'
   else if (window && info.choice) hint = '发送时在原窗口切换并核对模型'
   else if (window) hint = '发到原窗口 · 请保持此对话可见'
   else hint = (source === 'claude' ? 'Claude Code' : 'CLI') + ' 接续 · 请勿同时在原端输入'
@@ -158,7 +162,7 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
           ))}
         </div>
       )}
-      <small role="status" className={original && window && status?.code ? 'window-warning' : undefined}>
+      <small role="status" className={original && (window || direct) && status?.code ? 'window-warning' : undefined}>
         {label} · {(original && follow?.error) || hint}
         {origin.limited ? ' · 仅显示最近记录' : ''}
       </small>
@@ -200,7 +204,7 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
       )}
       {info?.detached && <Button onClick={open}>打开原会话</Button>}
       {follow?.action}
-      {original && window && follow?.current?.pending && (
+      {original && (window || info.canInterrupt) && follow?.current?.pending && (
         <Button
           disabled={info.busy}
           onClick={async () => {

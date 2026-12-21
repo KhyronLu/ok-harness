@@ -731,10 +731,10 @@ export function Forms({
                 刷新
               </Button>
             </div>
-            {data.local && data.windows && (
+            {data.local && (
               <div className="client-connection">
-                <b>Codex 和 Antigravity 原窗口</b>
-                <small>打开并登录桌面客户端后点「刷新」。保持目标对话可见、输入框空白，选好模型和推理强度后可先点「应用到原窗口」。无法核对时会停止，不会改用 CLI 发送。</small>
+                <b>{data.windows ? 'Codex 和 Antigravity 原窗口' : 'Codex 本地服务与 Antigravity 原窗口'}</b>
+                <small>打开并登录桌面客户端后点「刷新」。{!data.windows && 'Codex 直接使用已有的本地 App Server，无需辅助功能。Antigravity 需'}保持目标对话可见、输入框空白，选好模型和推理强度后可先点「应用到原窗口」。无法核对时会停止，不会改用 CLI 发送。</small>
               </div>
             )}
             {data.local && (
@@ -891,7 +891,7 @@ export function Forms({
                     {a.id === 'grok' ? ' · MCP' : ''}
                   </span>
                   <small>
-                    {a.client ? '桌面客户端 · 原窗口' : a.disabled
+                    {a.client ? (a.shared ? '桌面客户端 · 本地服务' : '桌面客户端 · 原窗口') : a.disabled
                       ? a.installed === false
                         ? '未找到 CLI'
                         : '未接入'

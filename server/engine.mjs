@@ -67,7 +67,7 @@ export function engine(
     return Object.fromEntries(
       ids.map((id) => {
         const a = agent(id)
-        check(a && (!a.disabled || (forWindow && a.observed)), '成员不可用，请检查设置')
+        check(a && (!a.disabled || (forWindow && (a.observed || a.shared))), '成员不可用，请检查设置')
         const model = models[id] || a.model || ''
         check(
           !model || a.models?.some((m) => m.id === model) || (a.persona && model === a.model),

@@ -4,6 +4,7 @@ import { continuations } from './continuation.mjs'
 import { phones } from './phone.mjs'
 import { historyFollower, nativeSnapshot } from './follow.mjs'
 import { installedClients, desktopNew, observedModels } from './desktop-new.mjs'
+import { sharedCodex } from './codex-shared.mjs'
 import { cachedCodexModels } from './codex-desktop.mjs'
 import { antigravityModels, desktopActivity } from './desktop-history.mjs'
 import { codexActivity } from './codex-history.mjs'
@@ -75,6 +76,7 @@ export function web(
     continuation,
     clients = process.platform === 'darwin' && load === loadLocal ? installedClients() : [],
     clientOps,
+    shared = process.platform === 'darwin' && load === loadLocal ? sharedCodex() : null,
     checkCode = probeCode,
     memory = localMemory(),
     inspectChanges = worktreeChanges,
@@ -83,7 +85,7 @@ export function web(
   let relayOnline = false,
     loading = true,
     epoch = uid()
-  const follow = readSnapshot && historyFollower(s, readSnapshot)
+  const follow = readSnapshot && historyFollower(s, readSnapshot, Date.now, shared)
   const changes = s.db.prepare('SELECT total_changes() AS n')
   const externalChanges = s.db.prepare('PRAGMA data_version')
   let inv = { projects: [], agents: [] }
@@ -127,13 +129,18 @@ export function web(
       deferLogin = !!accounts && clients.length > 0
     }
     const [data, status, geminiState, loginState] = await Promise.all([
-      nativeWindows ? load({ desktopClients: clients }) : load(), probe(), gemini?.availability(), deferLogin && !checkLogin ? inv.loginState : accounts?.list(),
+      nativeWindows || shared ? load({ desktopClients: nativeWindows ? clients : ['codex'] }) : load(),
+      probe(), gemini?.availability(), deferLogin && !checkLogin ? inv.loginState : accounts?.list(),
     ])
-    if (clients.includes('codex') && load === loadLocal) {
+    if ((shared || clients.includes('codex')) && load === loadLocal) {
       const a = data.agents.find((item) => item.id === 'codex')
       if (a && !a.models?.length) {
-        a.models = cachedCodexModels()
-        a.observed = true
+        const live = shared && await shared.list().catch(() => [])
+        if (live?.length && !clients.includes('codex')) clients.push('codex')
+        a.models = live?.length ? live : cachedCodexModels()
+        a.model = a.models.find((m) => m.isDefault)?.id || a.models[0]?.id || ''
+        a.observed = !live?.length
+        a.shared = !!shared
       }
     }
     if (nativeWindows && clients.includes('antigravity')) {
@@ -157,10 +164,10 @@ export function web(
     }) }
   }
   const e = engine(s, inventory, ask, sendDesktop, inspectChanges, gemini)
-  const phone = phones(s, dist, e, follow, mobile)
-  const original = continuations(s, e, follow, phone.busy, continuation)
-  const startClient = desktopNew(s, e, clients, clientOps)
-  const usageApi = dashboard(s, measurements)
+  const phone = phones(s, dist, e, follow, { ...mobile, shared })
+  const original = continuations(s, e, follow, phone.busy, { ...continuation, shared })
+  const startClient = desktopNew(s, e, clients, { ...clientOps, shared })
+  const usageApi = dashboard(s, { readLimits: shared?.limits, ...measurements })
   const busy = new Set(),
     previews = new Map()
   function preview(r) {
@@ -349,6 +356,7 @@ export function web(
       const p = e.project(a.project)
       const lock = p?.path ? 'switch:' + pathKey(p.path) : 'desktopNew'
       return exclusive(lock, async () => {
+        if (shared && a.source === 'codex') return startClient(a)
         check(!phone.busy.has('native'), '原窗口正在操作，请稍后再试', 409)
         phone.busy.add('native')
         try {

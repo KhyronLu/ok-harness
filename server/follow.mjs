@@ -14,7 +14,7 @@ export function nativeSnapshot(project, origin, follow) {
 
 // Demand driven: no background watchers, spawned models or subscriptions left
 // alive after closing a view. Multiple local windows share the same in-flight read.
-export function historyFollower(s, read = nativeSnapshot, now = Date.now) {
+export function historyFollower(s, read = nativeSnapshot, now = Date.now, shared) {
   const cache = new Map()
   const running = new Map()
   async function refresh(project, id, force) {
@@ -46,7 +46,7 @@ export function historyFollower(s, read = nativeSnapshot, now = Date.now) {
     }
     let record
     const { added } = await syncHistory(s, project, id, async (_project, _id, _archived, sync) => {
-      const desktopOnly = (process.platform === 'win32' || (force && process.platform === 'darwin')) && origin.source === 'codex' && origin.client !== 'cli'
+      const desktopOnly = (process.platform === 'win32' || process.platform === 'darwin') && origin.source === 'codex' && origin.client !== 'cli'
       record = await read(project, origin, { last, head: prior?.head, saved: sync?.saved, desktopOnly })
       return record
     })
@@ -79,10 +79,15 @@ export function historyFollower(s, read = nativeSnapshot, now = Date.now) {
       )
     const result = await running.get(id)
     // Recheck after asynchronous reads, including cache hits.
-    check(mirror(s, project, id).through === result.through, '会话已变化，请重试', 409)
+    const origin = mirror(s, project, id)
+    check(origin.through === result.through, '会话已变化，请重试', 409)
     const { native, ...visible } = result
     if (internal) return result
-    return version === result.version
+    if (shared && origin.source === 'codex' && native?.running) {
+      visible.preview = shared.preview(origin.id, native.turn)
+      if (visible.preview) visible.version = hash(JSON.stringify([visible.version, visible.preview]))
+    }
+    return version === visible.version
       ? { unchanged: true, through: result.through, pending: result.pending }
       : visible
   }

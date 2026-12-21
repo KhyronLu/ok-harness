@@ -1,7 +1,7 @@
 // A desktop draft stays bound to the client that created it. Read the native
 // index for a receipt, never synthesize a second chat or resubmit a prompt.
 import { existsSync } from 'node:fs'
-import { mkdir, realpath } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rmdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { check, hash, line } from './store.mjs'
 import { identity, importHistory, verifyProject } from './projects.mjs'
@@ -54,7 +54,7 @@ async function read(p, source, thread) {
   return source === 'codex' ? readCodexDesktop(p, thread) : readDesktop(source, p, thread)
 }
 
-export function desktopNew(s, engine, clients, { control = bridge, list = recent, history = read } = {}) {
+export function desktopNew(s, engine, clients, { control = bridge, list = recent, history = read, shared } = {}) {
   return async (a) => {
     const { source, project: projectId, key } = a
     check(clients.includes(source) && Object.hasOwn(paths, source) && /^[\da-f-]{36}$/i.test(key))
@@ -64,6 +64,7 @@ export function desktopNew(s, engine, clients, { control = bridge, list = recent
     const project = projectId && engine.project(projectId)
     check(!projectId || (project?.path && !projectId.startsWith('unbound:')), '项目已变化，请重新选择')
     const folder = project ? await verifyProject(s, project) : ''
+    const direct = source === 'codex' && shared
     const receipt = 'client-new:' + hash(key)
     const intent = hash(JSON.stringify([source, folder, body, a.model, a.effort]))
     let state = s.get(receipt)
@@ -78,14 +79,30 @@ export function desktopNew(s, engine, clients, { control = bridge, list = recent
         choice = { model, effort: engine.reasoning(source, model, a.effort, true) }
       }
       const since = Math.floor(Date.now() / 1000) * 1000
-      const before = await list(source, since).catch(() => null)
+      const before = direct ? [] : await list(source, since).catch(() => null)
       check(before, '无法读取客户端历史，请检查登录与安装，尚未发送', 422)
       check(!s.get(receipt), '正在等待客户端确认，请勿重复发送', 409)
       state = { intent, since, exclude: before.map((item) => item.id), sending: true, choice }
       s.set(receipt, state)
       let result
       try {
-        result = await control({ command: 'new', agent: source, folder, text: body, choice })
+        if (direct) {
+          // A projectless turn must never inherit the daemon's working directory.
+          const cwd = folder || await mkdtemp(join(await realpath(s.folder), 'unbound-'))
+          try {
+            result = (await shared.submit({
+              cwd, choice, text: body,
+              onCreated(threadId) {
+                state.threadId = threadId
+                state.cwd = cwd
+                s.set(receipt, state)
+              },
+            })).outcome
+          } catch (error) {
+            if (!folder && !state.threadId) await rmdir(cwd).catch(() => {})
+            throw error
+          }
+        } else result = await control({ command: 'new', agent: source, folder, text: body, choice })
       } catch (error) {
         if (!s.get(receipt)?.id) s.set(receipt, error.status === 422 ? null : { ...state, sending: false })
         throw error
@@ -98,7 +115,11 @@ export function desktopNew(s, engine, clients, { control = bridge, list = recent
       if (state.review) return { waiting: true, review: true }
     }
     check(Date.now() - state.since < 600000, '确认窗口已过期，请从原客户端同步历史，不要重复发送', 409)
-    const rows = await list(source, state.since)
+    // Only the server-assigned thread can acknowledge this intent, even when
+    // another account posts identical text or the turn ACK was lost.
+    const rows = direct
+      ? state.threadId ? [{ id: state.threadId, path: state.cwd }] : []
+      : await list(source, state.since)
     const matches = []
     for (const row of rows) {
       if (
@@ -133,7 +154,7 @@ export function desktopNew(s, engine, clients, { control = bridge, list = recent
       const current = s.get(receipt)
       if (current?.id) return { id: current.id }
       const canSubmitDraft =
-        source === 'codex' &&
+        !direct && source === 'codex' &&
         current?.intent === intent &&
         !current.sending &&
         !current.draftRequested &&

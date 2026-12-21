@@ -46,18 +46,9 @@ export function visibleThread(t, cwd) {
 export async function codexThreads(project, cursor, archived = false) {
   let run = appServer
   if (process.platform === 'darwin' || (windows && desktopIndexAvailable())) {
-    const cli = installed('codex')
-    if (windows) check(!cursor || /^\d+$/.test(cursor), '请重新加载客户端会话列表', 409)
-    if (archived && !windows && !cli) return { items: [] }
-    if ((!archived || windows) && (!cursor || /^\d+$/.test(cursor))) {
-      try {
-        const page = desktopThreads(project, cursor, undefined, cli, archived)
-        run = read => read(() => page)
-      } catch (error) {
-        // Never pass a local numeric cursor to an older client's CLI.
-        if (windows || cursor || !cli) throw error
-      }
-    }
+    check(!cursor || /^\d+$/.test(cursor), '请重新加载客户端会话列表', 409)
+    const page = desktopThreads(project, cursor, undefined, installed('codex'), archived)
+    run = read => read(() => page)
   }
   return run(async (call) => {
     let response, visible
@@ -154,15 +145,11 @@ async function recoverFinals(call, threadId, messages, turns, saved) {
 }
 
 function readChannel(project, id, archived, desktopOnly = false) {
-  if (desktopOnly || (!archived && process.platform === 'darwin') || (windows && desktopIndexAvailable())) {
-    try {
-      const local = desktopReader(project, id, undefined, archived)
-      if (local) return local
-      if (windows) check(!desktopOnly && indexedCLIThread(project, id, undefined, archived),
-        '无法核对 Codex 客户端记录，请检查会话与客户端版本', 409)
-    } catch (err) {
-      if (windows || process.env.OKH_CODEX_CLI === 'off') throw err
-    }
+  if (desktopOnly || process.platform === 'darwin' || (windows && desktopIndexAvailable())) {
+    const local = desktopReader(project, id, undefined, archived)
+    if (local) return local
+    check(!desktopOnly && indexedCLIThread(project, id, undefined, archived),
+      '无法核对 Codex 客户端记录，请检查会话与客户端版本', 409)
   }
   check(process.env.OKH_CODEX_CLI !== 'off', '未找到可读的 Codex 客户端记录', 409)
   return appServer
@@ -243,7 +230,7 @@ export async function readCodex(project, id, archived = false, follow, run = rea
           model: t.model,
           ended: !!latest.completedAt && ['interrupted', 'failed'].includes(latest.status),
         }
-        head = hash(JSON.stringify([latest.id, latest.status, page, t.model, t.reasoningEffort]))
+        head = hash(JSON.stringify([latest.id, latest.status, page, t.model, t.reasoningEffort, t.name]))
         const last = page.at(-1)
         const pending = last.author === 'me'
         if (
@@ -303,7 +290,7 @@ export async function codexModels() {
 // Match a saved message in this project before fetching its items. Old
 // imports predate turn ids. Never trust an arbitrary thread or turn id from UI.
 export async function codexActivity(project, origin, target, run = readChannel(project, origin.id, origin.archived,
-  windows && origin.client !== 'cli')) {
+  (windows || process.platform === 'darwin') && origin.client !== 'cli')) {
   return run(
     async (call) => {
       const threadId = origin.id

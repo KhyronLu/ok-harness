@@ -14,7 +14,7 @@ import { check, uid } from './store.mjs'
 export async function historyIndex(
   archives,
   readers = {
-    ...(windows && desktopIndexAvailable()
+    ...(process.platform === 'darwin' || (windows && desktopIndexAvailable())
       ? { codex: (archives) => desktopCodexIndex(archives, undefined, installed('codex')) }
       : installed('codex') ? { codex: codexIndex } : {}),
     antigravity: (a) => desktopIndex('antigravity', a),

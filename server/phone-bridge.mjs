@@ -46,6 +46,7 @@ const source = fileURLToPath(new URL('../mac/PhoneBridge.swift', import.meta.url
 const exe = fileURLToPath(new URL('../../MacOS/PhoneBridge', import.meta.url))
 export async function bridge(input) {
   check(windows || process.platform === 'darwin', '此系统暂不支持原窗口操作')
+  check(windows || input.agent !== 'codex', '请连接 Codex 本地 App Server，未使用窗口控制', 409)
   const uniqueProjectName = input.command === 'new' && input.agent === 'codex' && !!input.folder &&
     uniqueCodexFolder(input.folder)
   const dev = existsSync(source)

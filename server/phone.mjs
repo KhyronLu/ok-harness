@@ -10,7 +10,7 @@ export function phones(
   dist,
   e,
   follow,
-  { control = bridge, sendPush = push, now = Date.now, ...options } = {},
+  { control = bridge, shared, sendPush = push, now = Date.now, ...options } = {},
 ) {
   const listener = phoneListener(s, dist, remote, options)
   const busy = new Set()
@@ -63,6 +63,7 @@ export function phones(
       !r.queue.length
     check(!original || !r.origin.archived, '归档对话无法实时跟随')
     check(!original || !r.independent, '已选择独立续写，请先在 Mac 发出第一条消息或切回原会话')
+    const directCodex = !!(shared && original && member === 'codex' && r.origin.client !== 'cli')
     const viewOnly = original && (r.origin.client === 'cli' || !!r.nativeChoice)
     // Lock each grant to the reviewed route. A desktop handoff or local
     // continuation invalidates a grant rather than redirecting a phone message.
@@ -74,8 +75,9 @@ export function phones(
       members: r.members,
       route,
       viewOnly,
+      directCodex,
       signature: hash(
-        JSON.stringify([r.members, team, route, r.project, project?.path, r.origin?.id, ...(viewOnly ? ['cli'] : [])]),
+        JSON.stringify([r.members, team, route, r.project, project?.path, r.origin?.id, ...(directCodex ? ['appServer'] : []), ...(viewOnly ? ['cli'] : [])]),
       ),
     }
   }
@@ -121,6 +123,7 @@ export function phones(
       memberNames: names(r),
       route: g.route,
       viewOnly: g.viewOnly,
+      directCodex: g.directCodex,
       write: g.write,
       team: teamView(r),
     }
@@ -258,7 +261,11 @@ export function phones(
       if (g.route === 'native') {
         const origin = mirror(s, e.project(r.project), g.id)
         check(origin.through === snap.through, '原对话已变化', 409)
-        const outcome = await control({ ...target(s, r, snap), command: op, text: body })
+        const outcome = shared && origin.source === 'codex'
+          ? (await shared.submit({
+              threadId: origin.id, native: snap.native, cwd: e.project(r.project).path, command: op, text: body,
+            })).outcome
+          : await control({ ...target(s, r, snap), command: op, text: body })
         if (outcome === 'stopped') stopped.set(g.id, origin.through)
         result = { outcome }
       } else {
@@ -379,7 +386,7 @@ export function phones(
         return { outcome: await control({ command: 'access' }) }
       case 'probe': {
         const g = scope(id)
-        check(g.route === 'native' && !g.viewOnly, '请先打开一条原桌面会话')
+        check(!g.directCodex && g.route === 'native' && !g.viewOnly, '请先打开一条原桌面会话')
         const { r, snap } = await snapshot(g)
         return { outcome: await control({ ...target(s, r, snap), command: 'probe' }) }
       }

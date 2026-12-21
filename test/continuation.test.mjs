@@ -418,3 +418,48 @@ test('a desktop send never invokes CLI when the original client cannot confirm i
     assert.equal(service.s.read(service.id).length, 2)
   }
 })
+
+test('direct Codex continuation never falls back, consumes the override and follows a peer turn', async (t) => {
+  const calls = []
+  const shared = {
+    owns: () => false,
+    async submit(input) {
+      calls.push(input)
+      if (calls.length === 1) throw Object.assign(Error('其他客户端正在使用'), { status: 409 })
+      f.messages.push({ author: 'me', body: input.text }, { author: 'codex', body: 'OK' })
+      return { outcome: 'sent' }
+    },
+  }
+  const f = await fixture(t, 'codex', { shared, control: () => assert.fail('no window') })
+  const room = f.s.room(f.id)
+  const target = { id: f.id, mode: 'original', expectedMember: 'codex', through: room.origin.through }
+  const service = continuations(
+    f.s,
+    {
+      project: () => f.project,
+      select: (_, models, desktop) => {
+        assert(desktop)
+        return models
+      },
+      reasoning: (_, model, effort) => effort,
+    },
+    f.follow,
+    new Set(),
+    { shared, control: () => assert.fail('no window'), resume: () => assert.fail('no CLI') },
+  )
+  assert.equal(f.mode().channel, 'appServer')
+  service.choose({ ...target, model: 'gpt-test', effort: 'low' })
+  await assert.rejects(service.submit(f.request()), /其他客户端/)
+  assert.equal(f.mode().choice.effort, 'low')
+  const req = f.request()
+  const res = await service.submit(req)
+  assert(res.echoed)
+  assert.deepEqual(await service.submit(req), res)
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1].threadId, room.origin.id)
+  assert.equal(calls[1].choice.model, 'gpt-test')
+  assert.equal(f.mode().choice, undefined)
+  f.messages.push({ author: 'me', body: 'peer' }, { author: 'codex', body: 'reply' })
+  await f.follow(f.project, f.id, undefined, true, true)
+  assert.equal(f.s.recent(f.id, 1)[0].body, 'reply')
+})
