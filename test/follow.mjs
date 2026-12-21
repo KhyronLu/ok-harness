@@ -23,6 +23,9 @@ const agents = ['codex', 'antigravity', 'dsh', 'workbuddy', 'claude-code'].map((
       label: ['GPT-6.3 Astra', 'Gemini Neon', 'DeepSeek V4', 'HY Flash', 'Sonnet'][i],
       defaultEffort: 'high',
       efforts: [{ value: 'medium' }, { value: 'high' }],
+      ...(id === 'codex' && {
+        windowEfforts: [{ value: 'low', unverified: true }, { value: 'medium' }, { value: 'high' }],
+      }),
     },
   ],
 }))
@@ -202,11 +205,17 @@ try {
   assert.match(await trigger.innerText(), /GPT-6.3 Astra/)
   await trigger.click()
   await click('Codex · GPT-6.3 Astra')
+  await menu.getByRole('button', { name: /Low.*需原窗口确认/ }).click()
+  await button('跟随原端模型').waitFor()
+  assert.deepEqual(s.room(id).nativeChoice, { model: 'standard', effort: 'low' })
+  assert.equal(await button('原会话').getAttribute('aria-pressed'), 'true')
+  await trigger.click()
+  await click('Codex · GPT-6.3 Astra')
   await click('Medium')
   await button('跟随原端模型').waitFor()
   assert.deepEqual(s.room(id).nativeChoice, { model: 'standard', effort: 'medium' })
   assert.equal(await button('原会话').getAttribute('aria-pressed'), 'true')
-  assert.match(await trigger.innerText(), /Medium/)
+  await trigger.getByText('Medium', { exact: true }).waitFor()
   assert.equal(await button('使用此模型独立续写').count(), 0)
   assert.equal(await draft.inputValue(), '仅在这里讨论这个方案')
   await click('应用到原窗口')

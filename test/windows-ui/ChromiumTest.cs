@@ -86,6 +86,7 @@ send.onclick=()=>{
                         if (type == ControlType.Edit || type == ControlType.Document || type == ControlType.Slider || type == ControlType.Button)
                             Console.WriteLine("Chromium " + type.ProgrammaticName +
                                 " visible=" + !el.Current.IsOffscreen + " focused=" + el.Current.HasKeyboardFocus +
+                                " send=" + (el.Current.Name == "发送") + " enabled=" + el.Current.IsEnabled +
                                 " value=" + el.GetCurrentPropertyValue(AutomationElement.IsValuePatternAvailableProperty) +
                                 " text=" + el.GetCurrentPropertyValue(AutomationElement.IsTextPatternAvailableProperty));
                     }

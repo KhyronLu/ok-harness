@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Automation;
@@ -47,7 +48,16 @@ namespace OKHarness
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
         [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
-        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr key, IntPtr data);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr key, IntPtr data);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+        [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThread info);
+        [StructLayout(LayoutKind.Sequential)]
+        struct GuiThread
+        {
+            public int size, flags;
+            public IntPtr active, focus, capture, menu, move, caret;
+            public int left, top, right, bottom;
+        }
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr key, string text,
             uint flags, uint timeout, out IntPtr result);
@@ -171,8 +181,38 @@ namespace OKHarness
             return (pattern != null ? pattern.Current.Value :
                 Pattern<TextPattern>(editor, TextPattern.Pattern).DocumentRange.GetText(-1)).Replace("\r\n", "\n");
         }
+        static string ClassName(IntPtr window)
+        {
+            var name = new StringBuilder(128);
+            return GetClassName(window, name, name.Capacity) > 0 ? name.ToString() : "";
+        }
+        IntPtr ChromeTarget()
+        {
+            var ui = new GuiThread { size = Marshal.SizeOf(typeof(GuiThread)) };
+            int owner;
+            Require(GetGUIThreadInfo(0, ref ui) && ui.active == hwnd && ui.focus != IntPtr.Zero &&
+                (ui.focus == hwnd || (IsChild(hwnd, ui.focus) && ClassName(ui.focus) == "Chrome_RenderWidgetHostHWND")) &&
+                GetWindowThreadProcessId(ui.focus, out owner) != 0 && owner == pid, "focus");
+            return ui.focus;
+        }
         void WriteDraft(string text)
         {
+            // ValuePattern.SetValue can leave contenteditable displaying a
+            // string without an input event. Route printable characters only
+            // to the focused Chromium widget. Never send Enter or shortcuts.
+            if (ClassName(hwnd).StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal) && !text.Any(char.IsControl))
+            {
+                var widget = ChromeTarget();
+                for (int i = 0; i < text.Length; i += 64)
+                {
+                    Require(focus.Focused(editor) && Foreground(), "focus");
+                    int end = Math.Min(text.Length, i + 64);
+                    for (int j = i; j < end; j++)
+                        Require(ChromeTarget() == widget && PostMessage(widget, 0x102, (IntPtr)text[j], (IntPtr)1), "partial");
+                    Require(Wait(() => Draft() == text.Substring(0, end)), "partial");
+                }
+                return;
+            }
             var value = Pattern<ValuePattern>(editor, ValuePattern.Pattern);
             if (value != null)
             {

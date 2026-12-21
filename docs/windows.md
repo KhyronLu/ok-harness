@@ -29,7 +29,7 @@ Expand-Archive -LiteralPath $zip.FullName -DestinationPath '.\Harness'
 
 1. 在同一 Windows 用户的普通权限桌面上启动对应官方客户端，登录并打开目标对话。每个客户端保留一个主窗口，滚到最后一轮，收起弹窗，先处理已有草稿和附件。
 2. 在 OK Harness 的「设置 → 成员与连接」点「刷新」，确认成员显示「桌面客户端 · 原窗口」。通过「导入项目和会话」选择桌面记录，打开后保持「原会话」。新文字单聊可以选「在客户端新建」，先在客户端选好项目。只在能确认空白页和项目时才会输入。
-3. 点输入框下方的模型名，选择模型和推理强度。可以先点「应用到原窗口」检查，也可以直接发送。客户端仍在处理上一轮时，等它结束再改模型。若没有目标模型，可先在客户端选择，再点「跟随原端模型」。
+3. 点输入框下方的模型名，选择模型和推理强度。Low、Medium、High 对应轻度、中、高。「需原窗口确认」表示本地历史还没用过该档位。可以先点「应用到原窗口」检查，也可以直接发送。客户端仍在处理上一轮时，等它结束再改模型。若没有目标模型，可先在客户端选择，再点「跟随原端模型」。
 4. 原窗口操作使用 Windows UI Automation，沿用原端的账号、权限和计费。请保持桌面解锁，操作期间不要在客户端切换对话或输入。窗口、控件、模型或文字无法核对时会中止，不会自动重发或转到 CLI。如果提示未确认，先检查客户端会话及草稿，再决定是否重试。
 
 Codex 需要客户端的本机分页历史和模型缓存。Antigravity 使用本地工作区索引、对话记录和近期用过的模型。客户端更新、登录和控件可访问性会影响可用选项。桌面对话发言无需安装 Agent CLI。CLI 来源的历史和独立会话仍可单独使用官方 CLI。Windows 自动化回归用隔离的测试窗口，不验证特定版本厂商客户端的已登录实发。
@@ -50,11 +50,14 @@ npm.cmd run dev
 要构建便携包，另需 [.NET SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) 和可访问的 NuGet 源。使用对应架构的官方 Node.js 24 运行 `npm.cmd run package:windows`。下面的验证命令以已解压的目录为例。
 
 ```powershell
-node --test test/windows-runtime.test.mjs test/standalone.test.mjs test/official-login.test.mjs test/context.test.mjs
+node --test test/windows-runtime.test.mjs test/standalone.test.mjs test/official-login.test.mjs test/context.test.mjs test/codex-desktop.test.mjs test/continuation.test.mjs test/desktop-new.test.mjs
+dotnet run --project test/windows-ui/WindowTest.csproj -c Release
 node test/windows-smoke.mjs '.\Harness\OK Harness'
 ```
 
 ## 验证范围与排查
+
+窗口测试使用隔离的 WinForms 窗口，验证切换模型、连续切换三档强度、发送和拦截误发。工作流在 x64 上另用临时 Chrome 配置验证嵌套菜单、滑块和可编辑网页。若托管 ARM64 桌面拒绝前台激活，测试先确认程序拒绝操作，再仅在测试窗口中模拟焦点，并在日志中说明。便携包内的窗口组件始终检查系统前台窗口和焦点。
 
 仓库提供 [Windows 构建工作流模板](windows-ci.yml)，目前未启用。具备工作流写入权限的维护者可将模板保存到 `.github/workflows/windows.yml`，提交后在 **Actions → Windows desktop** 查看各架构的结果。成功的构建会提供 `OK-Harness-windows-x64` 或 `OK-Harness-windows-arm64`，下载后先解压外层文件。
 
