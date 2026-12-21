@@ -126,7 +126,7 @@ open "build/OK Harness.app"
 
 | 成员 | 接入方式 | 单聊 | 群聊 / 团队 | 团队执行时改文件 |
 | --- | --- | --- | --- | --- |
-| Codex | 本机 CLI（App Server）；Mac / Windows 上也可直接用客户端窗口 | ✓ | ✓ | ✓（需确认） |
+| Codex | Mac 桌面对话直连已有 App Server，Windows 桌面对话使用原窗口，独立运行使用本机 CLI | ✓ | ✓ | ✓（需确认） |
 | Antigravity | 本机 ACP；Mac / Windows 上也可直接用客户端窗口 | ✓ | ✓ | 只读 |
 | DeepSeek Harness / WorkBuddy | 本机 ACP | ✓ | ✓ | 只读 |
 | Claude Code | 本人登录的官方 CLI，默认关闭 | ✓（只读） | ✓（只读） | — |
