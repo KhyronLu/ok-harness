@@ -381,3 +381,21 @@ for (const source of ['codex', 'antigravity']) {
     assert.equal(f.s.rooms().length, 1)
   })
 }
+
+test('a desktop send never invokes CLI when the original client cannot confirm its UI', async (t) => {
+  for (const agent of ['codex', 'antigravity']) {
+    let attempts = 0
+    const service = await fixture(t, agent, {
+      control: async () => {
+        attempts++
+        throw Error('窗口不可用')
+      },
+    })
+    const message = service.request()
+    await assert.rejects(service.submit(message), /窗口不可用/)
+    await assert.rejects(service.submit(message), /核对原会话/)
+    assert.equal(attempts, 1)
+    assert.equal(service.mode().channel, 'window')
+    assert.equal(service.s.read(service.id).length, 2)
+  }
+})

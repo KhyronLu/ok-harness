@@ -2,6 +2,7 @@
 // vendor credentials, command line agent, test endpoint or test mode in the app.
 using System;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -9,6 +10,8 @@ using OKHarness;
 
 internal sealed class WindowTest : Form
 {
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     const string Question = "This is the question for this window";
     const string Reply = "This is the reply in this same window";
     readonly TextBox editor = new TextBox { Left = 5, Top = 5, Width = 490, Multiline = true, Height = 50 };
@@ -68,7 +71,8 @@ internal sealed class WindowTest : Form
             {
                 // Only inspect our own fixture. Do not print text or window titles.
                 var controls = AutomationElement.FromHandle(window).FindAll(TreeScope.Descendants, Condition.TrueCondition);
-                Console.WriteLine("Fixture interactive=" + Environment.UserInteractive);
+                Console.WriteLine("Fixture interactive=" + Environment.UserInteractive +
+                    " foreground=" + (GetForegroundWindow() == window ? "our window" : GetForegroundWindow() == IntPtr.Zero ? "none" : "another"));
                 foreach (AutomationElement el in controls)
                     Console.WriteLine(el.Current.ControlType.ProgrammaticName + " offscreen=" + el.Current.IsOffscreen +
                         " focused=" + el.Current.HasKeyboardFocus + " value=" + el.GetCurrentPropertyValue(AutomationElement.IsValuePatternAvailableProperty) +
@@ -122,11 +126,17 @@ internal sealed class WindowTest : Form
             form.Shown += async (s, e) => {
                 try
                 {
-                    form.BringToFront();
-                    form.Activate();
-                    form.editor.Focus();
-                    await Task.Delay(450);
                     IntPtr hwnd = form.Handle;
+                    form.TopMost = true;
+                    for (int i = 0; i < 12; i++)
+                    {
+                        form.BringToFront();
+                        form.Activate();
+                        SetForegroundWindow(hwnd);
+                        form.editor.Focus();
+                        await Task.Delay(350);
+                        if (GetForegroundWindow() == hwnd && form.editor.Focused) break;
+                    }
                     await Task.Run(() => { form.Test(hwnd, true); form.Test(hwnd, false); });
                     code = 0;
                 }

@@ -41,6 +41,11 @@ namespace OKHarness
         [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
         [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr key, IntPtr data);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr key, string text,
+            uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll")] static extern bool IsChild(IntPtr parent, IntPtr child);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr hwnd, int index);
 
         static readonly string[][] Levels = {
             new[] { "none", "无" }, new[] { "low", "轻度", "低" }, new[] { "medium", "中", "中等" },
@@ -131,17 +136,45 @@ namespace OKHarness
             int current;
             return GetForegroundWindow() == hwnd && GetWindowThreadProcessId(hwnd, out current) != 0 && current == pid;
         }
-        static bool Editor(AutomationElement el)
+        // Multiline native EDIT controls can expose only TextPattern. Never
+        // target an enclosing HWND (e.g. an entire Chromium document).
+        IntPtr NativeEdit(AutomationElement el)
+        {
+            var child = new IntPtr(el.Current.NativeWindowHandle);
+            int owner;
+            if (child == IntPtr.Zero || !IsChild(hwnd, child) ||
+                GetWindowThreadProcessId(child, out owner) == 0 || owner != pid ||
+                !Regex.IsMatch(el.Current.ClassName, @"^(?:Edit$|WindowsForms\d+\.EDIT\.)", RegexOptions.IgnoreCase) ||
+                (GetWindowLong(child, -16) & 0x800) != 0) return IntPtr.Zero; // ES_READONLY
+            return child;
+        }
+        bool Editor(AutomationElement el)
         {
             if (!el.Current.IsEnabled || el.Current.IsPassword || !el.Current.IsKeyboardFocusable) return false;
             var value = Pattern<ValuePattern>(el, ValuePattern.Pattern);
-            return value != null && !value.Current.IsReadOnly;
+            if (value != null) return !value.Current.IsReadOnly;
+            return NativeEdit(el) != IntPtr.Zero && Pattern<TextPattern>(el, TextPattern.Pattern) != null;
         }
         string Draft()
         {
             var pattern = Pattern<ValuePattern>(editor, ValuePattern.Pattern);
-            Require(pattern != null && !pattern.Current.IsReadOnly, "editor");
-            return pattern.Current.Value.Replace("\r\n", "\n");
+            Require(Editor(editor), "editor");
+            return (pattern != null ? pattern.Current.Value :
+                Pattern<TextPattern>(editor, TextPattern.Pattern).DocumentRange.GetText(-1)).Replace("\r\n", "\n");
+        }
+        void WriteDraft(string text)
+        {
+            var value = Pattern<ValuePattern>(editor, ValuePattern.Pattern);
+            if (value != null)
+            {
+                Require(!value.Current.IsReadOnly, "editor");
+                value.SetValue(text);
+                return;
+            }
+            IntPtr child = NativeEdit(editor), result;
+            Require(child != IntPtr.Zero && editor.Current.HasKeyboardFocus && Foreground(), "focus");
+            Require(SendMessageTimeout(child, 0x000c, IntPtr.Zero, text.Replace("\n", "\r\n"),
+                2, 1500, out result) != IntPtr.Zero && result != IntPtr.Zero, "write");
         }
         void Bind()
         {
@@ -436,12 +469,7 @@ namespace OKHarness
             Require(Wait(() => editor.Current.HasKeyboardFocus), "focus");
             Verify();
             Require(Draft() == expected && Ready(), "draft");
-            if (!request.draftOnly)
-            {
-                var value = Pattern<ValuePattern>(editor, ValuePattern.Pattern);
-                Require(value != null && !value.Current.IsReadOnly, "editor");
-                value.SetValue(text);
-            }
+            if (!request.draftOnly) WriteDraft(text);
             Require(Wait(() => Draft() == text), "partial");
             var labels = Send.Concat(Queue).ToArray();
             Require(Wait(() => Buttons(labels).Any()), "write");

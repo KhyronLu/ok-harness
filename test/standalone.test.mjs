@@ -46,3 +46,16 @@ test('no Orca and explicit opt-out give the same direct models without any nativ
   )
   assert(off.agents.every((a) => a.models.length === 1 && a.installed && !a.disabled && !a.native))
 })
+
+test('identified desktop clients never run provider CLIs for model discovery', async () => {
+  const calls = []
+  const providers = ['codex', 'antigravity']
+  const view = await inventory({
+    has: (id) => providers.includes(id),
+    desktopClients: providers,
+    listCodex: async () => calls.push('codex'),
+    discover: async (id) => calls.push(id),
+  })
+  assert.deepEqual(calls, [])
+  for (const id of providers) assert.equal(view.agents.find((a) => a.id === id).models.length, 0)
+})
