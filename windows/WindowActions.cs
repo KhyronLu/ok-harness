@@ -31,12 +31,19 @@ namespace OKHarness
         public string effort { get; set; }
     }
 
+    internal class WindowFocus
+    {
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        internal virtual bool Active(IntPtr handle) { return GetForegroundWindow() == handle; }
+        internal virtual void Focus(AutomationElement field) { field.SetFocus(); }
+        internal virtual bool Focused(AutomationElement field) { return field.Current.HasKeyboardFocus; }
+    }
+
     // UI Automation actions are scoped to the verified window and composer.
     // Never post global input, use the clipboard, click a coordinate, or retry a send.
     internal sealed class WindowActions
     {
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
-        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
         [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
@@ -61,6 +68,7 @@ namespace OKHarness
         static readonly ControlType[] Actions = { ControlType.Button, ControlType.MenuItem, ControlType.ListItem,
             ControlType.RadioButton, ControlType.ComboBox, ControlType.Slider, ControlType.SplitButton };
         readonly WindowRequest request;
+        readonly WindowFocus focus;
         readonly IntPtr hwnd;
         readonly int pid;
         readonly AutomationElement root;
@@ -111,21 +119,22 @@ namespace OKHarness
             return el.TryGetCurrentPattern(pattern, out value) ? value as T : null;
         }
 
-        WindowActions(IntPtr handle, WindowRequest input)
+        WindowActions(IntPtr handle, WindowRequest input, WindowFocus focus)
         {
             request = input;
+            this.focus = focus;
             codex = input.agent == "codex";
             creating = input.command == "new";
             hwnd = handle;
             root = AutomationElement.FromHandle(hwnd);
             pid = root.Current.ProcessId;
         }
-        internal static string Execute(IntPtr handle, WindowRequest request)
+        internal static string Execute(IntPtr handle, WindowRequest request, WindowFocus focus = null)
         {
             WindowActions action = null;
             try
             {
-                action = new WindowActions(handle, request);
+                action = new WindowActions(handle, request, focus ?? new WindowFocus());
                 return action.Run();
             }
             catch (Refused ex) { return action != null && action.submitted ? "uncertain" : ex.Message; }
@@ -134,7 +143,7 @@ namespace OKHarness
         bool Foreground()
         {
             int current;
-            return GetForegroundWindow() == hwnd && GetWindowThreadProcessId(hwnd, out current) != 0 && current == pid;
+            return focus.Active(hwnd) && GetWindowThreadProcessId(hwnd, out current) != 0 && current == pid;
         }
         // Multiline native EDIT controls can expose only TextPattern. Never
         // target an enclosing HWND (e.g. an entire Chromium document).
@@ -172,7 +181,7 @@ namespace OKHarness
                 return;
             }
             IntPtr child = NativeEdit(editor), result;
-            Require(child != IntPtr.Zero && editor.Current.HasKeyboardFocus && Foreground(), "focus");
+            Require(child != IntPtr.Zero && focus.Focused(editor) && Foreground(), "focus");
             Require(SendMessageTimeout(child, 0x000c, IntPtr.Zero, text.Replace("\n", "\r\n"),
                 2, 1500, out result) != IntPtr.Zero && result != IntPtr.Zero, "write");
         }
@@ -465,8 +474,8 @@ namespace OKHarness
                 return "ready";
             }
             Require(text.Length > 0 && text.IndexOf('\0') < 0, "empty");
-            editor.SetFocus();
-            Require(Wait(() => editor.Current.HasKeyboardFocus), "focus");
+            focus.Focus(editor);
+            Require(Wait(() => focus.Focused(editor)), "focus");
             Verify();
             Require(Draft() == expected && Ready(), "draft");
             if (!request.draftOnly) WriteDraft(text);
@@ -476,7 +485,7 @@ namespace OKHarness
             var buttonToPress = Unique(Buttons(labels), "write");
             bool queue = Queue.Contains(Label(buttonToPress));
             Verify();
-            Require(editor.Current.HasKeyboardFocus && Draft() == text && Ready(), "write");
+            Require(focus.Focused(editor) && Draft() == text && Ready(), "write");
             Require(queue || !Buttons(Stop).Any(), "write");
             Require(Foreground() && Automation.Compare(buttonToPress, Unique(Buttons(labels), "write")), "write");
             submitted = true;

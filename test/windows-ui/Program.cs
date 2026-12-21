@@ -14,7 +14,41 @@ internal sealed class WindowTest : Form
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     const string Question = "This is the question for this window";
     const string Reply = "This is the reply in this same window";
-    readonly TextBox editor = new TextBox { Left = 5, Top = 5, Width = 490, Multiline = true, Height = 50 };
+    // Win32 multiline edits do not raise EN_CHANGE for WM_SETTEXT. Observe
+    // the write itself so the conversation really changes before readback.
+    sealed class FixtureEditor : TextBox
+    {
+        internal Action Written;
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x000c) Written?.Invoke();
+        }
+    }
+    readonly FixtureEditor editor = new FixtureEditor { Left = 5, Top = 5, Width = 490, Multiline = true, Height = 50 };
+    // Hosted ARM desktops can deny foreground activation. First exercise
+    // the production refusal. Only for that case, simulate focus inside our
+    // own test form while continuing to use the real UIA elements and writes.
+    sealed class FormFocus : WindowFocus
+    {
+        readonly WindowTest form;
+        internal FormFocus(WindowTest form) { this.form = form; }
+        internal override bool Active(IntPtr handle) { return (bool)form.Invoke(new Func<bool>(() => form.Visible && handle == form.Handle)); }
+        internal override void Focus(AutomationElement field)
+        {
+            int target = field.Current.NativeWindowHandle;
+            form.UI(() => {
+                Assert(form.editor.Handle.ToInt32() == target, "editor identity");
+                form.ActiveControl = form.editor;
+            });
+        }
+        internal override bool Focused(AutomationElement field)
+        {
+            int target = field.Current.NativeWindowHandle;
+            return (bool)form.Invoke(new Func<bool>(() => form.ActiveControl == form.editor && form.editor.Handle.ToInt32() == target));
+        }
+    }
+    WindowFocus focus;
     readonly Button model = new Button { Left = 5, Top = 62, Width = 245 };
     readonly Button send = new Button { Left = 325, Top = 62, Width = 100, Text = "发送" };
     readonly Panel menu = new Panel { Left = 15, Top = 85, Width = 540, Height = 105, Visible = false };
@@ -35,7 +69,8 @@ internal sealed class WindowTest : Form
         Add(5, "轻度", false);
         Add(155, "中", false);
         Add(305, "高", false);
-        editor.TextChanged += (s, e) => { if (switchOnEdit) question.Text = "different question"; };
+        editor.Written = () => { if (switchOnEdit) question.Text = "different question"; };
+        editor.TextChanged += (s, e) => editor.Written();
         send.Click += (s, e) => { last = editor.Text; sent++; editor.Clear(); };
     }
     void Add(int x, string label, bool isModel)
@@ -53,6 +88,7 @@ internal sealed class WindowTest : Form
     void Test(IntPtr window, bool codex)
     {
         UI(() => {
+            editor.Multiline = codex;
             active = codex ? "GPT-6.3 Astra" : "Gemini Pro";
             model.Text = active + " 中";
             sent = 0;
@@ -65,8 +101,19 @@ internal sealed class WindowTest : Form
             uuid = Guid.NewGuid().ToString(), threadId = Guid.NewGuid().ToString(),
             choice = new ModelChoice { model = codex ? "gpt-6.2-astra" : "gemini-4-flash", effort = "low" }
         };
+        if (codex && Environment.GetEnvironmentVariable("TARGET_ARCH") == "arm64" && GetForegroundWindow() != window)
+        {
+            var probe = WindowActions.Execute(window, input);
+            if (probe == "inactive")
+            {
+                UI(() => Assert(sent == 0 && model.Text == "GPT-6.3 Astra 中" && editor.Text == "", "foreground refusal"));
+                Console.WriteLine("ARM hosted desktop denied focus. Verified refusal, using simulated focus on fixture controls.");
+                focus = new FormFocus(this);
+            }
+            else Assert(probe == "ready", "foreground probe " + probe);
+        }
         Action<string> run = expected => {
-            string result = WindowActions.Execute(window, input);
+            string result = WindowActions.Execute(window, input, focus);
             if (result != expected)
             {
                 // Only inspect our own fixture. Do not print text or window titles.
@@ -78,7 +125,7 @@ internal sealed class WindowTest : Form
                         " focused=" + el.Current.HasKeyboardFocus + " value=" + el.GetCurrentPropertyValue(AutomationElement.IsValuePatternAvailableProperty) +
                         " text=" + el.GetCurrentPropertyValue(AutomationElement.IsTextPatternAvailableProperty));
             }
-            Assert(result == expected, input.agent + " " + input.command + " expected " + expected + " got " + result);
+            Assert(result == expected, input.agent + " " + input.command + " switchOnEdit=" + switchOnEdit + " expected " + expected + " got " + result);
         };
         run("ready");
         UI(() => Assert(model.Text.EndsWith("轻度") && sent == 0, "apply without sending"));
@@ -108,6 +155,7 @@ internal sealed class WindowTest : Form
         input.choice.effort = "low";
         run("anchor");
         UI(() => {
+            Assert(question.Text == "different question", "switch happened before submission");
             Assert(sent == 4, "no unintended submission");
             switchOnEdit = false;
             question.Text = Question;

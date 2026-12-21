@@ -6,6 +6,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { database, hash, uid } from '../server/store.mjs'
 import { rememberLocal, verifyProject } from '../server/projects.mjs'
 import { desktopNew, observedModels } from '../server/desktop-new.mjs'
+import { engine } from '../server/engine.mjs'
 
 async function fixture(t, source, projectless = false) {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'okh-receipt-')))
@@ -155,4 +156,12 @@ test('client-only models come from matching desktop history and keep separate st
     result[0].efforts.map((o) => o.value),
     ['medium', 'high'],
   )
+  const models = observedModels(rooms, 'antigravity', true)
+  assert.deepEqual(models[0].windowEfforts.map((o) => o.value), ['low', 'medium', 'high'])
+  assert.equal(models[0].windowEfforts[0].unverified, true)
+  const state = { get() {}, list: () => [] }
+  const e = engine(state, () => ({ agents: [{ id: 'antigravity', models }] }), null, null, null, null)
+  assert.equal(e.reasoning('antigravity', 'gemini-one', 'low', true), 'low')
+  assert.throws(() => e.reasoning('antigravity', 'gemini-one', 'low'), /推理强度/)
+  assert.throws(() => e.reasoning('antigravity', 'gemini-one', 'other', true), /推理强度/)
 })

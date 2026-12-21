@@ -76,14 +76,15 @@ export function engine(
       }),
     )
   }
-  function reasoning(id, model, effort) {
+  function reasoning(id, model, effort, forWindow = false) {
     const a = agent(id)
     const value = effort ?? a?.effort ?? ''
     if (value === '') return ''
     const source = a?.persona ? agent(a.provider) : a
     const choice = source?.models?.find((m) => m.id === model)
+    const levels = (forWindow && choice?.windowEfforts) || choice?.efforts
     check(
-      typeof value === 'string' && choice?.efforts?.some((option) => option.value === value),
+      typeof value === 'string' && levels?.some((option) => option.value === value),
       '此模型不支持所选推理强度，请刷新后重选',
     )
     return value

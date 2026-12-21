@@ -5,7 +5,7 @@ import { fileVersion } from './history-files.mjs'
 import { importedPrompt } from './imported.mjs'
 import { check, hash } from './store.mjs'
 import { appServer } from './codex.mjs'
-import { cachedCodexModels, desktopIndexAvailable, desktopReader, desktopThreads } from './codex-desktop.mjs'
+import { cachedCodexModels, desktopIndexAvailable, desktopReader, desktopThreads, indexedCLIThread } from './codex-desktop.mjs'
 import { installed } from './runtime.mjs'
 import { toolLog } from './tools.mjs'
 const title = (t) =>
@@ -47,6 +47,7 @@ export async function codexThreads(project, cursor, archived = false) {
   let run = appServer
   if (process.platform === 'darwin' || (windows && desktopIndexAvailable())) {
     const cli = installed('codex')
+    if (windows) check(!cursor || /^\d+$/.test(cursor), '请重新加载客户端会话列表', 409)
     if (archived && !windows && !cli) return { items: [] }
     if ((!archived || windows) && (!cursor || /^\d+$/.test(cursor))) {
       try {
@@ -152,11 +153,13 @@ async function recoverFinals(call, threadId, messages, turns, saved) {
   }
 }
 
-function readChannel(project, id, archived) {
-  if ((!archived && process.platform === 'darwin') || (windows && desktopIndexAvailable())) {
+function readChannel(project, id, archived, desktopOnly = false) {
+  if (desktopOnly || (!archived && process.platform === 'darwin') || (windows && desktopIndexAvailable())) {
     try {
       const local = desktopReader(project, id, undefined, archived)
       if (local) return local
+      if (windows) check(!desktopOnly && indexedCLIThread(project, id, undefined, archived),
+        '无法核对 Codex 客户端记录，请检查会话与客户端版本', 409)
     } catch (err) {
       if (windows || process.env.OKH_CODEX_CLI === 'off') throw err
     }
@@ -299,7 +302,8 @@ export async function codexModels() {
 
 // Match a saved message in this project before fetching its items. Old
 // imports predate turn ids. Never trust an arbitrary thread or turn id from UI.
-export async function codexActivity(project, origin, target, run = readChannel(project, origin.id, origin.archived)) {
+export async function codexActivity(project, origin, target, run = readChannel(project, origin.id, origin.archived,
+  windows && origin.client !== 'cli')) {
   return run(
     async (call) => {
       const threadId = origin.id

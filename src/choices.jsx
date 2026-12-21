@@ -224,7 +224,12 @@ export function ModelTools({
   continuing,
   context,
 }) {
-  const models = a?.models || []
+  const windowMode = client || native?.channel === 'window'
+  const pickerModels = (provider) => (provider?.models || []).map((model) =>
+    windowMode && provider.id === a.id && model.windowEfforts
+      ? { ...model, efforts: model.windowEfforts } : model,
+  )
+  const models = pickerModels(a)
   const selected = models.find((m) => m.id === value)
   const current = native || client ? selected : selected || models.find((m) => m.id === a?.model) || models[0]
   const inherit = original && !selected
@@ -246,7 +251,7 @@ export function ModelTools({
   const query = menu?.query?.trim().toLowerCase()
   const focused = list.find((x) => x.id === (menu?.tab || a?.id)) || list[0]
   const choices = (query ? list : [focused]).flatMap((x) =>
-    (x?.models || [])
+    pickerModels(x)
       .filter(
         (m) =>
           !query || [x.name, x.id, m.label, m.id, displayName(m)].join(' ').toLowerCase().includes(query),
@@ -502,6 +507,7 @@ export function ModelTools({
                   >
                     <Activity size={16} />
                     {o.value ? level(o.value) : o.label}
+                    {o.unverified && <small>需原窗口确认</small>}
                     <span className="spacer" />
                     {currentChoice.id === a.id &&
                       chosen.id === current?.id &&

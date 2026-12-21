@@ -77,6 +77,18 @@ export function desktopCodexIndex(archives, dir = root, includeCLI = false) {
 
 const eligible = `source in ('vscode','appServer') and ${visible}`
 
+// A missing, moved or unsupported desktop record is never a CLI record.
+export function indexedCLIThread(project, id, dir = root, archived = false) {
+  const db = reader(dir, 'state_5.sqlite')
+  try {
+    const [condition, key] = workspace(db, project)
+    return !!db.prepare(`select 1 from threads where source='cli' and ${visible} and id=? and ${condition}`)
+      .get(archived ? 1 : 0, id, key)
+  } finally {
+    db.close()
+  }
+}
+
 export function recentCodex(since, dir = root) {
   const db = reader(dir, 'state_5.sqlite')
   try {

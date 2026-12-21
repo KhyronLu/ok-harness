@@ -9,6 +9,7 @@ import {
   desktopReader,
   desktopCodexIndex,
   desktopThreads,
+  indexedCLIThread,
   recentCodex,
   uniqueCodexFolder,
 } from '../server/codex-desktop.mjs'
@@ -63,6 +64,11 @@ test('desktop receipts require matching workspace, source, parent and start time
   }
   assert.equal(desktopThreads(p, null, dir, true).data.length, 3)
   assert.equal(desktopReader(p, 'other', dir), undefined)
+  assert.equal(indexedCLIThread(p, 'other', dir), true)
+  for (const id of ['thread', 'child', 'archived', 'missing'])
+    assert.equal(indexedCLIThread(p, id, dir), false)
+  assert.equal(indexedCLIThread({ path: dir }, 'other', dir), false)
+  assert.equal(indexedCLIThread(p, 'other', dir, true), false)
   assert.equal(desktopReader({ path: dir }, 'thread', dir), undefined)
   assert.equal(uniqueCodexFolder(p.path, dir), true)
   add.run('duplicate', join(dir, 'another', 'example'), 'vscode', 10, null, 0)

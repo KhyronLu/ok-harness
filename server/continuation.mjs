@@ -172,7 +172,7 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
   function validateChoice(agent, model, effort, forWindow = false) {
     const selected = engine.select([agent], { [agent]: model }, forWindow)[agent]
     check(selected && selected === model, '请选择可用的模型')
-    return { model, effort: engine.reasoning(agent, model, effort) }
+    return { model, effort: engine.reasoning(agent, model, effort, forWindow) }
   }
   function describe(r) {
     const o = r.origin

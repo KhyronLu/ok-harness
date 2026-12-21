@@ -19,7 +19,7 @@ export const installedClients = () => windows ? windowsClients() :
 
 // With only the desktop app installed, offer settings actually seen in
 // imported desktop conversations. These never enable CLI or group dispatch.
-export function observedModels(rooms, source) {
+export function observedModels(rooms, source, windowChoices = windows) {
   const found = new Map()
   for (const { origin } of rooms) {
     if (origin?.source !== source || origin.client === 'cli') continue
@@ -32,6 +32,14 @@ export function observedModels(rooms, source) {
       !entry.efforts.some((o) => o.value === effort)
     )
       entry.efforts.push({ value: effort, label: effort })
+  }
+  // History lists only previously selected levels. The window must confirm
+  // every other requested level before sending. Do not offer these to a CLI.
+  if (windowChoices) for (const model of found.values()) {
+    const levels = new Set(model.efforts.map((o) => o.value))
+    model.windowEfforts = [...new Set(['low', 'medium', 'high', ...levels])].map((value) => ({
+      value, label: value, unverified: !levels.has(value),
+    }))
   }
   return [...found.values()]
 }
@@ -65,7 +73,7 @@ export function desktopNew(s, engine, clients, { control = bridge, list = recent
       let choice
       if (a.model) {
         const model = engine.select([source], { [source]: a.model }, true)[source]
-        choice = { model, effort: engine.reasoning(source, model, a.effort) }
+        choice = { model, effort: engine.reasoning(source, model, a.effort, true) }
       }
       const since = Math.floor(Date.now() / 1000) * 1000
       const before = await list(source, since).catch(() => null)
