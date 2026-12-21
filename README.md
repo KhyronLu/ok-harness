@@ -12,6 +12,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-ff7a59" /></a>
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-1c1b18" />
+  <img alt="Windows 11" src="https://img.shields.io/badge/Windows-11-1c1b18" />
   <img alt="Node.js 24" src="https://img.shields.io/badge/Node.js-24-1d9a55" />
   <img alt="本机优先" src="https://img.shields.io/badge/%E6%95%B0%E6%8D%AE-%E5%8F%AA%E5%9C%A8%E6%9C%AC%E6%9C%BA-ffc24b" />
 </p>
@@ -118,10 +119,11 @@ open "build/OK Harness.app"
 
 | 成员 | 接入方式 | 单聊 | 群聊 / 团队 | 团队执行时改文件 |
 | --- | --- | --- | --- | --- |
-| Codex | 本机 CLI（App Server） | ✓ | ✓ | ✓（需确认） |
-| Antigravity | 本机 ACP | ✓ | ✓ | 只读 |
+| Codex | 本机 CLI（App Server）；Mac / Windows 上也可直接用客户端窗口 | ✓ | ✓ | ✓（需确认） |
+| Antigravity | 本机 ACP；Mac / Windows 上也可直接用客户端窗口 | ✓ | ✓ | 只读 |
 | DeepSeek Harness / WorkBuddy | 本机 ACP | ✓ | ✓ | 只读 |
 | Claude Code | 本人登录的官方 CLI，默认关闭 | ✓（只读） | ✓（只读） | — |
+| Gemini（实验） | 连接 Mac 客户端里已有的对话 | ✓ | — | — |
 | 本地 Bot | 基于上面任一模型 | ✓ | ✓ | 只读 |
 
 具体可用的模型和推理强度以你的客户端返回为准。[连接方式和限制](docs/connections.md)。ACP 成员的单次回复等待上限为 10 分钟，调用方仍可主动停止。
@@ -169,4 +171,4 @@ npm run build     # 构建界面到 dist/
 
 ### English summary
 
-OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step. While they work you can add notes, skip a task or redo the current one. Only Codex may write files, only inside the project, never commits, and only after you confirm. It can also import your local Codex, Antigravity, Claude and DeepSeek projects and conversations, and continue a conversation in its original client or as a separate thread. Everything runs on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.
+OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step. While they work you can add notes, skip a task or redo the current one. Only Codex may write files, only inside the project, never commits, and only after you confirm. It can also import your local Codex, Antigravity, Claude and DeepSeek projects and conversations, and continue a conversation in its original client or as a separate thread. Runs on macOS 14+ and Windows 11; everything stays on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.
