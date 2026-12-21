@@ -185,23 +185,33 @@ namespace OKHarness
             Require(SendMessageTimeout(child, 0x000c, IntPtr.Zero, text.Replace("\n", "\r\n"),
                 2, 1500, out result) != IntPtr.Zero && result != IntPtr.Zero, "write");
         }
-        void Bind()
+        AutomationElement Composer(AutomationElement field)
         {
-            editor = Unique(Find(root, ControlType.Edit, ControlType.Document).Where(Editor), "editor");
-            var ancestor = editor;
-            area = null;
+            var ancestor = field;
             for (int i = 0; i < 14; i++)
             {
                 ancestor = TreeWalker.RawViewWalker.GetParent(ancestor);
                 if (ancestor == null || Automation.Compare(ancestor, root) || ancestor.Current.ControlType == ControlType.Document) break;
+                // An editor in a sidebar or search bar must never inherit a
+                // sibling composer's buttons from the enclosing application.
+                if (Find(ancestor, ControlType.Edit, ControlType.Document).Where(Editor).Take(2).Count() > 1) break;
                 var controls = Find(ancestor, Actions).ToArray();
                 if (controls.Any(IsModel) || controls.Any(el => Send.Concat(Stop).Concat(Queue).Contains(Label(el))))
-                {
-                    area = ancestor;
-                    break;
-                }
+                    return ancestor;
             }
-            Require(area != null, "composer");
+            return null;
+        }
+        void Bind()
+        {
+            foreach (var field in Find(root, ControlType.Edit, ControlType.Document).Where(Editor))
+            {
+                var group = Composer(field);
+                if (group == null) continue;
+                Require(editor == null, "editor");
+                editor = field;
+                area = group;
+            }
+            Require(editor != null, "editor");
         }
         bool Project()
         {
@@ -260,7 +270,7 @@ namespace OKHarness
                     .Any(n => n == title || n == title + " - Codex" || n == title + " — Codex"), "wrong");
                 Require(anchors.Any(a => a.Length >= 12) || anchors.Length >= 2, "anchor");
             }
-            else Require(anchors.Length >= 2 && anchors.All(a => a.Length >= 12), "anchor");
+            else Require(anchors.Length >= 2 && anchors.Any(a => a.Length >= 12), "anchor");
             var texts = new HashSet<string>(Find(page, ControlType.Text).Select(el => Plain(el.Current.Name)));
             Require(anchors.All(texts.Contains), "anchor");
         }
@@ -358,7 +368,7 @@ namespace OKHarness
             CanChange();
             bool different = CurrentLevel(Selector().Current.Name) == -2;
             Open();
-            if (different || !codex)
+            if (different || (!codex && Option(name => Level(Fold(name)) == wanted) == null))
             {
                 var submenu = Option(name => new[] { "select model", "choose model", "选择模型" }.Contains(name));
                 if (submenu != null) Select(submenu);

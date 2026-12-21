@@ -169,6 +169,11 @@ internal sealed class WindowTest : Form
     {
         Application.EnableVisualStyles();
         int code = 1;
+        if (Environment.GetEnvironmentVariable("TARGET_ARCH") == "x64")
+        {
+            try { Task.Run(() => ChromiumTest.Run()).GetAwaiter().GetResult(); }
+            catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+        }
         using (var form = new WindowTest())
         {
             form.Shown += async (s, e) => {

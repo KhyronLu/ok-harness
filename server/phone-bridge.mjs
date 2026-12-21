@@ -85,9 +85,17 @@ export function target(s, r, snap) {
     const recent = s.recent(r.id, 40).reverse()
     const anchors = ['me', agent].map((author) => {
       const last = recent.find((m) => m.author === author)
-      return last && presentMessage(r, last).body.trim().split('\n').find((t) => t.trim().length >= 12 && t.length <= 1500)
+      if (!last) return
+      const lines = presentMessage(r, last).body.split('\n').map((t) => t.trim()).filter((t) => t.length && t.length <= 1500)
+      return lines.find((t) => t.length >= 12) || lines[0]
     }).filter(Boolean)
-    return { agent, uuid, anchors, pending: snap.pending }
+    // If the client hides its URL, never use ambiguous text to select one
+    // of two known conversations that share the same messages.
+    const ambiguous = anchors.length === 2 && s.rooms().some((other) =>
+      other.origin?.source === agent && other.origin.id !== id && other.origin.client !== 'cli' &&
+      anchors.every((a) => s.recent(other.id, 40).some((m) => m.body.includes(a))),
+    )
+    return { agent, uuid, anchors: ambiguous ? [] : anchors, pending: snap.pending }
   }
   const questions = s
     .recent(r.id, 40)
