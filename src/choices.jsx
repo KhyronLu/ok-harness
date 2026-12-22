@@ -159,7 +159,9 @@ function Usage({ u, unit, setUnit, rate, setRate, back, dashboard }) {
           {u.history &&
             row(
               '接续历史',
-              u.history.included + ' / ' + u.history.total + ' 条' + (u.history.partial ? ' · 已节选' : ''),
+              u.history.session
+                ? '沿用会话，只发送新消息'
+                : u.history.included + ' / ' + u.history.total + ' 条' + (u.history.partial ? ' · 已节选' : ''),
             )}
           {!!u.history?.retrieved && row('按问题找回', u.history.retrieved + ' 条')}
           {u.preview ? (

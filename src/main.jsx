@@ -187,18 +187,19 @@ function App() {
     if (short()) setLeft(false)
     if (narrow()) setRight(false)
   }
-  const load = async () => {
+  const load = async (wait, signal) => {
     const n = ++revision.current
     try {
       const snapshot = await api('state', {
         id: ref.current,
         since: messages.current.at(-1)?.seq || 0,
         revision: version.current,
-      })
+        ...(wait ? { wait } : {}),
+      }, signal)
       if (n !== revision.current || (snapshot.selected && snapshot.selected.id !== ref.current)) return
       if (snapshot.unchanged) {
         setAuth('yes')
-        return
+        return true
       }
       version.current = snapshot.revision
       if (snapshot.selected) {
@@ -207,7 +208,9 @@ function App() {
       } else if (ref.current) select('')
       setData(snapshot)
       setAuth('yes')
+      return true
     } catch (err) {
+      if (signal?.aborted) return
       if (err.status === 401) setAuth('no')
       else setAuth('offline')
     }
@@ -244,13 +247,17 @@ function App() {
     if (auth === 'no' || auth === 'loading') return
     let stop = false,
       t
+    const request = new AbortController()
+    // The service answers as soon as something changes. Slow down only for a
+    // hidden page or while the service cannot be reached.
     const loop = async () => {
-      await load()
-      if (!stop) t = setTimeout(loop, document.hidden ? 4500 : 1100)
+      const ok = await load(!document.hidden, request.signal)
+      if (!stop) t = setTimeout(loop, document.hidden ? 4500 : ok ? 30 : 1100)
     }
     loop()
     return () => {
       stop = true
+      request.abort()
       clearTimeout(t)
     }
   }, [id, auth])
@@ -258,7 +265,7 @@ function App() {
     document.documentElement.dataset.theme = theme
     localStorage.theme = theme
   }, [theme])
-  const [independent, setIndependent] = useState('')
+  const [route, setRoute] = useState({})
   const clientStart = useClientStart()
   const available = data?.agents?.filter((a) => directIds.includes(a.id) && canStart(a))
   const initial = available?.find((a) => a.client || a.models?.length)?.id || available?.[0]?.id
@@ -335,7 +342,6 @@ function App() {
   }
   const fresh = (m = '', p = '', together = false) => {
     setWho(m)
-    setIndependent('')
     if (together) setTeam(true)
     else setTeamMode(false)
     setProject(p)
@@ -395,7 +401,6 @@ function App() {
   }
   const pick = (id) => {
     if (!team) {
-      setIndependent('')
       setWho(id)
       if (!agent(id).models && !agent(id).client) setProject('')
       return
@@ -452,7 +457,7 @@ function App() {
     })
   }
   const selected = agent(who)
-  const useDesktop = !team && selected.client && (selected.clientOnly || independent !== who)
+  const useDesktop = !team && selected.client && (selected.clientOnly || (route[who] ?? selected.clientFirst))
   const providers = data.agents.filter(
     (x) => directIds.includes(x.id) && shown(x) && !x.persona && !x.external && x.models?.length,
   )
@@ -721,7 +726,7 @@ function App() {
                         create={() => show({ type: 'projectAdd', fromPicker: true })}
                       />
                       {!team && <Connection agent={selected} client={useDesktop} pending={clientStart.pending}
-                        setClient={(on) => setIndependent(on ? '' : who)} />}
+                        setClient={(on) => setRoute({ ...route, [who]: on })} />}
                       {team && (
                         <Button className="meetlink" onClick={() => open('group')}>
                           更多群聊选项
@@ -741,7 +746,6 @@ function App() {
                       dashboard: data.local ? () => open('usage') : null,
                       providers: directIds.includes(who) ? providers : undefined,
                       handoff: (to, model, level) => {
-                        setIndependent('')
                         setWho(to)
                         setModels({ ...models, [to]: model })
                         setEfforts({ ...efforts, [to]: level })
@@ -1314,6 +1318,7 @@ function Timeline({ r, live, agent, act, picking, jump, saveMemory, local }) {
               <div className={'message ' + (mine ? 'mine' : 'answer') + (group ? ' group' : '')} key={m.seq}>
                 {group && !mine && <Avatar id={m.author} />}
                 <div className="message-content">
+                  {mine && m.steered && <small className="note-tag">已加入正在进行的回复</small>}
                   {mine && m.note && <small className="note-tag">补充说明 · 交给接下来的成员</small>}
                   {group && !mine && (
                     <div className="speaker">

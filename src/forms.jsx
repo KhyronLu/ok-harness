@@ -733,8 +733,8 @@ export function Forms({
             </div>
             {data.local && (
               <div className="client-connection">
-                <b>{data.windows ? 'Codex 和 Antigravity 原窗口' : 'Codex 本地服务与 Antigravity 原窗口'}</b>
-                <small>打开并登录桌面客户端后点「刷新」。{!data.windows && 'Codex 直接使用已有的本地 App Server，无需辅助功能。Antigravity 需'}保持目标对话可见、输入框空白，选好模型和推理强度后可先点「应用到原窗口」。无法核对时会停止，不会改用 CLI 发送。</small>
+                <b>{data.windows ? 'Codex 和 Antigravity 原窗口' : 'Codex 和 Antigravity 桌面客户端'}</b>
+                <small>打开并登录桌面客户端后点「刷新」。{!data.windows && 'Codex 使用已有的本地 App Server，在 Harness 中和 Antigravity 对话使用官方 CLI，都无需辅助功能。只有选择发到 Antigravity 客户端时，才需要'}保持目标对话可见、输入框空白，选好模型和推理强度后可先点「应用到原窗口」。无法核对时会停止，不会改用 CLI 发送。</small>
               </div>
             )}
             {data.local && (

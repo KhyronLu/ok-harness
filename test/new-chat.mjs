@@ -131,8 +131,8 @@ try {
   await page.reload()
   await button(page, '新对话').click()
   const route = page.getByLabel('新对话打开方式')
-  assert.equal(await route.inputValue(), 'client')
-  await route.selectOption('local')
+  // Without a local service, using the client means operating its window.
+  assert.equal(await route.inputValue(), 'local')
   await page.getByLabel('选择附件').waitFor({ state: 'attached' })
   await route.selectOption('client')
   assert.equal(await page.getByLabel('选择附件').count(), 0)

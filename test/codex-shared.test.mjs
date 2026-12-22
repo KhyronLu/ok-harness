@@ -24,6 +24,7 @@ const answers = {
   'thread/turns/list': { data: [{ id: native.turn, status: 'completed' }] },
   'turn/start': { turn: { id: turnId, status: 'inProgress' } },
   'turn/interrupt': {},
+  'turn/steer': { turnId },
 }
 
 function fixture(replace = {}) {
@@ -70,6 +71,14 @@ test('existing connection resumes by id, checks the last turn and applies model 
   assert.equal(service.preview(threadId, uid()), undefined)
   await assert.rejects(service.submit(input), /仍在运行/)
   await assert.rejects(service.submit({ ...input, command: 'stop' }), /只能停止/)
+  const running = { ...input, choice: undefined, native: { ...native, turn: turnId } }
+  await assert.rejects(service.submit({ ...running, phone: true }), /仍在运行/)
+  await assert.rejects(service.submit({ ...running, cwd: '/elsewhere' }), /仍在运行/)
+  assert.equal((await service.submit({ ...running, text: 'and this' })).outcome, 'steered')
+  assert.deepEqual(calls.at(-1), {
+    method: 'turn/steer',
+    params: { threadId, expectedTurnId: turnId, input: [{ type: 'text', text: 'and this', text_elements: [] }] },
+  })
   await service.submit({ ...input, command: 'stop', native: { ...native, turn: turnId } })
   assert.deepEqual(calls.at(-1), { method: 'turn/interrupt', params: { threadId, turnId } })
   client.onEvent('turn/completed', { threadId, turn: { id: turnId } })

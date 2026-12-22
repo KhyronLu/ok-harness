@@ -53,13 +53,13 @@ function eligible(path) {
 const same = (a, b) => a.every((v, i) => v === b?.[i])
 // Keep paths, source session keys and directory identities bound to this
 // local browser's preview. The apply request can only select opaque keys.
-export function projectDiscovery(s, inventory, scan = historyIndex, allowed = eligible) {
+export function projectDiscovery(s, inventory, scan = historyIndex, allowed = eligible, keep = (rows) => rows) {
   const plans = new Map()
   const existing = (path) => inventory().projects.find((p) => samePath(p.path, path))
   async function preview(session, archives) {
     const { rows, unavailable } = await scan(archives)
     const byPath = new Map()
-    for (const { path: raw, source, id, archived } of rows) {
+    for (const { path: raw, source, id, archived } of keep(rows)) {
       const path = localPath(raw)
       if (!allowed(path) || (archived && !archives)) continue
       const key = pathKey(path)

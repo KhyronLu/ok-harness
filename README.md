@@ -51,11 +51,11 @@ npm run dev
 
 默认只添加项目，展开目录时读取会话列表，点开后才保存正文。可勾选「含归档」和「同时保存会话正文到本机」。再次同步会补充新消息，保留已在此处续写的对话。扫描和导入无需调用模型。详见[可读取的记录及限制](docs/connections.md#同步本机项目和会话)。
 
-**新对话建在哪里。** 在「选择项目」中搜索已有项目、新建项目或选「不在项目中工作」。Mac 上的 Codex 桌面对话直接连接客户端已有的本地 App Server，无需辅助功能。Antigravity 仍使用原窗口，发送前会核对项目和模型。也可以显式选择在 Harness 独立新建。详见[各客户端的会话入口](docs/connections.md#新对话与客户端)。
+**新对话建在哪里。** 在「选择项目」中搜索已有项目、新建项目或选「不在项目中工作」。Mac 上的 Codex 直接连接客户端已有的本地 App Server，Antigravity 直连官方 CLI，都无需辅助功能。每个对话保持一个会话，后续只发送新消息，重启后也能接上。需要时仍可选择在 Antigravity 客户端里新建。详见[各客户端的会话入口](docs/connections.md#新对话与客户端)。
 
 **Mac 上的 Codex 原会话。** 新建对话使用 Codex 的项目默认权限，接续时沿用本地服务恢复出的权限。已允许写入的项目可以直接修改代码。需要确认时，在「等待审批」里查看文件差异、命令或 Computer Use 请求。请先核对操作范围。详见[权限与审批](docs/connections.md#codex-原会话权限与审批)。
 
-**继续原会话，或独立续写。** 本机打开支持的未归档对话，顶部默认选中「原会话」。Mac 上的 Codex 桌面对话使用原会话 ID，发送时可更换模型和推理强度。其他客户端占用时会保留草稿。发送可能消耗原账号额度。选「独立续写」、换成员或从当前对话建群即可分开讨论。详见[续写方式](docs/connections.md#续写方式)。
+**继续原会话，或独立续写。** 本机打开支持的未归档对话，顶部默认选中「原会话」（Mac 上的 Antigravity 桌面对话默认「独立续写」）。Mac 上的 Codex 桌面对话使用原会话 ID，发送时可更换模型和推理强度。其他客户端占用时会保留草稿。发送可能消耗原账号额度。选「独立续写」、换成员或从当前对话建群即可分开讨论。详见[续写方式](docs/connections.md#续写方式)。
 
 想要独立窗口？装好 Xcode 命令行工具后：
 
@@ -118,6 +118,7 @@ open "build/OK Harness.app"
 | 单聊 | 选成员、模型和推理强度；Codex 可选只读 / 项目读写 / 单次完全访问；文字、代码、PDF 附件，Codex 与 Antigravity 支持图片 |
 | 接着聊历史 | 项目下列出同一目录的 Codex、Antigravity、Claude Desktop / Code、DeepSeek 和 WorkBuddy 本机历史，点开导入后可以换任何成员接着聊；未归档的 Codex / Antigravity 会话会**自动跟随**原窗口的新进展 |
 | 引用和侧聊 | 选中文字「添加到对话」或「在侧边聊天中提问」，侧聊只带选中的材料，不打扰主线 |
+| 中途补充 | Codex 回复时可以继续发消息，直接加入本轮，不用停下重来；其他成员会在本轮结束后处理 |
 | 查看过程 | 回复里展示 Agent 公开的阶段说明和命令摘要（不展示内部推理）；可写 Codex 完成后可展开查看文件变更摘要 |
 | 群聊与会议 | 会议已并入群聊界面显示，旧会议数据、主持人和轮次保持不变；设置里可恢复独立会议列表 |
 | 本地 Bot | 给某个模型配上名字、职责和记忆，作为群聊成员 |
@@ -131,13 +132,13 @@ open "build/OK Harness.app"
 | 成员 | 接入方式 | 单聊 | 群聊 / 团队 | 团队执行时改文件 |
 | --- | --- | --- | --- | --- |
 | Codex | Mac 桌面对话直连已有 App Server，Windows 桌面对话使用原窗口，独立运行使用本机 CLI | ✓ | ✓ | ✓（需确认） |
-| Antigravity | 本机 ACP；Mac / Windows 上也可直接用客户端窗口 | ✓ | ✓ | 只读 |
-| DeepSeek Harness / WorkBuddy | 本机 ACP | ✓ | ✓ | 只读 |
+| Antigravity | 官方 CLI 的 ACP 会话；也可选择用 Mac / Windows 客户端窗口 | ✓ | ✓ | 只读 |
+| DeepSeek Harness / WorkBuddy | 本机 ACP 会话 | ✓ | ✓ | 只读 |
 | Claude Code | 本人登录的官方 CLI，默认关闭 | ✓（只读） | ✓（只读） | — |
 | Gemini（实验） | 连接 Mac 客户端里已有的对话 | ✓ | — | — |
 | 本地 Bot | 基于上面任一模型 | ✓ | ✓ | 只读 |
 
-具体可用的模型和推理强度以你的客户端返回为准。[连接方式和限制](docs/connections.md)。ACP 成员的单次回复等待上限为 10 分钟，调用方仍可主动停止。
+具体可用的模型和推理强度以你的客户端返回为准。[连接方式和限制](docs/connections.md)。直连单聊在成员连续 10 分钟没有进展时才算超时，群聊中 ACP 成员的单次回复上限为 10 分钟，都可以随时停止。
 
 ## 权限与数据
 
@@ -157,7 +158,7 @@ npm run build     # 构建界面到 dist/
 
 | 目录 | 内容 |
 | --- | --- |
-| `server/` | 本机 HTTP 服务。`engine.mjs` 调度单聊、群聊、会议和团队执行；`local.mjs`、`codex.mjs`、`claude-code.mjs` 连接各客户端；`store.mjs` 是 SQLite 存储 |
+| `server/` | 本机 HTTP 服务。`engine.mjs` 调度单聊、群聊、会议和团队执行；`sessions.mjs` 管理每个对话的成员会话；`acp.mjs`、`codex.mjs`、`claude-code.mjs` 连接各客户端；`store.mjs` 是 SQLite 存储 |
 | `src/` | React 界面。`main.jsx` 主框架，`team.jsx` 组队与开工，`composer.jsx` 输入框，`theme.css` 视觉层 |
 | `mac/` | Swift 写的 macOS 外壳（WebKit 窗口、预览、手机桥接） |
 | `design/` | 图标源文件：`icon.svg`（App 图标）、`icon-full.svg`（手机和网页图标，满版）、`mark.svg`（界面标志，对勾跟随文字颜色）。导出的 PNG 在 `mac/Icon.png`、`public/phone/icon.png` 和 `docs/icon.png`，`npm run app` 用 `mac/Icon.png` 生成 `.icns` |

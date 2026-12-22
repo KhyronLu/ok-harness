@@ -13,20 +13,16 @@ export function Connection({ agent, client, setClient, pending }) {
           value={client ? 'client' : 'local'}
           onChange={(e) => setClient(e.target.value === 'client')}
         >
-          <option value="client">在 {agent.name} 客户端新建</option>
-          {!agent.clientOnly && (
-            <option value="local">在 Harness 独立新建 · CLI</option>
-          )}
+          {!agent.clientOnly && <option value="local">在 Harness 中对话 · 直连</option>}
+          <option value="client">
+            在 {agent.name} 客户端新建{agent.shared ? '' : ' · 需要辅助功能'}
+          </option>
         </select>
         {client && agent.shared && !pending && <small>使用 Codex 项目默认权限</small>}
         {pending && <small role="status">{pending}</small>}
       </>
     )
-  return (
-    <small>
-      Harness 独立会话 · CLI
-    </small>
-  )
+  return <small>在 Harness 中对话 · 直连</small>
 }
 
 // Never automatically resubmit after a slow or lost client acknowledgement.

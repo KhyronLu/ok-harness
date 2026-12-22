@@ -124,6 +124,7 @@ async function main() {
   // signal handlers. API shutdown and console interrupts share this cleanup.
   function stop() {
     child.kill()
+    app.sessions?.close()
     app.server.close()
     process.exit()
   }

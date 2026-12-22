@@ -5,6 +5,7 @@ import { phones } from './phone.mjs'
 import { historyFollower, nativeSnapshot } from './follow.mjs'
 import { installedClients, desktopNew, observedModels } from './desktop-new.mjs'
 import { sharedCodex } from './codex-shared.mjs'
+import { agentSessions, ownSession } from './sessions.mjs'
 import { cachedCodexModels } from './codex-desktop.mjs'
 import { antigravityModels, desktopActivity } from './desktop-history.mjs'
 import { codexActivity } from './codex-history.mjs'
@@ -19,6 +20,7 @@ import { presentMessage } from './imported.mjs'
 import { contextFor } from './context.mjs'
 import { contextInspector } from './context-inspector.mjs'
 import { createServer } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHmac } from 'node:crypto'
@@ -80,6 +82,7 @@ export function web(
     checkCode = probeCode,
     memory = localMemory(),
     inspectChanges = worktreeChanges,
+    sessions = load === loadLocal && !ask ? agentSessions(s) : null,
   } = {},
 ) {
   let relayOnline = false,
@@ -89,7 +92,9 @@ export function web(
   const changes = s.db.prepare('SELECT total_changes() AS n')
   const externalChanges = s.db.prepare('PRAGMA data_version')
   let inv = { projects: [], agents: [] }
-  const discovery = projectDiscovery(s, () => inv, scanHistory)
+  // Sessions this app keeps for its own conversations are not separate history.
+  const others = (rows) => rows.filter((row) => !ownSession(s, row.source, row.id))
+  const discovery = projectDiscovery(s, () => inv, scanHistory, undefined, others)
   let projectRevision = 0
   // Sidebar searches may expand every project at once. Bound simultaneous
   // CLI processes and database reads across all windows.
@@ -99,7 +104,8 @@ export function web(
     if (listing >= 3) await new Promise((resolve) => waiting.push(resolve))
     else listing++
     try {
-      return await historyList(...args)
+      const result = await historyList(...args)
+      return result?.items ? { ...result, items: others(result.items) } : result
     } finally {
       if (waiting.length) waiting.shift()()
       else listing--
@@ -163,7 +169,7 @@ export function web(
       return { ...a, observed: true, models: observedModels(s.rooms(),a.id) }
     }) }
   }
-  const e = engine(s, inventory, ask, sendDesktop, inspectChanges, gemini)
+  const e = engine(s, inventory, ask, sendDesktop, inspectChanges, gemini, sessions)
   const phone = phones(s, dist, e, follow, { ...mobile, shared })
   const original = continuations(s, e, follow, phone.busy, { ...continuation, shared })
   const startClient = desktopNew(s, e, clients, { ...clientOps, shared })
@@ -254,6 +260,30 @@ export function web(
     ready: () =>
       !loading && ![...busy].some((b) => b.startsWith('switch:')),
   })
+  function revisionOf(id, local) {
+    // SQLite data_version observes the relay connection, total_changes observes our own.
+    return [
+      epoch,
+      changes.get().n,
+      externalChanges.get().data_version,
+      relayOnline,
+      id,
+      phone.busy.has(id),
+      local && shared?.revision,
+      e.partials.get(id)?.length,
+      e.activities.get(id)?.revision,
+      e.meters.get(id)?.durationMs,
+      e.meters.get(id)?.tools?.length,
+      e.meters.get(id)?.tools?.at(-1)?.state,
+    ].join(':')
+  }
+  // Hold a state request until something changed, so a page shows progress as
+  // it happens and an idle page does not rebuild the same snapshot every second.
+  async function untilChanged(a, local, gone) {
+    const end = Date.now() + 20000
+    while (!gone() && Date.now() < end && a.revision === revisionOf(a.id, local))
+      await delay(e.running.size || phone.busy.size ? 120 : 400)
+  }
   async function api(op, a, session, local) {
     if (windows && (op === 'phone' || op === 'desktop' || op === 'gemini'))
       check(false, '此连接目前只支持 macOS', 403)
@@ -565,6 +595,8 @@ export function web(
           readHistory,
           a.archived === true,
           inv.agents.find((x) => x.id === a.source),
+          undefined,
+          !inv.agents.find((x) => x.id === a.source)?.disabled,
         )
       })
     }
@@ -658,21 +690,7 @@ export function web(
       return tool(s, 'host', 'relay_post_message', { thread: a.taskId, body: a.body, key: a.key })
     if (['task', 'toggle'].includes(op)) return taskAction(op, a)
     if (op === 'state') {
-      // SQLite data_version observes the relay connection, total_changes observes our own.
-      const revision = [
-        epoch,
-        changes.get().n,
-        externalChanges.get().data_version,
-        relayOnline,
-        a.id,
-        phone.busy.has(a.id),
-        local && shared?.revision,
-        e.partials.get(a.id)?.length,
-        e.activities.get(a.id)?.revision,
-        e.meters.get(a.id)?.durationMs,
-        e.meters.get(a.id)?.tools?.length,
-        e.meters.get(a.id)?.tools?.at(-1)?.state,
-      ].join(':')
+      const revision = revisionOf(a.id, local)
       if (a.revision === revision) return { unchanged: true }
       const rooms = s.rooms()
       const r = a.id ? rooms.find((r) => r.id === a.id) : null
@@ -732,7 +750,7 @@ export function web(
           .roster()
           .map((a) => ({
             ...a,
-            ...(local && clients.includes(a.id) ? { client: true, clientOnly: !!a.disabled } : {}),
+            ...(local && clients.includes(a.id) ? { client: true, clientOnly: !!a.disabled, clientFirst: !!a.shared || windows } : {}),
             canCoordinate: canCoordinate(a),
             ...(!local && (a.desktop || a.id === codeId) ? { disabled: true } : {}),
           })),
@@ -894,6 +912,10 @@ export function web(
         check(local, '仅限本机', 403)
         return json(200, { token: ticket(s) })
       }
+      if (op === 'state' && a.wait === true && typeof a.revision === 'string') {
+        await untilChanged(a, local, () => res.destroyed || !server.listening)
+        if (res.destroyed) return
+      }
       json(200, await api(op, a, session, local))
     } catch (err) {
       json(err.status || 500, {
@@ -904,11 +926,13 @@ export function web(
   })
   server.once('listening', tasks.start)
   server.once('close', () => shared?.close?.())
+  server.once('close', () => sessions?.close())
   server.once('close', phone.stop)
   server.once('close', tasks.close)
   server.once('close', () => void memory.close())
   return {
     server,
+    sessions,
     refresh,
     engine: e,
     phone,

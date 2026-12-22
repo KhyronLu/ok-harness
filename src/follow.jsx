@@ -146,7 +146,7 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
   else if (access?.approval) hint = '等待你审批'
   else if (access?.computer === 'running') hint = '正在使用 Computer Use'
   else if (access?.computer === 'failed') hint = 'Computer Use 调用失败，请检查 Codex 的工具与系统权限'
-  else if (direct && follow?.current?.pending) hint = info.canInterrupt ? '正在回复' : '原会话正在其他客户端运行，请稍后发送'
+  else if (direct && follow?.current?.pending) hint = info.canInterrupt ? '正在回复 · 现在发送会加入本轮' : '原会话正在其他客户端运行，请稍后发送'
   else if (direct) hint = info.choice ? '本地服务直连 · 下条消息使用所选模型和强度' : '本地服务直连 · 跟随原端模型'
   else if (window && info.choice) hint = '发送时在原窗口切换并核对模型'
   else if (window) hint = '发到原窗口 · 请保持此对话可见'

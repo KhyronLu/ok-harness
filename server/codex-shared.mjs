@@ -40,6 +40,7 @@ function rejection(method, error) {
     )
   )
     return failure(occupied)
+  if (method === 'turn/steer') return failure('本轮刚刚结束或不接受补充，尚未发送。请再次发送。', 422)
   if (method === 'turn/start' || method === 'turn/interrupt')
     return failure('Codex 拒绝了本次操作，请核对原会话、模型和登录状态。', 422)
   return failure('Codex 无法打开此会话，请检查客户端版本、项目和登录状态。尚未发送。', 422)
@@ -74,7 +75,7 @@ export async function connectCodex(path = socketPath(), home = root) {
     for (const { method, reject, timer } of requests.values()) {
       clearTimeout(timer)
       reject(
-        ['turn/start', 'turn/interrupt'].includes(method) ? failure(uncertain) : failure(unavailable, 422),
+        ['turn/start', 'turn/steer', 'turn/interrupt'].includes(method) ? failure(uncertain) : failure(unavailable, 422),
       )
     }
     requests.clear()
@@ -199,7 +200,17 @@ export function sharedCodex(connect = connectCodex) {
       return { outcome: 'stopped' }
     }
     check(command === 'send' && text && cwd, changed)
-    check(!active.has(threadId), '本轮仍在运行，请等待回复或停止任务。', 409)
+    const running = active.get(threadId)
+    if (running && !phone && !choice && running.prompts && running.cwd === cwd && running.turnId === native.turn) {
+      // Join the answer this app started, under the permissions it already has.
+      await running.client.call('turn/steer', {
+        threadId,
+        expectedTurnId: running.turnId,
+        input: [{ type: 'text', text, text_elements: [] }],
+      })
+      return { outcome: 'steered', threadId, turnId: running.turnId }
+    }
+    check(!running, '本轮仍在运行，请等待回复或停止任务。', 409)
     check(!native?.running, occupied, 409)
     const client = await open()
     const { call } = client

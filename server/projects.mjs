@@ -200,7 +200,7 @@ export async function threads(project, cursor, archived = false, recent = false)
     ],
   }
 }
-export async function importHistory(s, project, source, id, read, archived = false, agentInfo, preserve) {
+export async function importHistory(s, project, source, id, read, archived = false, agentInfo, preserve, direct = false) {
   check(
     typeof source === 'string' &&
       Object.hasOwn(readers, source) &&
@@ -259,6 +259,9 @@ export async function importHistory(s, project, source, id, read, archived = fal
       limited: !!record.limited,
       updated: record.updated,
     }
+    // This original can only be reached by operating the client's window.
+    // Continue in our own session unless the user picks the original.
+    if (direct && !windows && source === 'antigravity' && record.client !== 'cli') r.independent = true
     if (record.messages[0]?.at) r.created = record.messages[0].at
     for (const m of record.messages) r.delivered = s.append(r.id, m.author, m.body, [], m.at).seq
     r.origin.through = r.delivered || 0

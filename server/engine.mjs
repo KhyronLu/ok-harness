@@ -3,7 +3,7 @@ import { readQuotes } from './quotes.mjs'
 import { projectHint } from './tools.mjs'
 import { turnMeter } from './usage.mjs'
 import { recordTurn, meteredTask } from './usage-events.mjs'
-import { contextFor } from './context.mjs'
+import { contextFor, limits } from './context.mjs'
 import { desktopChat, desktopAgent, isDesktop } from './grok.mjs'
 import { geminiAgent, geminiId, geminiDesktop } from './gemini.mjs'
 import { projectKey, verifyProject } from './projects.mjs'
@@ -24,6 +24,7 @@ export function engine(
   sendDesktop = desktopChat(s),
   inspectChanges = worktreeChanges,
   gemini = geminiDesktop(s),
+  sessions = null,
 ) {
   const running = new Map(),
     partials = new Map(),
@@ -605,7 +606,11 @@ export function engine(
         check(access !== 'danger-full-access' || a.confirmFull === true, '完全访问需要在本机单独确认', 403)
       }
       if (chat && r.project) check(local, '本地项目仅允许本机发起请求', 403)
-      if (access || r.requestAccess || files.length || r.hasFiles) {
+      // Text sent under the permission already running can join that answer.
+      const joins =
+        type === 'post' && chat && local && !files.length && r.active && !r.next &&
+        access === (r.requestAccess || '') && !!sessions?.canSteer(r.id)
+      if (!joins && (access || r.requestAccess || files.length || r.hasFiles)) {
         check(
           r.state === 'open' && !r.active && !r.queue.length && !r.next,
           '请先完成或取消上次请求，再发送带附件或指定权限的消息',
@@ -916,9 +921,34 @@ export function engine(
       return { id: r.id }
     })
     if (['close', 'stop'].includes(type) || abort) running.get(result.id)?.abort()
+    if (type === 'post' && !files.length) void steer(result.id, a.access || '', local)
     if (type === 'close') void summarize(result.id)
     else void pump(result.id)
     return result
+  }
+  // Codex can take a message into the answer it is writing. If it cannot, or
+  // the answer just ended, the message stays queued for the next turn.
+  async function steer(id, access, local) {
+    if (!sessions?.canSteer(id)) return
+    const r = s.room(id)
+    if (access !== (r.requestAccess || '') || (access && !local)) return
+    const added = s.read(id, r.through)
+    if (r.kind !== 'chat' || !r.active || added.length !== 1 || added[0].author !== 'me' || added[0].files) return
+    const { seq } = added[0]
+    try {
+      await sessions.steer(id, withFiles(s, added[0], r))
+    } catch {
+      return
+    }
+    s.tx(() => {
+      const now = s.room(id)
+      if (now.turn !== r.turn || !now.active) return
+      now.through = seq
+      if (s.recent(id, 1)[0]?.seq === seq) now.next = null
+      s.set('detail:' + seq, { ...s.get('detail:' + seq), steered: true })
+      sessions.commit(id, seq)
+      s.save(now)
+    })
   }
   function transcript(r) {
     return s
@@ -984,6 +1014,40 @@ export function engine(
       const h = contextFor(s, r, pending[0].seq, msg, remaining, r.models[id])
       input = h.text + msg + hint
       meter.history = h.stats
+      const provider = agent(a.provider)?.provider || a.provider || id
+      if (sessions && base.includes(provider)) {
+        if (r.project) check(project(r.project)?.path, '项目已离线，请刷新')
+        const { limit } = limits(s, r)
+        return sessions.turn({
+          room: r.id,
+          member: id,
+          provider,
+          cwd,
+          sandbox: r.requestAccess || 'read-only',
+          model: r.models[id],
+          effort: r.efforts?.[id],
+          first: pending[0].seq,
+          last: pending.at(-1).seq,
+          text: msg + hint,
+          fresh: input,
+          // Compressing the history, or a limit the user set on it, only means
+          // something if the agent stops carrying the longer version.
+          stamp: String(r.compaction?.at || ''),
+          restart: !!limit && h.stats.partial,
+          images,
+          signal,
+          meter,
+          onStart(resumed) {
+            meter.prompt(resumed ? msg + hint : input)
+            if (resumed)
+              meter.history = { total: h.stats.total, included: h.stats.total, partial: false, session: true }
+          },
+          delta(text) {
+            partials.set(r.id, text.slice(0, 60000))
+            meter.delta(text)
+          },
+        })
+      }
     }
     meter.prompt(input)
     if (direct && r.project) check(project(r.project)?.path, '项目已离线，请刷新')
@@ -1234,7 +1298,7 @@ export function engine(
               s.set(k, { ...s.get(k), anchor: pending.next })
             }
             if (pending) s.set(key, null)
-            now.delivered = pending?.through || r.through
+            now.delivered = pending?.through || now.through
             now.usage = {
               ...observed,
               history: meter.history,
@@ -1246,6 +1310,7 @@ export function engine(
             if (r.kind === 'chat' || (!same && reply !== '[PASS]')) {
               const posted = s.post(now, r.active, reply.slice(0, 60000))
               postedSeq = posted.seq
+              sessions?.commit(id, posted.seq)
               const hasActivity = saveActivity(posted.seq, meter)
               if (now.usage.tools || hasActivity)
                 s.set('detail:' + posted.seq, {

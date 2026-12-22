@@ -6,7 +6,7 @@
 <key>CFBundleName</key><string>OK Harness</string>
 <key>CFBundleIconFile</key><string>Icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.7.17</string>
+<key>CFBundleShortVersionString</key><string>0.8.0</string>
 <key>CFBundleVersion</key><string>21</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSDocumentsFolderUsageDescription</key><string>用于核对「文稿」中的项目目录、读取 Git 分支，以及处理你选择的项目文件。</string>
