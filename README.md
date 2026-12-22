@@ -32,6 +32,8 @@
 
 ## 快速开始
 
+[下载最新版和查看安装说明](https://github.com/KhyronLu/ok-harness/releases/latest) · Apple 芯片 Mac 选 DMG，Windows 11 选对应架构的便携 ZIP。Mac 预览版未公证，Windows 便携版未签名。请先核对下载来源和 SHA-256 校验值。
+
 Mac 客户端需要 macOS 14+。Windows 11 提供 [x64 和 ARM64 桌面版构建说明](docs/windows.md)。从源码运行需要 Node.js 24 和 npm。桌面窗口和本机网页共用本机服务与记录。克隆仓库不会带上其他人的登录、签名证书或聊天记录。
 
 首次启动可以先不装 CLI。在「设置 → OAuth 登录」检查 Codex、Antigravity CLI 的安装和登录状态，或打开官方浏览器授权。DeepSeek Harness 通过自己的 CLI 登录，Claude Code 在设置里单独启用。只需 [Gemini 单聊](docs/connections.md#gemini-本机单聊实验) 时，可以直接连接已登录的 Mac 客户端，无需 CLI。用源码网页调用桌面桥接还需安装 Xcode 命令行工具。
