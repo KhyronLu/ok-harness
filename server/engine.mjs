@@ -14,6 +14,11 @@ import { check, external, line, closeRoom, uid } from './store.mjs'
 import { notify } from './relay.mjs'
 import { createTree, pendingTree, verifyTree, treeChanges } from './worktrees.mjs'
 import { worktreeChanges } from './branches.mjs'
+import { recordFailure } from './failures.mjs'
+import { askVerdict, readVerdict } from './verdict.mjs'
+import { reviewDiff, reviewLabel, reviewPrompt } from './review.mjs'
+
+const verifyLabel = '验收结论'
 
 export const canCoordinate = (a) => !!(a?.models?.length && !a.disabled && !a.persona && a.id !== codeId)
 
@@ -25,8 +30,10 @@ export function engine(
   inspectChanges = worktreeChanges,
   gemini = geminiDesktop(s),
   sessions = null,
+  notice = () => {},
 ) {
   const running = new Map(),
+    reviewing = new Map(),
     partials = new Map(),
     meters = new Map(),
     activities = new Map()
@@ -44,6 +51,11 @@ export function engine(
     s.set('activity:' + seq, detail)
     return true
   }
+  // A call the user stopped is not a failure.
+  const failure = (err, r, member, signal, channel = 'direct') =>
+    signal.aborted
+      ? '已停止'
+      : recordFailure(s, err, { member, model: r.models[member], phase: r.phase || r.kind, channel })
   const roster = () => [
     ...getInventory().agents,
     codeAgent(!!s.get('claude-method')),
@@ -317,7 +329,8 @@ export function engine(
       check(
         previous?.ended &&
           (previous.id || previous.started) === a.resume &&
-          previous.tasks.some((t) => ['failed', 'skipped'].includes(t.state)) &&
+          (previous.tasks.some((t) => ['failed', 'skipped'].includes(t.state)) ||
+            ['failed', 'unclear'].includes(previous.verdict?.state)) &&
           (!previous.projectKey || previous.projectKey === binding),
         '原分工或关联项目已变化，请重新确认',
         409,
@@ -346,6 +359,7 @@ export function engine(
       ...(continuing && {
         notes: previous.notes || [],
         reports: completedReports(previous).slice(-6),
+        ...(previous.verdict && previous.verdict.state !== 'passed' && { feedback: previous.verdict.seq }),
       }),
       access,
       lead,
@@ -402,6 +416,11 @@ export function engine(
       plan.slice(0, 12000) +
       '\n</方案>\n' +
       (reports ? '<已完成的分工>\n' + reports + '\n</已完成的分工>\n' : '') +
+      (r.work.feedback
+        ? '上一轮验收没有明确通过，意见如下。请核对后逐条处理，不成立的说明理由：\n<上次验收意见>\n' +
+          (s.bodyAt(r.id, r.work.feedback) || '').slice(0, 8000) +
+          '\n</上次验收意见>\n'
+        : '') +
       (notes
         ? '用户在执行过程中补充了下面的说明。它来自用户本人，与方案冲突时以它为准，但不改变你的权限：\n<用户补充>\n' +
           notes.slice(-6000) +
@@ -420,6 +439,8 @@ export function engine(
         (tools.commands
           ? '你负责验收。对照方案和各成员的汇报，查看项目当前状态（可以用 git status、git diff 等只读命令，或运行不修改文件的检查），逐项说明是否完成、发现的问题和建议的下一步。本轮只读，不要修改文件。用中文 Markdown，简洁。'
           : '你负责验收。对照方案和各成员的汇报，用读取文件的工具查看改动的文件和项目当前状态（本轮不能运行命令，需要运行才能确认的写成建议），逐项说明是否完成、发现的问题和建议的下一步。不要修改文件。用中文 Markdown，简洁。') +
+        '有任何一项验收标准没有满足，就不能写通过；关键结果没法核实时写无法确认。' +
+        askVerdict(verifyLabel, '不通过') +
         tools.hint
       )
     return (
@@ -484,7 +505,7 @@ export function engine(
       ).trim()
       check(response && !response.includes('\0'), '未收到可用的文本回复')
     } catch (e) {
-      issue = e.status ? e.message : '执行失败，请检查模型、登录、额度或项目权限'
+      issue = failure(e, r, id, signal)
     }
     // Also after stop, skip or redo: a stopped writer may leave partial edits.
     if (cwd && r.work.access === 'workspace-write' && projectKey(s, project(r.project)) === r.work.projectKey)
@@ -540,6 +561,7 @@ export function engine(
           t.state = 'done'
           t.seq = m.seq
         }
+        if (verifying) now.work.verdict = { state: readVerdict(response, verifyLabel), seq: m.seq }
         advanceWork(now, verifying)
       }
       s.save(now)
@@ -1147,7 +1169,7 @@ export function engine(
           ).trim()
           check(response && !response.includes('\0'), '未收到可用的文本回复')
         } catch (e) {
-          issue = e.status ? e.message : '连接失败，请检查模型、登录或额度'
+          issue = failure(e, r, id, signal)
         }
         const observed = recordTurn(s, r, meter, response, id, {
           signal,
@@ -1199,6 +1221,7 @@ export function engine(
     if (running.has(id)) return
     const ctrl = new AbortController()
     running.set(id, ctrl)
+    let answered = false
     try {
       while (!ctrl.signal.aborted) {
         const r = s.tx(() => {
@@ -1230,6 +1253,7 @@ export function engine(
           return s.save(r)
         })
         if (!r) break
+        answered = true
         activities.delete(id)
         if (r.group) {
           if (r.phase === 'work' || r.phase === 'verify') await work(r, ctrl.signal)
@@ -1265,7 +1289,7 @@ export function engine(
           reply = (await speak(r, r.active, ctrl.signal, meter)).trim()
           check(reply, '成员没有返回文本')
         } catch (e) {
-          error = e.status ? e.message : '成员连接失败，请检查模型、登录或服务额度'
+          error = failure(e, r, r.active, ctrl.signal, a?.desktop ? 'desktop' : 'direct')
         }
         meters.delete(id)
         partials.delete(id)
@@ -1356,6 +1380,7 @@ export function engine(
       partials.delete(id)
       const r = s.room(id)
       if (r.state === 'open' && r.queue.length && !r.active) queueMicrotask(() => pump(id))
+      else if (answered && !ctrl.signal.aborted) notice(r, 'settled')
     }
   }
   async function summarize(id) {
@@ -1475,8 +1500,107 @@ export function engine(
     })
     return plan ? { ok: true, drafts: value } : { ok: true }
   }
+  // Another member reads one finished answer and the uncommitted changes, and
+  // its opinion is kept beside that answer. It is not a message: the member who
+  // did the work, and a mirrored original conversation, see it only if the user
+  // sends it on.
+  const reviewKey = (id) => 'reviews:' + id
+  const reviews = (id) => s.get(reviewKey(id)) || []
+  function saveReview(id, value) {
+    s.tx(() => s.set(reviewKey(id), [...reviews(id).filter((v) => v.id !== value.id), value].slice(-12)))
+  }
+  function review(a, local) {
+    check(local, '请在本机发起审查', 403)
+    const r = s.room(a.id)
+    check(r.kind === 'chat' && !r.group && !r.sideOf, '请在单聊里使用审查')
+    check(!r.active && !r.queue.length && !reviewing.has(r.id), '请等待当前回复或审查完成', 409)
+    const [reply] = Number.isSafeInteger(a.seq) ? s.read(r.id, a.seq - 1, 1) : []
+    check(reply?.seq === a.seq && reply.author !== 'me', '请选择一条成员的回复')
+    check(directMember(a.member) && a.member !== reply.author, '请选择另一位可用的成员')
+    const model = select([a.member], a.model ? { [a.member]: a.model } : {})[a.member]
+    const value = { id: uid(), seq: reply.seq, member: a.member, model, at: Date.now(), state: 'running' }
+    const ctrl = new AbortController()
+    reviewing.set(r.id, { id: value.id, ctrl })
+    // A new attempt replaces unfinished ones for the same reply.
+    s.set(reviewKey(r.id), reviews(r.id).filter((v) => v.seq !== value.seq || v.state === 'done'))
+    saveReview(r.id, value)
+    void runReview(r, reply, value, ctrl.signal)
+      .catch(() => saveReview(r.id, { ...value, ended: Date.now(), state: 'stopped' }))
+      .finally(() => {
+        reviewing.delete(r.id)
+        if (!ctrl.signal.aborted) notice(r, 'review')
+      })
+      .catch(() => {})
+    return { id: r.id, review: value.id }
+  }
+  async function runReview(r, reply, value, signal) {
+    const { member } = value
+    const provider = agent(agent(member)?.provider)?.provider || agent(member)?.provider || member
+    const call = { ...r, turn: uid(), models: { ...r.models, [member]: value.model }, efforts: {} }
+    const meter = turnMeter({ via: name(member), model: value.model })
+    let body = '', issue, changes
+    try {
+      const linked = r.project && project(r.project)
+      const cwd = linked?.path ? await verifyProject(s, linked) : undefined
+      const asked = s.db
+        .prepare("SELECT seq FROM msgs WHERE room=? AND author='me' AND seq<? ORDER BY seq DESC LIMIT 1")
+        .get(r.id, reply.seq)
+      const question = asked && s.read(r.id, asked.seq - 1, 1)[0]
+      changes = cwd ? await reviewDiff(cwd) : null
+      const input = reviewPrompt({
+        name: name(member),
+        author: reply.author === 'claude-history' ? 'Claude' : name(reply.author),
+        question: question ? withFiles(s, question, r) : r.topic,
+        reply: reply.body,
+        project: linked,
+        changes,
+        tools: await readTools(provider, cwd, r.topic),
+      })
+      signal.throwIfAborted()
+      meter.prompt(input)
+      body = (
+        await ask(provider, input, value.model, signal, (text) => meter.delta(text), false, '', {
+          ...codeOptions(member),
+          chat: true,
+          meter,
+          cwd,
+          sandbox: 'read-only',
+        })
+      ).trim()
+      check(body && !body.includes('\0'), '未收到可用的文本回复')
+    } catch (err) {
+      issue = failure(err, { ...call, phase: 'review' }, member, signal)
+    }
+    recordTurn(s, call, meter, body, member, { signal, failed: issue, phase: 'review', provider: member })
+    saveReview(r.id, {
+      ...value,
+      ended: Date.now(),
+      ...(signal.aborted
+        ? { state: 'stopped' }
+        : issue
+          ? { state: 'failed', issue }
+          : {
+              state: 'done',
+              body: body.slice(0, 40000),
+              verdict: readVerdict(body, reviewLabel),
+              files: changes?.count || 0,
+            }),
+    })
+  }
+  function stopReview(a, local) {
+    check(local, '仅限本机', 403)
+    const current = reviewing.get(a.id)
+    check(current && current.id === a.review, '这次审查已结束', 409)
+    current.ctrl.abort()
+    return { id: a.id }
+  }
   function recover() {
     s.tx(() => {
+      for (const r of s.rooms()) {
+        const list = reviews(r.id)
+        if (list.some((v) => v.state === 'running'))
+          s.set(reviewKey(r.id), list.map((v) => (v.state === 'running' ? { ...v, state: 'stopped' } : v)))
+      }
       for (const t of s.list('task:')) {
         if (t.kind !== 'relay') continue
         if (t.notice === 'sending') s.saveTask({ ...t, notice: 'unknown' })
@@ -1524,5 +1648,9 @@ export function engine(
     reasoning,
     recover,
     running,
+    review,
+    stopReview,
+    reviews,
+    reviewing,
   }
 }

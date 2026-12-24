@@ -5,6 +5,7 @@ import { realpathSync } from 'node:fs'
 import { check } from './store.mjs'
 import { samePath } from './windows.mjs'
 import { command, cleanEnv } from './runtime.mjs'
+import { tail } from './failures.mjs'
 
 // Dedicated stdio child, with one outstanding request at a time. Never attach
 // to the user's running Desktop thread. Discard unrelated account events.
@@ -129,7 +130,11 @@ function turnReader({ threadId, turnId, delta, meter, usage = (u) => meter?.code
       delta(text)
     } else if (method === 'thread/tokenUsage/updated') usage(p.tokenUsage)
     else if (method === 'turn/completed' && p.turn.id === turnId) {
-      check(p.turn.status === 'completed', 'Codex 未完成回复，请检查额度、模型或权限', 502)
+      if (p.turn.status !== 'completed')
+        throw Object.assign(new Error('Codex 未完成回复，请检查额度、模型或权限'), {
+          status: 502,
+          detail: p.turn.error ? [p.turn.error.codexErrorInfo, p.turn.error.message] : undefined,
+        })
       const answer =
         p.turn.items?.findLast((i) => i.type === 'agentMessage' && i.phase !== 'commentary')?.text || final
       check(answer?.trim(), 'Codex 没有返回最终答复')
@@ -148,14 +153,15 @@ export async function openCodex({ cwd, model, sandbox = 'read-only', signal }) {
     windowsHide: true,
     cwd,
     env: cleanEnv('codex'),
-    stdio: ['pipe', 'pipe', 'ignore'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   })
   proc.stdin.on('error', () => {})
+  const printed = tail(proc.stderr)
   const waiting = new Map()
   let alive = true,
     serial = 0,
     turn = null
-  const lost = () => Object.assign(new Error('Codex 本地进程已退出，请重新发送'), { status: 502 })
+  const lost = () => Object.assign(new Error('Codex 本地进程已退出，请重新发送'), { status: 502, kind: 'exited', detail: printed() || 'exited' })
   function end() {
     alive = false
     for (const { reject } of waiting.values()) reject(lost())
@@ -198,7 +204,10 @@ export async function openCodex({ cwd, model, sandbox = 'read-only', signal }) {
       waiting.delete(msg.id)
       if (msg.error || !msg.result)
         request?.reject(
-          Object.assign(new Error('Codex 无法完成 ' + request.method + '，请检查版本、权限或登录'), { status: 502 }),
+          Object.assign(new Error('Codex 无法完成 ' + request.method + '，请检查版本、权限或登录'), {
+            status: 502,
+            detail: msg.error?.message || 'no result',
+          }),
         )
       else request?.resolve(msg.result)
       return

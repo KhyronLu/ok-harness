@@ -66,6 +66,8 @@ open "build/OK Harness.app"
 
 默认使用本机临时签名，未经 Apple 公证。**⌘B** 在浏览器打开，**⌘R** 重连，关闭窗口不会停止后台服务（用 `npm run stop` 停止）。
 
+App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统通知，首次打开时由 macOS 询问是否允许。正在看的对话不会弹，通知里只有对话名称和状态。想让自动化和手机连接在重启后也能用，可在「设置」里打开「登录 Mac 后在后台启动」，默认关闭。
+
 自己构建不需要购买开发者证书。临时签名会随构建变化，升级时 macOS 可能再次询问文稿或辅助功能权限。要固定签名，可用 `security find-identity -v -p codesigning` 查看本机身份，执行 `git config --local okh.signingIdentity "40位证书指纹"`，再运行 `npm run app`。可选 `git config --local okh.requireSigning true` 禁止缺少配置时使用临时签名。配置只在本地生效。首次换签仍可能需要重新授权。
 
 指定身份时，构建脚本会在编译前核验证书信任和吊销状态。吊销、缺少私钥、无法确认状态都会停止构建。遇到系统安全警告时，保留拦截，检查证书和来源。对外提供客户端需要单独的 [Developer ID 签名和 Apple 公证流程](docs/macos-release.md)。
@@ -85,6 +87,8 @@ open "build/OK Harness.app"
 <p align="center"><img src="docs/team-plan.png" width="760" alt="确认任务、负责人和权限，使用模拟数据" /></p>
 
 **3. 依次执行，最后验收。** 成员按顺序在项目目录里工作，后面的人能看到前面的汇报。执行时能看到每一步的状态和命令摘要。失败、停止或跳过任务后，点「继续未完成的」可以带上此前的补充说明和已完成任务的汇报。继续执行默认只读，需要写入时请重新确认。
+
+验收人最后要写明「通过」「不通过」或「无法确认」，界面按这一行显示结果，没写就算无法确认，不会当成通过。没有通过时点「按意见返工」，会带上验收意见重新分工，由你确认后才开始。
 
 **执行中随时插话。** 不必等做完才能说话：
 
@@ -119,11 +123,16 @@ open "build/OK Harness.app"
 | 接着聊历史 | 项目下列出同一目录的 Codex、Antigravity、Claude Desktop / Code、DeepSeek 和 WorkBuddy 本机历史，点开导入后可以换任何成员接着聊；未归档的 Codex / Antigravity 会话会**自动跟随**原窗口的新进展 |
 | 引用和侧聊 | 选中文字「添加到对话」或「在侧边聊天中提问」，侧聊只带选中的材料，不打扰主线 |
 | 中途补充 | Codex 回复时可以继续发消息，直接加入本轮，不用停下重来；其他成员会在本轮结束后处理 |
+| 让另一位审一下 | 单聊里成员答完后，一键请另一位成员只读审查：核对你的要求、回复和未提交的改动，给出「通过 / 需要修改」。意见放在这条回复下面，由你决定要不要引用给原来的成员 |
 | 查看过程 | 回复里展示 Agent 公开的阶段说明和命令摘要（不展示内部推理）；可写 Codex 完成后可展开查看文件变更摘要 |
 | 群聊与会议 | 会议已并入群聊界面显示，旧会议数据、主持人和轮次保持不变；设置里可恢复独立会议列表 |
 | 本地 Bot | 给某个模型配上名字、职责和记忆，作为群聊成员 |
 | PowerTools | 请求数、缓存命中、错误、额度和重置时间；上下文占用和本机压缩 |
 | 手机 | 同一 Wi-Fi 下扫码配对，默认只读，可按对话授权发言和停止；群聊可实时查看团队任务进度。见[手机连接](docs/phone.md) |
+
+<p align="center"><img src="docs/review.png" width="760" alt="Antigravity 审查 Codex 的回复并建议修改，使用模拟数据" /></p>
+
+**出错时看原因。** 失败提示会说明是登录、额度、超时、网络还是进程退出。「设置 → 失败记录」保留最近 50 条，只存在本机，隐去邮箱、密钥和用户目录，不含对话内容，提问题时可以直接复制。
 
 <p align="center"><img src="docs/discussion.png" width="760" alt="群聊里成员各自回答，使用模拟数据" /></p>
 
@@ -152,7 +161,7 @@ open "build/OK Harness.app"
 ```sh
 npm run test:migration  # 临时目录中记录旧命令调用次数并运行单元和界面测试
 npm test          # 单元测试覆盖权限边界、群聊与团队执行、用量去重和历史导入
-npm run test:ui   # 11 组 Playwright 界面脚本（需要 Chrome）
+npm run test:ui   # 12 组 Playwright 界面脚本（需要 Chrome）
 npm run build     # 构建界面到 dist/
 ```
 
@@ -182,4 +191,4 @@ npm run build     # 构建界面到 dist/
 
 ### English summary
 
-OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step. While they work you can add notes, skip a task or redo the current one. Only Codex may write files, only inside the project, never commits, and only after you confirm. It can also import your local Codex, Antigravity, Claude and DeepSeek projects and conversations, and continue a conversation in its original client or as a separate thread. Runs on macOS 14+ and Windows 11; everything stays on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.
+OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step that must state pass or fail. In a one-to-one chat, one click asks a second member for a read-only review. While they work you can add notes, skip a task or redo the current one. Only Codex may write files, only inside the project, never commits, and only after you confirm. It can also import your local Codex, Antigravity, Claude and DeepSeek projects and conversations, and continue a conversation in its original client or as a separate thread. Runs on macOS 14+ and Windows 11; everything stays on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.

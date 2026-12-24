@@ -395,3 +395,23 @@ test('expiration declines an unanswered approval and discards its handle', async
   assert.throws(() => pending.decide({ turn: turnId, key, allow: true }))
   assert.deepEqual(replies, [{ id: 1, result: { decision: 'decline' } }])
 })
+
+test('the listener hears each new approval once and how the turn ended', async () => {
+  const { service, client } = fixture()
+  const seen = []
+  service.listen((id, kind) => seen.push([id, kind]))
+  await service.submit(input)
+  const ask = (id, itemId) => client.onRequest(request(id, commandRequest, { command: 'pwd', itemId }))
+  ask(1, 'a')
+  ask(2, 'b')
+  assert.deepEqual(seen, [[threadId, 'approval']])
+  // Answering the first one brings the second to the front.
+  service.decide(threadId, cwd, { turn: turnId, key: service.status(threadId, cwd).approval.key, allow: false })
+  assert.equal(seen.length, 2)
+  client.onEvent('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } })
+  assert.deepEqual(seen.at(-1), [threadId, 'done'])
+  // The user stopped this one, so there is nothing to announce.
+  await service.submit(input)
+  client.onEvent('turn/completed', { threadId, turn: { id: turnId, status: 'interrupted' } })
+  assert.equal(seen.length, 3)
+})

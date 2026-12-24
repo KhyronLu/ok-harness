@@ -182,6 +182,11 @@ export function database(folder = home) {
     rooms,
     create,
     read,
+    // Newest messages with their full details.
+    latest: (id, n) => {
+      const from = db.prepare('SELECT seq FROM msgs WHERE room=? ORDER BY seq DESC LIMIT 1 OFFSET ?').get(id, n)
+      return read(id, from?.seq || 0, n)
+    },
     bodyAt: (id, seq) => db.prepare('SELECT body FROM msgs WHERE room=? AND seq=?').get(id, seq)?.body,
     latestSynthesis: (id) =>
       db.prepare(

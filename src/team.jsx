@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   Check,
+  CircleHelp,
   FileDiff,
   CircleDashed,
   LoaderCircle,
@@ -116,8 +117,14 @@ const stateText = { queued: '等待', running: '执行中', done: '完成', fail
 
 // `steer` is given only while the run is live: skip a task that has not
 // finished, or run the current one again so it sees the latest notes.
+// What the verifier concluded. Runs from before 0.8.1 have no recorded verdict.
+const verdictOf = (work) => (work.state === 'done' && !work.verifySkipped ? work.verdict?.state : undefined)
+const verdictText = { passed: '通过', failed: '没有通过', unclear: '没有明确结论' }
+const verdictIcon = { passed: Check, failed: X, unclear: CircleHelp }
+const verdictClass = { passed: 'done', failed: 'failed', unclear: 'unclear' }
 function Steps({ work, agent, verifying, steer }) {
-  const verified = work.state === 'done' && work.tasks.some((t) => t.state === 'done') && !work.verifySkipped
+  const verdict = verdictOf(work)
+  const VerdictIcon = verdictIcon[verdict] || ShieldCheck
   return (
     <ol className="team-steps">
       {work.tasks.map((t) => {
@@ -155,9 +162,9 @@ function Steps({ work, agent, verifying, steer }) {
         )
       })}
       {work.verify && (
-        <li className={verifying ? 'running' : verified ? 'done' : 'queued'}>
-          {verifying ? <LoaderCircle size={14} /> : verified ? <Check size={14} /> : <ShieldCheck size={14} />}
-          <span>验收</span>
+        <li className={verifying ? 'running' : verdictClass[verdict] || 'queued'}>
+          {verifying ? <LoaderCircle size={14} /> : <VerdictIcon size={14} />}
+          <span>验收{verdict ? ' · ' + verdictText[verdict] : ''}</span>
           <small>{agent(work.lead).name}</small>
           {steer && verifying && (
             <button
@@ -218,6 +225,7 @@ function TreeActions({ work, act }) {
   const tree = work.tree
   if (!tree) return work.resolution ? <small>{work.resolution}</small> : null
   const applying = action === 'apply'
+  const verdict = verdictOf(work)
   const title = tree.applied ? '重试清理' : applying ? '应用到项目' : '丢弃独立工作树'
   const close = () => {
     if (!busy) choose('')
@@ -252,6 +260,9 @@ function TreeActions({ work, act }) {
         <Sheet title={title} close={close}>
           <div className="switch-dialog">
             <b>{tree.branch}</b>
+            {applying && !tree.applied && ['failed', 'unclear'].includes(verdict) && (
+              <p className="form-error">验收{verdictText[verdict]}，请先看完验收意见再决定是否应用。</p>
+            )}
             <p>
               {tree.applied
                 ? '改动已应用。只清理工作树和临时分支，不会再次写入原项目。'
@@ -309,17 +320,47 @@ export function TeamBar({ r, data, agent, act, plan }) {
   if (work && work.ended && (work.tree || Date.now() - work.ended < 36e5 * 12)) {
     const left = work.tasks.filter((t) => ['failed', 'skipped'].includes(t.state))
     const done = work.tasks.filter((t) => t.state === 'done').length
+    const verdict = verdictOf(work)
+    const doubtful = verdict === 'failed' || verdict === 'unclear'
+    // The rework goes to whoever may edit files, otherwise to the last worker.
+    const owner = work.tasks.findLast((t) => canWrite(agent, t.target)) || work.tasks.at(-1)
     return (
-      <div className={'team-bar ' + work.state}>
+      <div className={'team-bar ' + (doubtful ? verdict : work.state)}>
         <div className="team-head">
-          {work.state === 'done' ? <Check size={16} /> : <TriangleAlert size={16} />}
+          {work.state === 'done' && !doubtful ? <Check size={16} /> : <TriangleAlert size={16} />}
           <b>
-            {work.state === 'done' ? '团队已完成分工' : work.state === 'failed' ? '执行中断' : '已停止执行'}
+            {work.state === 'done'
+              ? { passed: '团队已完成，验收通过', failed: '验收没有通过', unclear: '已完成，验收没有明确结论' }[verdict] ||
+                '团队已完成分工'
+              : work.state === 'failed'
+                ? '执行中断'
+                : '已停止执行'}
           </b>
           <small>
             {done} / {work.tasks.length} 项完成
           </small>
           <span className="spacer" />
+          {doubtful && (
+            <Button
+              className="primary"
+              icon={RotateCcw}
+              onClick={() =>
+                plan({
+                  resume: work.id,
+                  rework: true,
+                  tasks: [
+                    {
+                      title: '按验收意见返工',
+                      spec: '逐条处理上次验收指出的问题，改完自己检查一遍。不成立的意见说明理由。',
+                      target: owner.target,
+                    },
+                  ],
+                })
+              }
+            >
+              按意见返工
+            </Button>
+          )}
           {left.length > 0 && (
             <Button
               className="outline"
@@ -337,7 +378,7 @@ export function TeamBar({ r, data, agent, act, plan }) {
             新一轮分工
           </Button>
         </div>
-        {work.state !== 'done' && <Steps work={work} agent={agent} />}
+        {(work.state !== 'done' || doubtful) && <Steps work={work} agent={agent} />}
         <Changes work={work} />
         <TreeActions key={work.id} work={work} act={act} />
       </div>
@@ -504,7 +545,10 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
         ) : (
           <>
             {initial?.resume && (
-              <small>继续时会带上此前的补充说明和已完成任务的汇报。请重新确认本轮权限。</small>
+              <small>
+                {initial.rework ? '返工时会带上验收意见、' : '继续时会带上'}
+                此前的补充说明和已完成任务的汇报。请重新确认本轮权限。
+              </small>
             )}
             <ol className="plan-tasks">
               {tasks.map((t, i) => (
@@ -693,7 +737,10 @@ export function TeamTasks({ r, agent, act }) {
   return (
     <div className="team-tasks">
       <small>
-        {{ running: '执行中', done: '已完成', failed: '执行中断', stopped: '已停止' }[work.state]} ·{' '}
+        {verdictOf(work) && verdictOf(work) !== 'passed'
+          ? '验收' + verdictText[verdictOf(work)]
+          : { running: '执行中', done: '已完成', failed: '执行中断', stopped: '已停止' }[work.state]}{' '}
+        ·{' '}
         {work.access === 'workspace-write' ? 'Codex 可改文件' : '只读'} ·{' '}
         {new Date(work.started).toLocaleString('zh-CN', {
           month: 'numeric',

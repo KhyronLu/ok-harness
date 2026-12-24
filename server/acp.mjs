@@ -5,6 +5,8 @@ import { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION } from '@agentclie
 import { cliGenerations } from './powertools.mjs'
 import { check } from './store.mjs'
 import { cleanEnv, command } from './runtime.mjs'
+import { tail } from './failures.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const args = {
@@ -23,19 +25,24 @@ export async function openAcp(id, { cwd, resume, mode: expectedMode, signal } = 
   const p = spawn(...command(id, args[id]), {
     cwd,
     env: cleanEnv(id),
-    stdio: ['pipe', 'pipe', 'ignore'],
+    stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   })
   p.stdin.on('error', () => {})
+  const printed = tail(p.stderr)
   let alive = true
+  let spawnError
   const closed = new Promise((resolve) => {
-    p.once('error', () => resolve())
+    p.once('error', (err) => {
+      spawnError = err.code
+      resolve()
+    })
     p.once('close', () => resolve())
   }).then(() => {
     alive = false
   })
   const failed = closed.then(() => {
-    throw new Error('成员进程已退出')
+    throw Object.assign(new Error('成员进程已退出'), { kind: 'exited', detail: printed() || spawnError })
   })
   failed.catch(() => {})
   function close() {
@@ -49,7 +56,14 @@ export async function openAcp(id, { cwd, resume, mode: expectedMode, signal } = 
   }
   const abort = () => void close()
   signal?.addEventListener('abort', abort, { once: true })
-  const wait = (promise) => Promise.race([promise, failed])
+  // When the process dies its pipe closes first, which only says "connection
+  // closed". Wait briefly for the exit, which carries the printed reason. An
+  // error the agent itself answered with has a code and is passed on at once.
+  const wait = (promise) =>
+    Promise.race([promise, failed]).catch(async (err) => {
+      if (typeof err?.code !== 'number' && err?.kind !== 'exited') await Promise.race([failed, delay(500)])
+      throw err
+    })
 
   // Updates outside a turn (replayed history, a late chunk after cancel)
   // have no listener and are dropped.

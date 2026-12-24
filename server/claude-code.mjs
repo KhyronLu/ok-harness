@@ -262,11 +262,11 @@ export function codeStream({ meter, delta = () => {}, limit, now = Date.now }) {
   return {
     push,
     finish(ok) {
-      check(
-        ok && !failed && result,
-        'Claude Code 未完成，请检查本人登录、权限、额度或轮次上限。未自动重发。',
-        502,
-      )
+      if (!ok || failed || !result)
+        throw Object.assign(new Error('Claude Code 未完成，请检查本人登录、权限、额度或轮次上限。未自动重发。'), {
+          status: 502,
+          detail: failed ? result : undefined,
+        })
       return result
     },
   }

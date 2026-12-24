@@ -25,6 +25,7 @@ s.set('persona:local:reviewer', {
 const calls = []
 const workPrompts = []
 const prompts = []
+let verdict = '通过'
 let hold = null // while set, task calls wait until released or aborted
 const inv = {
   projects: [{ id: 'p', main: true, name: 'Notes', branch: 'main', repo: 'notes', path }],
@@ -56,7 +57,7 @@ const app = web(s, resolve('dist'), {
       calls.push([id, options.sandbox])
       if (options.sandbox === 'workspace-write') writeFileSync(join(options.cwd, 'store.js'), 'export {}\n')
       if (!prompt.includes('你的任务：'))
-        return '### 验收\n- 离线保存：已完成，`npm test` 12 项通过。\n- 冲突审查：给出 3 个边界情况，建议补测试。'
+        return '### 验收\n- 离线保存：已完成，`npm test` 12 项通过。\n- 冲突审查：给出 3 个边界情况，建议补测试。\n\n验收结论：' + verdict
       return id === 'codex'
         ? '**做了什么**：在 `src/store.js` 加入离线队列，重开后按顺序回放。\n\n**改动文件**：`src/store.js`、`test/store.test.js`\n\n**验证**：`npm test` 12 项通过。'
         : '**审查结果**\n1. 两端同时删除同一条笔记\n2. 一端重命名、另一端编辑\n3. 设备时钟不一致导致顺序错误'
@@ -112,7 +113,7 @@ try {
   assert.equal(await p.locator('.tree-warning').count(), 0)
   await snap(p, 'team-plan')
   await start.click()
-  await p.getByText('团队已完成分工').waitFor()
+  await p.getByText('团队已完成，验收通过').waitFor()
   assert.deepEqual(calls, [
     ['codex', 'workspace-write'],
     ['antigravity', 'read-only'],
@@ -132,6 +133,7 @@ try {
 
   // A second, read-only run steered while it works: a note, a skip, a redo.
   hold = []
+  verdict = '不通过'
   calls.length = 0
   await p.getByRole('button', { name: '新一轮分工' }).click()
   await p.getByRole('button', { name: '拆分任务' }).click()
@@ -160,7 +162,12 @@ try {
   const release = hold
   hold = null
   release.forEach((ok) => ok())
-  await p.getByText('团队已完成分工').waitFor()
+  // A verifier that says no must never look like a finished run.
+  await p.getByText('验收没有通过', { exact: true }).waitFor()
+  await p.locator('.team-bar .team-steps li.failed', { hasText: '验收 · 没有通过' }).waitFor()
+  assert.equal(await p.locator('.team-bar .team-steps li.done', { hasText: '验收' }).count(), 0)
+  await wait(400)
+  await snap(p, 'team-rejected')
   const asked = prompts.length + calls.length
   await box.press('Enter')
   await p.getByText(/团队执行已经结束，这段补充没有发出/).waitFor()
@@ -175,18 +182,25 @@ try {
   // Continue the skipped task. The previous note and completed report must
   // reach the remaining member and verifier, without re-running the first task.
   workPrompts.length = 0
+  verdict = '通过'
+  await p.getByRole('button', { name: '按意见返工' }).click()
+  assert.equal(await p.getByLabel('任务 1 负责人').inputValue(), 'codex')
+  await p.getByText(/返工时会带上验收意见/).waitFor()
+  await p.keyboard.press('Escape')
+  await p.locator('.team-plan').waitFor({ state: 'detached' })
   await p.getByRole('button', { name: '继续未完成的 1 项' }).click()
   assert.equal(await p.getByLabel('任务 1 负责人').inputValue(), 'antigravity')
   assert.equal(await p.getByLabel('任务 2 负责人').count(), 0)
   await p.getByLabel('验收人').selectOption('claude-code')
   await start.click()
   await p.locator('.team-plan').waitFor({ state: 'detached' })
-  await p.getByText('团队已完成分工').waitFor()
+  await p.getByText('团队已完成，验收通过').waitFor()
   assert.deepEqual(calls.slice(2), [['antigravity', 'read-only'], ['claude-code', 'read-only']])
   assert.equal(workPrompts.length, 2)
   for (const prompt of workPrompts) {
     assert.match(prompt, /<用户补充>\n记得给离线队列补测试/)
     assert.match(prompt, /<已完成的分工>[\s\S]*重开后按顺序回放/)
+    assert.match(prompt, /<上次验收意见>[\s\S]*验收结论：不通过/)
   }
   // A group with no automatic planner still has a usable manual entry.
   const page = await browser.newPage()
@@ -206,7 +220,7 @@ try {
   await page.getByRole('button', { name: '自己写' }).click()
   assert.equal(await page.getByLabel('任务 1 负责人').locator('option').count(), 2)
   assert.deepEqual(errors, [])
-  console.log('Home group, discussion, plan split, worktree check, write confirmation, ordered work, change summary, verification, notes, skip and redo passed')
+  console.log('Home group, discussion, plan split, worktree check, write confirmation, ordered work, change summary, verification verdict, rework, notes, skip and redo passed')
 } finally {
   await browser.close()
   app.server.close()

@@ -1,8 +1,9 @@
 import AppKit
+import UserNotifications
 import WebKit
 
 @main
-final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, UNUserNotificationCenterDelegate {
     private var window: NSWindow!
     private let view = WKWebView(frame: .zero)
     private lazy var preview = PreviewTabs(parent: view, base: base)
@@ -11,8 +12,10 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     private let launched = Date()
     private var loads = 0
     private var webExits = 0
+    private var requestedRoom: String?
 
     static func main() {
+        if SystemJobs.run(CommandLine.arguments) { return }
         let app = NSApplication.shared
         let delegate = Harness()
         app.delegate = delegate
@@ -21,6 +24,8 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Set before launch finishes, so a click that opened the app arrives too.
+        if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
         let menu = NSMenu()
         let main = NSMenu()
         let item = menu.addItem(withTitle: "OK Harness", action: nil, keyEquivalent: "")
@@ -88,9 +93,7 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         task.executableURL = root.appendingPathComponent("node")
         task.arguments = [root.appendingPathComponent("server/main.mjs").path, "--desktop"]
         task.currentDirectoryURL = root
-        var env = ProcessInfo.processInfo.environment
-        env["PATH"] = root.path + ":/opt/homebrew/bin:/usr/local/bin:" + NSHomeDirectory() + "/.local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
-        task.environment = env
+        task.environment = SystemJobs.environment(root)
         task.standardOutput = pipe
         task.terminationHandler = { process in
             let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -144,8 +147,45 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         decisionHandler(.cancel)
     }
 
+    // The service already left out the conversation the user is looking at.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .sound, .list])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
+        let room = response.notification.request.content.userInfo["room"] as? String
+        DispatchQueue.main.async {
+            if let room, room.range(of: "^[0-9A-Za-z-]{8,64}$", options: .regularExpression) != nil {
+                self.requestedRoom = room
+                if self.loads > 0 { self.openRequestedRoom() }
+            }
+            if self.window?.isMiniaturized == true { self.window.deminiaturize(nil) }
+            self.window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            done()
+        }
+    }
+
+    private func openRequestedRoom() {
+        guard let room = requestedRoom else { return }
+        requestedRoom = nil
+        view.evaluateJavaScript("localStorage.room='\(room)';window.dispatchEvent(new CustomEvent('okh-open',{detail:'\(room)'}))")
+    }
+
+    // Asked once, by the visible app, after its page has opened.
+    private func askForNotifications() {
+        guard Bundle.main.bundleIdentifier != nil, ProcessInfo.processInfo.environment["OKH_NOTIFY"] != "off" else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .notDetermined else { return }
+            center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loads += 1
+        openRequestedRoom()
+        if loads == 1 { askForNotifications() }
         #if HARNESS_QA
         DispatchQueue.main.asyncAfter(deadline:.now()+3){
             webView.evaluateJavaScript("Array.from(document.querySelectorAll('nav button')).find(x=>x.textContent.includes('OKH跨端验收'))?.click()") { _, _ in

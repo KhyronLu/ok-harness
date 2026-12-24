@@ -151,6 +151,7 @@ async function models(call) {
 export function sharedCodex(connect = connectCodex) {
   const active = new Map()
   let revision = 0
+  let listener = () => {}
   const changedState = () => revision++
   function status(id, cwd) {
     const current = active.get(id)
@@ -292,7 +293,11 @@ export function sharedCodex(connect = connectCodex) {
         const current = active.get(threadId)
         if (method === 'turn/completed') {
           if (!watching) completed.add(params.turn?.id)
-          else if (current?.turnId === params.turn?.id) client.close()
+          else if (current?.turnId === params.turn?.id) {
+            client.close()
+            const kind = { completed: 'done', failed: 'failed' }[params.turn.status]
+            if (kind) listener(threadId, kind)
+          }
         }
         if (!watching) {
           if (
@@ -357,7 +362,16 @@ export function sharedCodex(connect = connectCodex) {
       check(turn?.id, uncertain, 409)
       if (!client.closed && !completed.has(turn.id) && turn.status === 'inProgress') {
         const timer = setTimeout(client.close, 30 * 60 * 1000).unref()
-        const prompts = phone ? null : approvals(client, threadId, turn.id, cwd, changedState)
+        let asked
+        const prompts = phone
+          ? null
+          : approvals(client, threadId, turn.id, cwd, () => {
+              changedState()
+              // Unanswered requests are refused after a few minutes.
+              const next = active.get(threadId)?.prompts?.current()?.key
+              if (next && next !== asked) listener(threadId, 'approval')
+              asked = next
+            })
         active.set(threadId, { client, turnId: turn.id, cwd, prompts, access })
         client.onClose = () => {
           clearTimeout(timer)
@@ -400,5 +414,8 @@ export function sharedCodex(connect = connectCodex) {
       for (const { client } of active.values()) client.close()
     },
     owns: (id) => active.has(id),
+    listen: (fn) => {
+      listener = fn
+    },
   }
 }

@@ -48,6 +48,9 @@ import { pendingTree, resolveTree, treeBase, verifyTree } from './worktrees.mjs'
 import { branches, switchBranch, worktreeChanges } from './branches.mjs'
 import { prepareFiles, readFile } from './files.mjs'
 import { tool } from './relay.mjs'
+import { clearFailures, failures } from './failures.mjs'
+import { macApp, notices } from './system.mjs'
+import pkg from '../package.json' with { type: 'json' }
 export function ticket(s) {
   const key = secret()
   s.set('pair:' + hash(key), { expires: Date.now() + 300000 })
@@ -83,10 +86,14 @@ export function web(
     memory = localMemory(),
     inspectChanges = worktreeChanges,
     sessions = load === loadLocal && !ask ? agentSessions(s) : null,
+    system = load === loadLocal && !ask && process.env.OKH_NOTIFY !== 'off' ? macApp() : null,
+    // Open with the members found last time while they are checked again.
+    remember = load === loadLocal && !windows,
   } = {},
 ) {
   let relayOnline = false,
     loading = true,
+    settled = false,
     epoch = uid()
   const follow = readSnapshot && historyFollower(s, readSnapshot, Date.now, shared)
   const changes = s.db.prepare('SELECT total_changes() AS n')
@@ -127,7 +134,25 @@ export function web(
   // CLI login status is used only by the settings panel. A desktop
   // conversation should not start a CLI just to populate a hidden panel.
   let deferLogin = !windows && !!accounts
+  // The saved list only decides what the page shows during the first check. A
+  // member that has since gone away fails like any other unavailable member.
+  const membersKey = 'last-members'
+  async function openRemembered() {
+    const last = remember && s.get(membersKey)
+    if (last?.version !== pkg.version || !last.agents?.length) return
+    for (const id of last.clients) if (!clients.includes(id)) clients.push(id)
+    inv = {
+      agents: last.agents,
+      gemini: !!gemini,
+      projects: await projectCatalog(s, process.platform === 'darwin' ? protectedProject : undefined),
+    }
+    loading = false
+    epoch = uid()
+  }
   const refresh = async (checkLogin = false) => {
+    const first = loading
+    const found = [...clients]
+    if (first) await openRemembered()
     const nativeWindows = windows && load === loadLocal
     if (nativeWindows) {
       // A closed client must not silently turn an existing desktop draft into a CLI send.
@@ -138,6 +163,7 @@ export function web(
       nativeWindows || shared ? load({ desktopClients: nativeWindows ? clients : ['codex'] }) : load(),
       probe(), gemini?.availability(), deferLogin && !checkLogin ? inv.loginState : accounts?.list(),
     ])
+    if (first) clients.splice(0, clients.length, ...found)
     if ((shared || clients.includes('codex')) && load === loadLocal) {
       const a = data.agents.find((item) => item.id === 'codex')
       if (a && !a.models?.length) {
@@ -156,10 +182,12 @@ export function web(
         a.observed = true
       }
     }
-    const defer = loading && process.platform === 'darwin' ? protectedProject : undefined
+    const defer = first && process.platform === 'darwin' ? protectedProject : undefined
     inv = { ...data, gemini: !!gemini, geminiState, loginState, projects: await projectCatalog(s, defer) }
     updateDesktop(status)
     loading = false
+    settled = true
+    if (remember) s.set(membersKey, { version: pkg.version, agents: inv.agents, clients })
     epoch = uid()
   }
   function inventory() {
@@ -169,7 +197,16 @@ export function web(
       return { ...a, observed: true, models: observedModels(s.rooms(),a.id) }
     }) }
   }
-  const e = engine(s, inventory, ask, sendDesktop, inspectChanges, gemini, sessions)
+  const e = engine(s, inventory, ask, sendDesktop, inspectChanges, gemini, sessions, (r, kind) =>
+    alerts.send(r, kind),
+  )
+  const alerts = notices(s, (id) => e.roster().find((a) => a.id === id)?.name || '成员', system)
+  shared?.listen?.((thread, kind) =>
+    alerts.send(
+      s.rooms().find((r) => r.origin?.source === 'codex' && r.origin.id === thread && !r.origin.detached),
+      kind,
+    ),
+  )
   const phone = phones(s, dist, e, follow, { ...mobile, shared })
   const original = continuations(s, e, follow, phone.busy, { ...continuation, shared })
   const startClient = desktopNew(s, e, clients, { ...clientOps, shared })
@@ -245,6 +282,7 @@ export function web(
         (r) =>
           r.active ||
           e.running.has(r.id) ||
+          e.reviewing.has(r.id) ||
           (r.origin?.source === 'codex' && shared?.owns(r.origin.id)) ||
           r.queue.length ||
           r.next ||
@@ -258,7 +296,7 @@ export function web(
   }
   const tasks = routines(s, e, usageApi, {
     ready: () =>
-      !loading && ![...busy].some((b) => b.startsWith('switch:')),
+      settled && ![...busy].some((b) => b.startsWith('switch:')),
   })
   function revisionOf(id, local) {
     // SQLite data_version observes the relay connection, total_changes observes our own.
@@ -518,7 +556,11 @@ export function web(
     }
     if (op === 'continuation' || op === 'original') {
       check(local, '原会话操作仅限本机', 403)
-      return op === 'continuation' ? original.choose(a) : original.submit(a)
+      if (op === 'continuation') return original.choose(a)
+      const result = await original.submit(a)
+      // Only a CLI turn has finished here. The other channels report later.
+      if (a.command === 'send' && result.outcome === 'submitted') void alerts.send(s.room(a.id), 'done')
+      return result
     }
     if (op === 'followHistory') {
       check(local && follow, '仅限本机', 403)
@@ -639,6 +681,32 @@ export function web(
         effort: e.reasoning(provider, model, a.effort),
       })
     }
+    if (op === 'presence') {
+      check(local, '仅限本机', 403)
+      return alerts.presence(a)
+    }
+    if (op === 'system') {
+      check(local, '仅限本机', 403)
+      if (typeof a.notify === 'boolean') s.set('notify', a.notify)
+      if (a.clearFailures === true) clearFailures(s)
+      const login = system ? await system.login(['on', 'off'].includes(a.login) ? a.login : 'status') : null
+      return {
+        app: !!system,
+        notify: alerts.enabled(),
+        permission: system ? await system.status() : null,
+        login,
+        failures: failures(s).map((f) => ({ ...f, name: e.roster().find((m) => m.id === f.member)?.name || f.member })),
+      }
+    }
+    if (op === 'review') {
+      check(local, '请在本机发起审查', 403)
+      const r = s.room(a.id)
+      const p = e.project(r.project)
+      check(!phone.busy.has(r.id) && !original.describe(r)?.codex, '请等待当前回复完成', 409)
+      check(!p?.path || !busy.has('switch:' + pathKey(p.path)), '此项目正在切换 Git 分支，请稍后重试', 409)
+      return e.review(a, local)
+    }
+    if (op === 'reviewStop') return e.stopReview(a, local)
     if (op === 'teamTree') {
       check(local, '请在本机管理工作树', 403)
       const r = s.room(a.id)
@@ -720,6 +788,11 @@ export function web(
               if (local && m.hasActivity) m.activity = s.get('activity:' + m.seq)
               return presentMessage(r, m)
             }),
+            reviews: local ? e.reviews(r.id) : undefined,
+            // The file summary is attached after the reply was delivered.
+            changes: Object.fromEntries(
+              s.latest(r.id, 6).flatMap((m) => (m.changes ? [[m.seq, m.changes]] : [])),
+            ),
             tasks: s
               .list('task:')
               .filter((t) => t.meetingId === r.id)
@@ -731,6 +804,7 @@ export function web(
         codeEnabled: local && !!s.get('claude-method'),
         usageCaps: preferences(s),
         loading,
+        checking: !settled,
         relayOnline,
         revision: selected?.messages.length === 2000 ? null : revision,
         macWindowChecks: local && process.platform === 'darwin',
@@ -882,6 +956,7 @@ export function web(
             !phone.busy.size &&
             !tasks.busy() &&
             !e.running.size &&
+            !e.reviewing.size &&
             !s.rooms().some((r) => r.summarizing),
           '仍有请求在运行',
           409,

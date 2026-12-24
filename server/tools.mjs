@@ -101,8 +101,11 @@ export function toolLog(now, update) {
   }
 }
 
-const ignored =
-  /^(?:\.|node_modules$|build$|dist$|target$|DerivedData$|__pycache__$|coverage$|vendor$|out$)|(?:credential|auth\.json|account[s]?\.json|session[s]?\.json|cookies?|api[-_]?key|password|private[_-]?key|secrets?|tokens?|\.pem$|\.p12$|\.key$|\.env|\.db$|\.sqlite|id_rsa|\.log$)|[\x00-\x1f]/i
+const secret =
+  /(?:credential|auth\.json|account[s]?\.json|session[s]?\.json|cookies?|api[-_]?key|password|private[_-]?key|secrets?|tokens?|\.pem$|\.p12$|\.key$|\.env|\.db$|\.sqlite|id_rsa|\.log$)|[\x00-\x1f]/i
+const skipped = /^(?:\.|node_modules$|build$|dist$|target$|DerivedData$|__pycache__$|coverage$|vendor$|out$)/i
+const ignored = { test: (name) => skipped.test(name) || secret.test(name) }
+export const privatePath = (path) => path.split('/').some((part) => secret.test(part))
 // AGY ACP has read_file but some versions need a terminal grant even to
 // discover filenames. Supply a small, bounded list for explicit file questions.
 // Never follow links, inspect contents, or enumerate for ordinary conversation.

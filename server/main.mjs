@@ -86,7 +86,8 @@ async function main() {
     return
   }
   if (args.includes('--pair')) return pair()
-  if (args.includes('--desktop')) {
+  // --start is the login item: the same background service, no pairing token.
+  if (args.includes('--desktop') || args.includes('--start')) {
     if (!(await ready())) {
       spawn(process.execPath, [file, '--background'], {
         detached: true,
@@ -97,6 +98,7 @@ async function main() {
       }).unref()
       for (let n = 0; n < 80 && !(await ready()); n++) await delay(150)
     }
+    if (args.includes('--start')) return check(await ready(), '服务未启动', 502)
     return pair()
   }
   if (await ready()) {

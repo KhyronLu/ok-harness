@@ -68,7 +68,8 @@ import { HistoryActivity, ToolActivity } from './activity'
 import { Divider } from './panes'
 import './panes.css'
 import { SelectionActions } from './selection'
-import { Quoted, quoteLabel } from './quotes'
+import { Quoted, quoteLabel, validateDraft } from './quotes'
+import { ReviewButton, Reviews } from './review'
 import { SideChat } from './side-chat'
 import './selection.css'
 import { BrowserPane } from './browser'
@@ -104,6 +105,8 @@ function Pair({ login, error }) {
 const key = () => crypto.randomUUID()
 const short = () => matchMedia('(max-width: 760px)').matches
 const narrow = () => matchMedia('(max-width: 1100px)').matches
+// One page or window, for as long as it is open.
+const viewId = crypto.randomUUID()
 const positions = new Map()
 function App() {
   const pinned = usePins()
@@ -203,7 +206,11 @@ function App() {
       }
       version.current = snapshot.revision
       if (snapshot.selected) {
-        messages.current = messages.current.concat(snapshot.selected.messages)
+        // A file summary is attached to its reply after the reply was delivered.
+        const late = snapshot.selected.changes || {}
+        messages.current = messages.current
+          .concat(snapshot.selected.messages)
+          .map((m) => (late[m.seq] && late[m.seq].at !== m.changes?.at ? { ...m, changes: late[m.seq] } : m))
         snapshot.selected.messages = messages.current
       } else if (ref.current) select('')
       setData(snapshot)
@@ -261,6 +268,28 @@ function App() {
       clearTimeout(t)
     }
   }, [id, auth])
+  // Tell the service which conversation is in front of the user, so it only
+  // notifies about the others.
+  useEffect(() => {
+    if (auth !== 'yes' || !data?.local) return
+    const report = () =>
+      api('presence', { view: viewId, id, focused: !document.hidden && document.hasFocus() }).catch(() => {})
+    report()
+    const timer = setInterval(() => document.hasFocus() && report(), 20000)
+    for (const type of ['focus', 'blur']) window.addEventListener(type, report)
+    document.addEventListener('visibilitychange', report)
+    return () => {
+      clearInterval(timer)
+      for (const type of ['focus', 'blur']) window.removeEventListener(type, report)
+      document.removeEventListener('visibilitychange', report)
+    }
+  }, [auth, id, data?.local])
+  // The Mac app opens the conversation of a clicked notification.
+  useEffect(() => {
+    const show = (ev) => typeof ev.detail === 'string' && select(ev.detail)
+    window.addEventListener('okh-open', show)
+    return () => window.removeEventListener('okh-open', show)
+  }, [])
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     localStorage.theme = theme
@@ -605,7 +634,7 @@ function App() {
               </Button>
               <small>
                 <i className={auth === 'offline' ? 'closed' : ''} />
-                {auth === 'offline' ? '重连中' : '本机在线'}
+                {auth === 'offline' ? '重连中' : data.checking ? '正在检测成员…' : '本机在线'}
               </small>
             </footer>
           </nav>
@@ -817,6 +846,21 @@ function App() {
                   live={follow?.current}
                   {...{ r, agent, act, jump }}
                   local={data.local}
+                  agents={data.agents}
+                  quoteReview={(v) => {
+                    const quote = {
+                      key: v.id,
+                      text: (agent(v.member).name + ' 的审查意见：\n' + v.body).slice(0, 9000),
+                      comment: '请逐条核对这份审查意见，成立的就修改，不成立的说明理由。',
+                      seq: v.seq,
+                      parts: [],
+                    }
+                    if (quotes.some((q) => q.key === v.id)) return
+                    const issue = validateDraft([...quotes, quote])
+                    if (issue) return toast(issue)
+                    updateQuotes((old) => [...old, quote])
+                    document.querySelector('.center .box textarea')?.focus()
+                  }}
                   saveMemory={data.local ? (body) => open('memory', body) : null}
                   picking={{
                     controller: quoteController,
@@ -1248,7 +1292,10 @@ function HistoryReference({ item }) {
     </div>
   )
 }
-function Timeline({ r, live, agent, act, picking, jump, saveMemory, local }) {
+function Timeline({ r, live, agent, agents, act, picking, jump, saveMemory, quoteReview, local }) {
+  const canReview = local && r.kind === 'chat' && !r.group && !r.sideOf && r.state !== 'closed'
+  const reviewBusy =
+    !!r.active || !!r.queue?.length || !!r.continuation?.codex || r.reviews?.some((v) => v.state === 'running')
   const expandedTools = useRef(null)
   const expandedHistory = useRef(null)
   const ref = useRef(),
@@ -1379,6 +1426,21 @@ function Timeline({ r, live, agent, act, picking, jump, saveMemory, local }) {
                     {m.body && <Rich body={m.body} />}
                   </div>
                   {m.changes && <Changes changes={m.changes} />}
+                  {canReview && !mine && (
+                    <Reviews
+                      reviews={(r.reviews || []).filter((v) => v.seq === m.seq)}
+                      {...{ agent, act }}
+                      quote={quoteReview}
+                    />
+                  )}
+                  {canReview && !mine && !next && !r.active && !r.reviews?.some((v) => v.seq === m.seq && v.state === 'running') && (
+                    <ReviewButton
+                      m={{ seq: m.seq, author: m.author === 'claude-history' ? 'claude-code' : m.author }}
+                      {...{ agents, act }}
+                      prominent={!!m.changes?.count}
+                      disabled={reviewBusy}
+                    />
+                  )}
                   <div className={'byline' + (marked ? ' marked' : '')}>
                     <small>{time(m.at)}</small>
                     <Clipboard

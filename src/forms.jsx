@@ -29,6 +29,7 @@ import {
   labels,
   Rich,
 } from './common'
+import { SystemSettings } from './system'
 export function Forms({
   modal,
   show,
@@ -699,6 +700,7 @@ export function Forms({
                 手机连接
               </Button>
             )}
+            {data.local && <SystemSettings />}
             <label>
               选中消息时
               <select

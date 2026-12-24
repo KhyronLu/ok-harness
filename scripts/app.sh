@@ -42,6 +42,8 @@ RES="$APP/Contents/Resources"
 FINAL="build/OK Harness.app"
 mkdir -p "$APP/Contents/MacOS" "$RES/server" "$STAGE/Icon.iconset"
 cp mac/Info.plist "$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/Library/LaunchAgents"
+cp mac/LoginService.plist "$APP/Contents/Library/LaunchAgents/io.github.khyronlu.ok-harness.service.plist"
 cp "$(command -v node)" "$RES/node"
 cp "$(dirname "$(command -v node)")/../LICENSE" "$RES/Node-LICENSE" || {
   if "$DIST"; then echo 'Missing Node distribution license.' >&2; exit 1; fi
@@ -56,7 +58,7 @@ iconutil -c icns "$STAGE/Icon.iconset" -o "$RES/Icon.icns"
 node_modules/.bin/esbuild server/main.mjs --platform=node --format=esm --target=node24 --bundle --outfile="$RES/server/main.mjs" --banner:js='import {createRequire} from "node:module";const require=createRequire(import.meta.url);'
 min_os=$(/usr/libexec/PlistBuddy -c 'Print LSMinimumSystemVersion' "$APP/Contents/Info.plist")
 target="$(uname -m)-apple-macosx$min_os"
-swiftc -parse-as-library -O -target "$target" ${OKH_SWIFT_FLAGS:-} mac/OKHarness.swift mac/PreviewTabs.swift -o "$APP/Contents/MacOS/OKHarness"
+swiftc -parse-as-library -O -target "$target" ${OKH_SWIFT_FLAGS:-} mac/OKHarness.swift mac/System.swift mac/PreviewTabs.swift -o "$APP/Contents/MacOS/OKHarness"
 for helper in GrokBridge GeminiBridge PhoneBridge ReadPDF; do
   swiftc -O -target "$target" "mac/$helper.swift" -o "$APP/Contents/MacOS/$helper"
   codesign "${SIGN_FLAGS[@]}" "$APP/Contents/MacOS/$helper"
