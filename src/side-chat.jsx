@@ -4,9 +4,9 @@ import { Button, Model, Rich, api, Clipboard, shown, directIds } from './common'
 import { DraftQuotes, Quoted, wireQuotes, validateDraft } from './quotes'
 import { ToolActivity } from './activity'
 import { Divider } from './panes'
+import { drafts } from './drafts'
 
-const drafts = new Map(),
-  lastViewed = new Map()
+const lastViewed = new Map()
 const blank = { text: '', quotes: [] }
 export function SideChat({ parent, data, seed, agent, close, refresh, toast, jump }) {
   const rooms = data.rooms.filter((r) => r.sideOf === parent.id)
@@ -20,7 +20,7 @@ export function SideChat({ parent, data, seed, agent, close, refresh, toast, jum
     el = useRef(),
     consumed = useRef()
   const key = id || 'new:' + parent.id
-  const [draft, save] = useState(drafts.get(key) || blank)
+  const [draft, save] = useState(drafts.get('side:' + key) || blank)
   const r = room?.id === id ? room : null
   const selected =
     r?.members[0] ||
@@ -30,13 +30,13 @@ export function SideChat({ parent, data, seed, agent, close, refresh, toast, jum
   const a = id ? agent(selected || 'codex') : choices.find((a) => a.id === selected) || choices[0]
   function change(patch) {
     const next = { ...draft, ...patch }
-    drafts.set(key, next)
+    drafts.set('side:' + key, next)
     save(next)
   }
   function pick(value) {
     choose(value)
     lastViewed.set(parent.id, value)
-    save(drafts.get(value || 'new:' + parent.id) || blank)
+    save(drafts.get('side:' + (value || 'new:' + parent.id)) || blank)
     set(null)
     warn('')
   }
@@ -124,7 +124,7 @@ export function SideChat({ parent, data, seed, agent, close, refresh, toast, jum
         quotes: wireQuotes(draft.quotes),
         key: crypto.randomUUID(),
       })
-      drafts.delete(key)
+      drafts.delete('side:' + key)
       save(blank)
       bottom.current = true
       if (!id) pick(newId)

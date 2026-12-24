@@ -62,6 +62,25 @@ export function recordFailure(s, err, { member, model, phase, channel }) {
   ].slice(0, keep))
   return message
 }
+// Trouble with the service itself. These run while something is already wrong,
+// so they never throw.
+function note(s, kind, message, detail) {
+  try {
+    s.set(key, [{ at: Date.now(), member: '', model: '', phase: 'service', kind, message, detail }, ...(s.get(key) || [])].slice(0, keep))
+  } catch {}
+}
+export function noteCrash(s, err, fatal = true) {
+  const detail = redact([err?.code, err?.message || String(err), /\n\s+at (.{1,160})/.exec(err?.stack || '')?.[1]].filter(Boolean).join(' · '))
+  if (!fatal) return note(s, 'crash', '后台处理时出错，服务仍在运行', detail)
+  try {
+    s.set('last-crash', { at: Date.now(), detail })
+  } catch {}
+}
+export function noteRestart(s) {
+  const last = s.get('last-crash')
+  note(s, 'crash', '后台服务意外退出，已自动恢复', last?.detail || '')
+  if (last) s.set('last-crash', null)
+}
 export const failures = (s) => s.get(key) || []
 export const clearFailures = (s) => s.set(key, null)
 

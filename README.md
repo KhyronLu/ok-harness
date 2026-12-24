@@ -32,7 +32,7 @@
 
 ## 快速开始
 
-[下载最新版和查看安装说明](https://github.com/KhyronLu/ok-harness/releases/latest) · Apple 芯片 Mac 选 DMG，Windows 11 选对应架构的便携 ZIP。Mac 预览版未公证，Windows 便携版未签名。请先核对下载来源和 SHA-256 校验值。
+[下载最新版和查看安装说明](https://github.com/KhyronLu/ok-harness/releases/latest) · Apple 芯片 Mac 选 DMG，Windows 11 选对应架构的便携 ZIP。Mac 预览版未公证，第一次打开会被 macOS 拦下，要到「系统设置 → 隐私与安全性」里手动放行。Windows 便携版未签名。请先核对下载来源和 SHA-256 校验值。Mac 上请先把图标拖进「应用程序」再打开，直接在磁盘映像里打开会提示你先移动。
 
 Mac 客户端需要 macOS 14+。Windows 11 提供 [x64 和 ARM64 桌面版构建说明](docs/windows.md)。从源码运行需要 Node.js 24 和 npm。桌面窗口和本机网页共用本机服务与记录。克隆仓库不会带上其他人的登录、签名证书或聊天记录。
 
@@ -72,7 +72,9 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 
 指定身份时，构建脚本会在编译前核验证书信任和吊销状态。吊销、缺少私钥、无法确认状态都会停止构建。遇到系统安全警告时，保留拦截，检查证书和来源。对外提供客户端需要单独的 [Developer ID 签名和 Apple 公证流程](docs/macos-release.md)。
 
-**升级与回退。** 如已把应用装入「应用程序」，升级时退出应用、停止后台服务，用同一个路径替换旧应用。请移动构建出的应用，避免 Spotlight 同时找到安装目录和 `build` 下的副本。需要旧版时可在 [GitHub 版本标签](https://github.com/KhyronLu/ok-harness/tags) 选择对应源码，在单独目录按该版本说明构建。标签只保存源码。回退前请先备份本机数据，旧版未必能读取新版数据库。
+**升级与回退。** 退出应用，用同一个路径替换旧应用，再打开即可。后台空闲时会自动换成新版。还有任务在运行时，旧服务会先做完，界面顶部会提示你稍后按 **⌘R** 切换。请移动构建出的应用，避免 Spotlight 同时找到安装目录和 `build` 下的副本。需要旧版时可在 [GitHub 版本标签](https://github.com/KhyronLu/ok-harness/tags) 选择对应源码，在单独目录按该版本说明构建。标签只保存源码。回退前请先备份本机数据，旧版未必能读取新版数据库。
+
+有新版本时左栏会提醒，点开是 GitHub 的发布页，不会自动下载。Harness 每天向 GitHub 查询一次版本号，不发送本机信息，可在「设置」里关闭，或用环境变量 `OKH_UPDATES=off` 禁用。
 
 首次用 0.7.15 打开已有数据时，服务先在应用数据目录写入 `data-日期-0.7.15-唯一编号.sqlite`。升级会统一登记本机项目，保留原消息、历史任务和用量。无法核实身份的目录显示为离线。还原旧备份会失去备份之后的消息，请先保留完整的新数据目录。
 
@@ -123,6 +125,8 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 | 接着聊历史 | 项目下列出同一目录的 Codex、Antigravity、Claude Desktop / Code、DeepSeek 和 WorkBuddy 本机历史，点开导入后可以换任何成员接着聊；未归档的 Codex / Antigravity 会话会**自动跟随**原窗口的新进展 |
 | 引用和侧聊 | 选中文字「添加到对话」或「在侧边聊天中提问」，侧聊只带选中的材料，不打扰主线 |
 | 中途补充 | Codex 回复时可以继续发消息，直接加入本轮，不用停下重来；其他成员会在本轮结束后处理 |
+| 撤销这轮改动 | 在 Git 项目里，成员改完文件后，回复下面列出这一轮改了哪些文件，可以一键退回，也可以再恢复。之后又被改过的文件不会被覆盖。详见[撤销的范围](#撤销一轮改动) |
+| 搜索 | 左栏搜索框同时查标题和聊天内容，点结果直接跳到那条消息。还没打开过的客户端历史不在范围内 |
 | 让另一位审一下 | 单聊里成员答完后，一键请另一位成员只读审查：核对你的要求、回复和未提交的改动，给出「通过 / 需要修改」。意见放在这条回复下面，由你决定要不要引用给原来的成员 |
 | 查看过程 | 回复里展示 Agent 公开的阶段说明和命令摘要（不展示内部推理）；可写 Codex 完成后可展开查看文件变更摘要 |
 | 群聊与会议 | 会议已并入群聊界面显示，旧会议数据、主持人和轮次保持不变；设置里可恢复独立会议列表 |
@@ -131,6 +135,16 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 | 手机 | 同一 Wi-Fi 下扫码配对，默认只读，可按对话授权发言和停止；群聊可实时查看团队任务进度。见[手机连接](docs/phone.md) |
 
 <p align="center"><img src="docs/review.png" width="760" alt="Antigravity 审查 Codex 的回复并建议修改，使用模拟数据" /></p>
+
+<a id="撤销一轮改动"></a>
+**撤销一轮改动。** Codex 可写的每一轮开始前和结束后，Harness 会给项目各存一份快照，两份的差别就是这一轮的改动。团队执行里的每项写入任务也一样。
+
+- 快照放在应用数据目录的 `undo/` 里，只存在本机，每个对话保留最近 10 轮、最多 14 天。你的 Git 仓库只被读取，不会多出提交、分支或暂存。没有被 Git 忽略的未提交文件也会存进快照。
+- 只撤销这一轮动过的文件。其中任何一个后来又被改过，就整轮都不动，并告诉你是哪个文件。
+- 以下情况不提供撤销：项目没有用 Git、文件超过 2 万个或 500 MB、未提交的内容超过 200 MB、这一轮里提交过或切换过分支、同时有别的任务在改同一个项目。被 Git 忽略的文件不在范围内。
+- 按时间判断，所以这一轮期间你自己改的文件也会算在内，撤销前请看一眼文件列表。
+
+**意外中断后会自己恢复。** 后台服务崩溃后会自动重新启动，10 分钟内最多 3 次，之后停下来等你重新打开。磁盘写满时，已经收到的回复会先留在内存里，能写入后自动保存，其他对话不受影响。没发出的文字存在本机，刷新或重新打开后还在，附件需要重新添加。
 
 **出错时看原因。** 失败提示会说明是登录、额度、超时、网络还是进程退出。「设置 → 失败记录」保留最近 50 条，只存在本机，隐去邮箱、密钥和用户目录，不含对话内容，提问题时可以直接复制。
 
@@ -147,7 +161,7 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 | Gemini（实验） | 连接 Mac 客户端里已有的对话 | ✓ | — | — |
 | 本地 Bot | 基于上面任一模型 | ✓ | ✓ | 只读 |
 
-具体可用的模型和推理强度以你的客户端返回为准。[连接方式和限制](docs/connections.md)。直连单聊在成员连续 10 分钟没有进展时才算超时，群聊中 ACP 成员的单次回复上限为 10 分钟，都可以随时停止。
+具体可用的模型和推理强度以你的客户端返回为准。[连接方式和限制](docs/connections.md)。单聊和群聊讨论在成员连续 10 分钟没有进展时才算超时，团队执行中 ACP 成员的单项任务上限为 10 分钟，都可以随时停止。
 
 ## 权限与数据
 
@@ -161,13 +175,13 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 ```sh
 npm run test:migration  # 临时目录中记录旧命令调用次数并运行单元和界面测试
 npm test          # 单元测试覆盖权限边界、群聊与团队执行、用量去重和历史导入
-npm run test:ui   # 12 组 Playwright 界面脚本（需要 Chrome）
+npm run test:ui   # 13 组 Playwright 界面脚本（需要 Chrome）
 npm run build     # 构建界面到 dist/
 ```
 
 | 目录 | 内容 |
 | --- | --- |
-| `server/` | 本机 HTTP 服务。`engine.mjs` 调度单聊、群聊、会议和团队执行；`sessions.mjs` 管理每个对话的成员会话；`acp.mjs`、`codex.mjs`、`claude-code.mjs` 连接各客户端；`store.mjs` 是 SQLite 存储 |
+| `server/` | 本机 HTTP 服务。`engine.mjs` 调度单聊、群聊、会议和团队执行；`sessions.mjs` 管理每个对话的成员会话；`undo.mjs` 存快照和撤销；`service.mjs` 负责后台服务的升级和恢复；`acp.mjs`、`codex.mjs`、`claude-code.mjs` 连接各客户端；`store.mjs` 是 SQLite 存储 |
 | `src/` | React 界面。`main.jsx` 主框架，`team.jsx` 组队与开工，`composer.jsx` 输入框，`theme.css` 视觉层 |
 | `mac/` | Swift 写的 macOS 外壳（WebKit 窗口、预览、手机桥接） |
 | `design/` | 图标源文件：`icon.svg`（App 图标）、`icon-full.svg`（手机和网页图标，满版）、`mark.svg`（界面标志，对勾跟随文字颜色）。导出的 PNG 在 `mac/Icon.png`、`public/phone/icon.png` 和 `docs/icon.png`，`npm run app` 用 `mac/Icon.png` 生成 `.icns` |
@@ -177,9 +191,9 @@ npm run build     # 构建界面到 dist/
 
 ## 常见问题
 
-**会多花额度吗？** 每位成员用自己的额度。「讨论出方案」最多 2n+1 次调用（n 为成员数），团队执行是任务数 +1（验收）次，确认前界面都会写明。
+**会多花额度吗？** 每位成员用自己的额度。「讨论出方案」最多 2n+1 次调用（n 为成员数），团队执行是任务数 +1（验收）次，确认前界面都会写明。单聊和群聊里，成员会保持自己的会话，后续只发送新内容，不再每轮重发全部历史。Claude Code 和团队执行的每项任务仍是一次性会话。
 
-**团队执行改坏了怎么办？** 在独立工作树模式下可直接丢弃。直接修改原目录时，用 `git diff` 和 `git status` 检查修改，保留开工前已有的内容。
+**团队执行改坏了怎么办？** 在独立工作树模式下可直接丢弃。直接修改原目录时，点回复下面的「撤销这轮改动」。不能一键撤销时，用 `git diff` 和 `git status` 检查修改，保留开工前已有的内容。
 
 ## 继续阅读
 
@@ -191,4 +205,4 @@ npm run build     # 构建界面到 dist/
 
 ### English summary
 
-OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step that must state pass or fail. In a one-to-one chat, one click asks a second member for a read-only review. While they work you can add notes, skip a task or redo the current one. Only Codex may write files, only inside the project, never commits, and only after you confirm. It can also import your local Codex, Antigravity, Claude and DeepSeek projects and conversations, and continue a conversation in its original client or as a separate thread. Runs on macOS 14+ and Windows 11; everything stays on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.
+OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step that must state pass or fail. In Git projects, the file changes of any single turn can be undone and restored with one click. In a one-to-one chat, one click asks a second member for a read-only review. While they work you can add notes, skip a task or redo the current one. Only Codex may write files, only inside the project, never commits, and only after you confirm. It can also import your local Codex, Antigravity, Claude and DeepSeek projects and conversations, and continue a conversation in its original client or as a separate thread. Runs on macOS 14+ and Windows 11; everything stays on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.

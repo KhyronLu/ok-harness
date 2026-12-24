@@ -288,3 +288,84 @@ test('the state request waits for a change, and own sessions stay out of project
   setTimeout(() => gone.abort(), 50)
   assert.equal(await left, 'AbortError')
 })
+
+function group(f, members = ['antigravity', 'codex']) {
+  const { id } = f.e.action('create', { kind: 'meeting', group: true, members, topic: 'Cache design' }, { local: true })
+  const talk = async (body, extra) => {
+    f.e.action('post', { id, body, ...extra }, { local: true })
+    await f.idle(id)
+    return f.s.room(id)
+  }
+  const sent = (member) => f.prompts().filter((x) => x.id.startsWith(member))
+  return { id, talk, sent }
+}
+
+test('group members keep their own session and get only what the others said', async (t) => {
+  const f = setup(t)
+  let n = 0
+  f.control.reply = () => 'answer-' + ++n + '-end'
+  const g = group(f)
+  await g.talk('QUESTION-ONE')
+  await g.talk('QUESTION-TWO')
+  assert.equal(f.log.filter((x) => x.open).length, 2)
+  const messages = f.s.read(g.id, 0, 50)
+  const own = messages.find((m) => m.author === 'antigravity').body
+  const theirs = messages.find((m) => m.author === 'codex').body
+  const [first, second] = g.sent('antigravity').map((x) => x.prompt)
+  assert.match(first, /群聊成员/)
+  assert.match(second, /QUESTION-TWO/)
+  assert(second.includes(theirs), 'the other member is quoted')
+  assert(!second.includes(own), 'its own answer is already in the session')
+  assert(!second.includes('QUESTION-ONE') && !second.includes('群聊成员'))
+  assert.equal(f.s.room(g.id).usage.history.session, true)
+  assert(second.length < first.length + theirs.length)
+  // Neither member answered from the other's session.
+  assert.notEqual(f.s.get('session:' + g.id + '#codex').id, f.s.get('session:' + g.id + '#antigravity').id)
+})
+
+test('a group member starts over when the group changed or its session failed', async (t) => {
+  const f = setup(t)
+  const g = group(f)
+  await g.talk('first')
+  f.control.fail = 'broken'
+  await g.talk('second')
+  f.control.fail = null
+  await g.talk('third')
+  const third = g.sent('codex').at(-1).prompt
+  assert.match(third, /群聊成员/)
+  assert.match(third, /first/)
+  assert.match(third, /second/)
+  const r = f.s.room(g.id)
+  r.topic = 'Another topic'
+  f.s.save(r)
+  await g.talk('fourth')
+  assert.match(g.sent('codex').at(-1).prompt, /Another topic/)
+  f.e.action('close', { id: g.id }, { local: true })
+  assert.equal(f.s.get('session:' + g.id + '#codex'), null)
+  assert(f.log.some((x) => x.close?.startsWith('codex')))
+})
+
+test('a report from team work reaches the member again, because it was written outside its session', async (t) => {
+  const f = setup(t)
+  const g = group(f)
+  await g.talk('first')
+  const m = f.s.post(f.s.room(g.id), 'codex', 'WORK-REPORT')
+  f.s.set('detail:' + m.seq, { phase: 'work', task: 'Edit' })
+  await g.talk('second')
+  assert.match(g.sent('codex').at(-1).prompt, /WORK-REPORT/)
+  assert.match(g.sent('antigravity').at(-1).prompt, /WORK-REPORT/)
+})
+
+test('a long group discussion starts a member over only after enough was added, not on every message', async (t) => {
+  const f = setup(t)
+  f.s.set('usage-settings', { chat: 0, group: 4000 })
+  f.control.reply = () => 'long answer with several words. '.repeat(120)
+  const g = group(f)
+  for (let i = 0; i < 12; i++) await g.talk('question ' + i)
+  const prompts = g.sent('codex').map((x) => x.prompt)
+  const fresh = prompts.map((text, i) => (text.includes('群聊成员：') ? i : -1)).filter((i) => i >= 0)
+  assert.equal(prompts.length, 12)
+  // About 1,450 tokens are added per round, and the limit is 4,000.
+  assert(fresh.length >= 3 && fresh.length <= 6, fresh.join())
+  assert(fresh.every((n, i) => !i || n - fresh[i - 1] > 1), fresh.join())
+})

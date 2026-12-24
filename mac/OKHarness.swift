@@ -12,6 +12,8 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     private let launched = Date()
     private var loads = 0
     private var webExits = 0
+    private var recoveries: [Date] = []
+    private var failing = false
     private var requestedRoom: String?
 
     static func main() {
@@ -26,6 +28,7 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Set before launch finishes, so a click that opened the app arrives too.
         if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
+        if misplaced() { return }
         let menu = NSMenu()
         let main = NSMenu()
         let item = menu.addItem(withTitle: "OK Harness", action: nil, keyEquivalent: "")
@@ -82,8 +85,37 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         alert.beginSheetModal(for: window)
     }
 
+    // From a disk image, or a download macOS runs from a temporary copy, the
+    // background service would keep that place busy and lose its files later.
+    private func misplaced() -> Bool {
+        let url = Bundle.main.bundleURL
+        let readOnly = (try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
+        guard readOnly || url.path.contains("/AppTranslocation/") else { return false }
+        let alert = NSAlert()
+        alert.messageText = "请先把 OK Harness 放进「应用程序」"
+        alert.informativeText = "现在是从磁盘映像或临时位置打开的，这样后台服务无法稳定运行。把图标拖到「应用程序」后，再从那里打开。"
+        alert.addButton(withTitle: "打开「应用程序」文件夹")
+        alert.addButton(withTitle: "退出")
+        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications")) }
+        NSApp.terminate(nil)
+        return true
+    }
+
+    // A page process that died leaves a blank window. Load the page again, but
+    // stop after a few times in a minute instead of reloading forever.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         webExits += 1
+        let now = Date()
+        recoveries = recoveries.filter { now.timeIntervalSince($0) < 60 } + [now]
+        if recoveries.count > 3 { failure("页面连续异常退出。对话都保存在本机，可以重试，或重新启动 Mac 后再打开。") }
+        else { webView.reload() }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let issue = error as NSError
+        // Cancelled, or handed to the browser by the policy below.
+        if issue.code == NSURLErrorCancelled || issue.domain == "WebKitErrorDomain" { return }
+        failure("页面没有打开，后台服务可能刚刚停止。")
     }
 
     private func connect(external: Bool) {
@@ -100,7 +132,8 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             let code = String(decoding: bytes,as: UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines)
             DispatchQueue.main.async {
                 guard process.terminationStatus == 0,code.count == 43, let url = URL(string:self.base+"#"+code) else {
-                    self.failure()
+                    // On failure the service prints one line saying why.
+                    self.failure(process.terminationStatus == 0 ? "" : String(code.suffix(200)))
                     return
                 }
                 if external { NSWorkspace.shared.open(url) }
@@ -113,11 +146,17 @@ final class Harness: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         do { try task.run() } catch { failure() }
     }
 
-    func failure() {
+    func failure(_ reason: String = "") {
+        if failing { return }
+        failing = true
         let alert=NSAlert()
         alert.messageText="未能连接本地服务"
-        alert.informativeText="请检查端口 \(port) 或按 ⌘R 重试。"
-        alert.runModal()
+        alert.informativeText=reason.isEmpty ? "请检查端口 \(port)，然后重试。" : reason
+        alert.addButton(withTitle: "重试")
+        alert.addButton(withTitle: "稍后")
+        let again = alert.runModal() == .alertFirstButtonReturn
+        failing = false
+        if again { recoveries = []; reconnect() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

@@ -17,9 +17,9 @@ import { Access, ModelTools, Menu } from './choices'
 import { addFiles, Files } from './files'
 import { Branches } from './branches'
 import { DraftQuotes, wireQuotes } from './quotes'
+import { drafts } from './drafts'
 const ended = '团队执行已经结束，这段补充没有发出。要发给全体成员开始新一轮讨论，请再按一次发送'
 
-const drafts = new Map()
 // Changing the destination while composing carries only text and files.
 // Opening a separate draft from the sidebar keeps each project's own draft.
 export function moveNewDraft(from, to) {
@@ -152,7 +152,7 @@ export function Composer({
     noting = r?.group && r.work?.state === 'running',
     // Set while the draft was started as a note. If the team stops before it
     // is sent, the first press says so instead of opening a new round.
-    noteDraft = useRef(false),
+    noteDraft = useRef(!!initial?.note),
     restricted = tune?.client || original || a?.linkedChat || !!r?.members?.some((m) => agent(m).external) || a?.external
   React.useImperativeHandle(memoryOpen, () => (data.local && !restricted ? () => showMemory(true) : null), [
     data.local,
@@ -165,7 +165,7 @@ export function Composer({
   const images = files.some((f) => f.type.startsWith('image/'))
   const change = (v) => {
     update(v)
-    drafts.set(draftKey, { ...drafts.get(draftKey), text: v })
+    drafts.set(draftKey, { ...drafts.get(draftKey), text: v, ...(v.trim() ? {} : { note: undefined }) })
   }
   const save = (next) => {
     store(next)
@@ -228,8 +228,16 @@ export function Composer({
     (!!text.trim() || !!files.length || quotes.some((q) => q.comment))
   useEffect(() => {
     if (!text.trim()) noteDraft.current = false
-    else if (noting) noteDraft.current = true
+    else if (noting && !noteDraft.current) {
+      noteDraft.current = true
+      drafts.set(draftKey, { ...drafts.get(draftKey), note: true })
+    }
   }, [text, noting])
+  useEffect(() => {
+    if (!initial?.lost) return
+    drafts.set(draftKey, { ...initial, lost: undefined })
+    toast('已恢复没发出的草稿，之前的附件请重新添加')
+  }, [])
   const submit = async () => {
     if (!ready || busy || (r?.group && replying && !noting)) return
     if (r?.group && !noting && noteDraft.current) {

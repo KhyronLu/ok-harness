@@ -415,3 +415,33 @@ test('the listener hears each new approval once and how the turn ended', async (
   client.onEvent('turn/completed', { threadId, turn: { id: turnId, status: 'interrupted' } })
   assert.equal(seen.length, 3)
 })
+
+test('a desktop turn that may write is wrapped in snapshots, a read-only or phone turn is not', async () => {
+  const log = []
+  const track = (service) =>
+    service.track({
+      begin: async (at) => (log.push('begin ' + (at === cwd)), { id: 1 }),
+      finish: async (mark, scope) => log.push('finish ' + scope),
+      cancel: () => log.push('cancel'),
+    })
+  let f = fixture()
+  track(f.service)
+  await f.service.submit(input)
+  assert.deepEqual(log, ['begin true'])
+  f.client.onEvent('turn/completed', { threadId, turn: { id: turnId, status: 'completed' } })
+  assert.deepEqual(log.splice(0), ['begin true', 'finish codex:' + threadId])
+  // The connection broke while Codex may still be writing: nothing to offer.
+  f = fixture()
+  track(f.service)
+  await f.service.submit(input)
+  f.client.close()
+  assert.deepEqual(log.splice(0), ['begin true', 'cancel'])
+  f = fixture()
+  track(f.service)
+  await f.service.submit({ ...input, phone: true })
+  assert.deepEqual(log.splice(0), [])
+  f = fixture({ 'turn/start': {} })
+  track(f.service)
+  await assert.rejects(f.service.submit(input))
+  assert.deepEqual(log, ['begin true', 'cancel'])
+})

@@ -3,7 +3,7 @@ import { api, Button, Clipboard } from './common'
 
 const kinds = {
   limit: '额度', access: '登录或权限', context: '上下文', timeout: '超时', network: '网络', service: '服务端',
-  missing: '未安装', exited: '进程退出', model: '模型', app: '本机检查', other: '其他',
+  missing: '未安装', exited: '进程退出', model: '模型', crash: '后台服务', app: '本机检查', other: '其他',
 }
 const when = (at) =>
   new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -72,7 +72,7 @@ export function SystemSettings() {
               {v.failures.map((f, i) => (
                 <li key={f.at + '-' + i}>
                   <b>
-                    {when(f.at)} · {f.name} · {kinds[f.kind] || kinds.other}
+                    {when(f.at)} · {f.name || 'OK Harness'} · {kinds[f.kind] || kinds.other}
                   </b>
                   <small>{f.message}</small>
                   {f.detail && f.detail !== f.message && <small>原始信息：{f.detail}</small>}

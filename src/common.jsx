@@ -45,6 +45,9 @@ export async function api(op, params = {}, signal) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-OKH': '1' },
     body: JSON.stringify(params),
+  }).catch((err) => {
+    // The browser's own wording is English and says nothing useful.
+    throw signal?.aborted ? err : new Error('连接中断，请稍后重试')
   })
   const data = await response.json()
   if (!response.ok) throw Object.assign(new Error(data.error), { status: response.status, windowCode: data.windowCode })

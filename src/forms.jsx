@@ -30,6 +30,8 @@ import {
   Rich,
 } from './common'
 import { SystemSettings } from './system'
+import { UpdateSettings } from './status'
+import { clearDrafts } from './drafts'
 export function Forms({
   modal,
   show,
@@ -701,6 +703,7 @@ export function Forms({
               </Button>
             )}
             {data.local && <SystemSettings />}
+            {data.local && <UpdateSettings />}
             <label>
               选中消息时
               <select
@@ -932,6 +935,7 @@ export function Forms({
             <Button
               onClick={async () => {
                 await invoke('logout')
+                clearDrafts()
                 location.reload()
               }}
             >

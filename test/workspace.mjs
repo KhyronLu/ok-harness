@@ -305,6 +305,8 @@ try {
   await p.locator('.access-option').filter({ hasText: '项目读写' }).click()
   await click('发送')
   await p.locator('.mine .quoted').waitFor()
+  // The project is snapshotted before a turn that may write to it.
+  for (let i = 0; i < 200 && s.read(r.id).length < 4; i++) await new Promise((ok) => setTimeout(ok, 20))
   assert.equal(s.read(r.id).at(-2).quotes[0].comment, '请解释版本号。')
   assert.match(calls[2].prompt, /请解释版本号/)
   await p.reload()

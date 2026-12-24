@@ -21,10 +21,10 @@ import { contextFor } from './context.mjs'
 import { contextInspector } from './context-inspector.mjs'
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHmac } from 'node:crypto'
-import { check, line, hash, uid, secret, stateOf } from './store.mjs'
+import { storageIssue, check, line, hash, uid, secret, stateOf } from './store.mjs'
 import { canCoordinate, engine } from './engine.mjs'
 import { base, inventory as loadLocal } from './inventory.mjs'
 import { probeDesktop, desktopAgent, openDesktop, isDesktop } from './grok.mjs'
@@ -44,8 +44,11 @@ import {
   syncHistory,
 } from './projects.mjs'
 import { projectPreview } from './preview.mjs'
-import { pendingTree, resolveTree, treeBase, verifyTree } from './worktrees.mjs'
-import { branches, switchBranch, worktreeChanges } from './branches.mjs'
+import { pendingTree, resolveTree, treeBase, treeChanges, verifyTree } from './worktrees.mjs'
+import { blockedText } from './undo.mjs'
+import { searchMessages } from './search.mjs'
+import { updates } from './updates.mjs'
+import { branches, checkGitIdle, switchBranch, worktreeChanges } from './branches.mjs'
 import { prepareFiles, readFile } from './files.mjs'
 import { tool } from './relay.mjs'
 import { clearFailures, failures } from './failures.mjs'
@@ -86,6 +89,9 @@ export function web(
     memory = localMemory(),
     inspectChanges = worktreeChanges,
     sessions = load === loadLocal && !ask ? agentSessions(s) : null,
+    // Lets the next start recognise which files this service came from.
+    identity = {},
+    releases = updates(s, { auto: load === loadLocal && !ask && process.env.OKH_UPDATES !== 'off' }),
     system = load === loadLocal && !ask && process.env.OKH_NOTIFY !== 'off' ? macApp() : null,
     // Open with the members found last time while they are checked again.
     remember = load === loadLocal && !windows,
@@ -95,6 +101,16 @@ export function web(
     loading = true,
     settled = false,
     epoch = uid()
+  // Serve the page this service was started with, even after the app on disk
+  // was replaced, so an old service never answers a newer page.
+  const pages = new Map()
+  const pageFile = (name) => {
+    if (!pages.has(name)) pages.set(name, readFileSync(join(dist, name)))
+    return pages.get(name)
+  }
+  try {
+    for (const name of ['index.html', ...readdirSync(join(dist, 'assets')).map((f) => 'assets/' + f)]) pageFile(name)
+  } catch {}
   const follow = readSnapshot && historyFollower(s, readSnapshot, Date.now, shared)
   const changes = s.db.prepare('SELECT total_changes() AS n')
   const externalChanges = s.db.prepare('PRAGMA data_version')
@@ -200,6 +216,7 @@ export function web(
   const e = engine(s, inventory, ask, sendDesktop, inspectChanges, gemini, sessions, (r, kind) =>
     alerts.send(r, kind),
   )
+  shared?.track?.(e.undo)
   const alerts = notices(s, (id) => e.roster().find((a) => a.id === id)?.name || '成员', system)
   shared?.listen?.((thread, kind) =>
     alerts.send(
@@ -211,6 +228,9 @@ export function web(
   const original = continuations(s, e, follow, phone.busy, { ...continuation, shared })
   const startClient = desktopNew(s, e, clients, { ...clientOps, shared })
   const usageApi = dashboard(s, { readLimits: shared?.limits, ...measurements })
+  // A turn is kept under its conversation, or under its Codex thread when the
+  // desktop service ran it.
+  const undoScopes = (r) => [r.id, ...(r.origin?.source === 'codex' && r.origin.id ? ['codex:' + r.origin.id] : [])]
   const busy = new Set(),
     previews = new Map()
   function preview(r) {
@@ -308,6 +328,7 @@ export function web(
       id,
       phone.busy.has(id),
       local && shared?.revision,
+      e.trouble.get(id),
       e.partials.get(id)?.length,
       e.activities.get(id)?.revision,
       e.meters.get(id)?.durationMs,
@@ -418,7 +439,7 @@ export function web(
     ) {
       const roomId = op === 'create' ? null : a.id || (a.taskId && s.get('task:' + a.taskId)?.meetingId)
       const p = e.project(op === 'create' ? a.project : roomId && s.get('room:' + roomId)?.project)
-      check(!p?.path || !busy.has('switch:' + pathKey(p.path)), '此项目正在切换 Git 分支，请稍后重试', 409)
+      check(!p?.path || !busy.has('switch:' + pathKey(p.path)), '此项目正在切换 Git 分支或撤销改动，请稍后重试', 409)
     }
     if (op === 'desktopNew') {
       check(local && clients.includes(a.source), '请在本机安装并登录对应客户端', 403)
@@ -698,12 +719,51 @@ export function web(
         failures: failures(s).map((f) => ({ ...f, name: e.roster().find((m) => m.id === f.member)?.name || f.member })),
       }
     }
+    if (op === 'search') return searchMessages(s, a.query)
+    if (op === 'release') {
+      check(local, '仅限本机', 403)
+      return releases.change(a)
+    }
+    if (op === 'turnUndo') {
+      check(local && a.confirm === true, '请在本机确认撤销', 403)
+      const r = s.room(a.id)
+      const p = e.project(r.project)
+      check(p?.path, '请刷新本机项目')
+      const found = undoScopes(r)
+        .flatMap((scope) => e.undo.turns(scope).map((turn) => ({ scope, turn })))
+        .find((v) => v.turn.id === a.turn)
+      check(found, '找不到这一轮的改动，请刷新', 404)
+      return exclusive('switch:' + pathKey(p.path), async () => {
+        check(idleAt(p), '此项目仍有回复或任务在运行，请完成后再撤销', 409)
+        const { scope, turn } = found
+        let cwd = await verifyProject(s, p)
+        if (turn.tree) {
+          const tree = pendingTree(s, r.id)
+          check(tree?.id === turn.tree && !tree.applied, '独立工作树已处理，不能再撤销这一轮', 409)
+          cwd = await verifyTree(s, p, tree)
+        }
+        await checkGitIdle(cwd)
+        const redo = a.redo === true
+        await e.undo.apply(scope, turn.id, cwd, redo)
+        const names = turn.files.slice(0, 12).map((f) => f.path).join('、') + (turn.count > 12 ? ' 等 ' + turn.count + ' 个文件' : '')
+        const changes = r.work && (await (turn.tree ? treeChanges(s, p, pendingTree(s, r.id)) : inspectChanges(cwd)).catch(() => null))
+        s.tx(() => {
+          // The member that made the edits is told with the next message.
+          if (scope === r.id && r.kind === 'chat')
+            s.set('undone:' + r.id, '用户' + (redo ? '恢复' : '撤销') + '了你之前一轮对这些文件的改动：' + names)
+          const now = s.room(r.id)
+          if (changes && now.work) now.work.changes = { ...changes, at: Date.now() }
+          s.save(now)
+        })
+        return { id: r.id }
+      })
+    }
     if (op === 'review') {
       check(local, '请在本机发起审查', 403)
       const r = s.room(a.id)
       const p = e.project(r.project)
       check(!phone.busy.has(r.id) && !original.describe(r)?.codex, '请等待当前回复完成', 409)
-      check(!p?.path || !busy.has('switch:' + pathKey(p.path)), '此项目正在切换 Git 分支，请稍后重试', 409)
+      check(!p?.path || !busy.has('switch:' + pathKey(p.path)), '此项目正在切换 Git 分支或撤销改动，请稍后重试', 409)
       return e.review(a, local)
     }
     if (op === 'reviewStop') return e.stopReview(a, local)
@@ -734,7 +794,7 @@ export function web(
       // Both filesystem operations yield to other clients. Recheck the room
       // and catalog before accepting the result or entering the engine.
       check(s.room(a.id).project === r.project && projectKey(s, e.project(r.project)) === binding, changed, 409)
-      check(!busy.has('switch:' + pathKey(p.path)), '此项目正在切换 Git 分支，请稍后重试', 409)
+      check(!busy.has('switch:' + pathKey(p.path)), '此项目正在切换 Git 分支或撤销改动，请稍后重试', 409)
       if (op === 'teamCheck') return { ...state, projectKey: binding }
       if (isolated) {
         check(
@@ -777,6 +837,7 @@ export function web(
             },
             checkingDesktop: Boolean(s.get('grok-pending:' + r.id) || s.get('gemini-pending:' + r.id)),
             geminiTitle: local && r.members.includes(geminiId) ? s.get('gemini-link:' + r.id)?.title : undefined,
+            trouble: e.trouble.get(r.id),
             partial: e.partials.get(r.id),
             liveUsage: e.meters.get(r.id),
             liveActivity: local && r.active ? e.activities.get(r.id)?.members : undefined,
@@ -789,6 +850,15 @@ export function web(
               return presentMessage(r, m)
             }),
             reviews: local ? e.reviews(r.id) : undefined,
+            turns: local
+              ? undoScopes(r).flatMap((scope) =>
+                  e.undo.turns(scope).map(({ before, after, root, cwd, ...turn }) => ({
+                    ...turn,
+                    native: scope !== r.id,
+                    note: blockedText(turn.reason),
+                  })),
+                )
+              : undefined,
             // The file summary is attached after the reply was delivered.
             changes: Object.fromEntries(
               s.latest(r.id, 6).flatMap((m) => (m.changes ? [[m.seq, m.changes]] : [])),
@@ -800,6 +870,9 @@ export function web(
           }
         : null
       return {
+        version: pkg.version,
+        release: local ? releases.notice() : undefined,
+        updateWaiting: local ? s.get('service-update')?.version : undefined,
         reminders: local ? tasks.unread() : 0,
         codeEnabled: local && !!s.get('claude-method'),
         usageCaps: preferences(s),
@@ -908,9 +981,9 @@ export function web(
       const url = req.url
       if (req.method === 'GET') {
         if (local && /^\/health\/[a-zA-Z0-9_-]{43}$/.test(url))
-          return json(200, { proof: proof(s, url.slice(8)) })
+          return json(200, { ...identity, proof: proof(s, url.slice(8)) })
         check(url === '/' || /^\/assets\/[a-zA-Z0-9_-]+\.(js|css)$/.test(url), '未找到', 404)
-        const data = readFileSync(join(dist, url === '/' ? 'index.html' : url))
+        const data = pageFile(url === '/' ? 'index.html' : url.slice(1))
         res.writeHead(200, {
           'Content-Type':
             url === '/' ? 'text/html; charset=utf-8' : url.endsWith('js') ? 'text/javascript' : 'text/css',
@@ -994,12 +1067,19 @@ export function web(
       json(200, await api(op, a, session, local))
     } catch (err) {
       json(err.status || 500, {
-        error: err.status ? err.message : '操作失败，请检查连接或输入',
+        error: err.status ? err.message : storageIssue(err) || '操作失败，请检查连接或输入',
         windowCode: err.windowCode,
       })
     }
   })
   server.once('listening', tasks.start)
+  server.once('listening', releases.start)
+  server.once('close', releases.stop)
+  let pruning
+  server.once('listening', () => {
+    pruning = setTimeout(() => void e.undo.prune().catch(() => {}), 60000).unref()
+  })
+  server.once('close', () => clearTimeout(pruning))
   server.once('close', () => shared?.close?.())
   server.once('close', () => sessions?.close())
   server.once('close', phone.stop)

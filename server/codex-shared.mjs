@@ -152,6 +152,8 @@ export function sharedCodex(connect = connectCodex) {
   const active = new Map()
   let revision = 0
   let listener = () => {}
+  // Snapshots taken around a turn that may write, so it can be undone.
+  let undo = null
   const changedState = () => revision++
   function status(id, cwd) {
     const current = active.get(id)
@@ -215,7 +217,14 @@ export function sharedCodex(connect = connectCodex) {
     check(!native?.running, occupied, 409)
     const client = await open()
     const { call } = client
-    let watching = false
+    let watching = false,
+      mark,
+      finished = false
+    const settle = () => {
+      if (!mark || finished) return
+      finished = true
+      void undo.finish(mark, 'codex:' + threadId, { member: 'codex' }).then(changedState, () => {})
+    }
     try {
       if (choice) {
         const model = (await models(call)).find((m) => m.id === choice.model)
@@ -288,12 +297,14 @@ export function sharedCodex(connect = connectCodex) {
           else client.reply(msg.id)
         }
       const completed = new Set()
+      if (!phone && sandbox !== 'readOnly') mark = await undo?.begin(cwd)
       client.onEvent = (method, params) => {
         if (params?.threadId !== threadId) return
         const current = active.get(threadId)
         if (method === 'turn/completed') {
           if (!watching) completed.add(params.turn?.id)
           else if (current?.turnId === params.turn?.id) {
+            settle()
             client.close()
             const kind = { completed: 'done', failed: 'failed' }[params.turn.status]
             if (kind) listener(threadId, kind)
@@ -375,6 +386,8 @@ export function sharedCodex(connect = connectCodex) {
         active.set(threadId, { client, turnId: turn.id, cwd, prompts, access })
         client.onClose = () => {
           clearTimeout(timer)
+          // The connection was lost while Codex may still be writing.
+          if (mark && !finished) undo.cancel(mark)
           prompts?.dispose()
           if (active.get(threadId)?.client === client) active.delete(threadId)
           changedState()
@@ -389,10 +402,11 @@ export function sharedCodex(connect = connectCodex) {
           }
           early.length = 0
         }
-      }
+      } else if (completed.has(turn.id) || turn.status !== 'inProgress') settle()
       return { outcome: 'sent', threadId, turnId: turn.id }
     } finally {
       if (!watching) client.close()
+      if (!watching && mark && !finished) undo.cancel(mark)
     }
   }
   function preview(id, turn) {
@@ -416,6 +430,9 @@ export function sharedCodex(connect = connectCodex) {
     owns: (id) => active.has(id),
     listen: (fn) => {
       listener = fn
+    },
+    track: (value) => {
+      undo = value
     },
   }
 }

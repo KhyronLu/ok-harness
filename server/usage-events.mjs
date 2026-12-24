@@ -1,6 +1,6 @@
 // Persist numerical observations only. Do not serialize the room, prompts,
 // tool labels, raw upstream errors, CLI session IDs or account details.
-import { hash } from './store.mjs'
+import { hash, storageIssue } from './store.mjs'
 import { turnMeter } from './usage.mjs'
 
 export const count = (n) => (Number.isSafeInteger(n) && n >= 0 && n <= 100_000_000_000 ? n : null)
@@ -88,6 +88,15 @@ export function recordTurn(s, room, meter, reply, member, { signal, failed, phas
     if (result.estimatedInput) result.input = undefined
     if (result.estimatedOutput) result.output = undefined
   }
+  // Losing a statistics row must not lose the reply it describes.
+  try {
+    saveEvents(s, room, meter, member, result, { status, failed, phase, provider, channel })
+  } catch (err) {
+    if (!storageIssue(err)) throw err
+  }
+  return result
+}
+function saveEvents(s, room, meter, member, result, { status, failed, phase, provider, channel }) {
   const parts = meter.requests()
   const items = parts.length ? parts : [result]
   const q = s.db.prepare('INSERT INTO usage_events(at,body) VALUES (?,?)')
@@ -119,7 +128,6 @@ export function recordTurn(s, room, meter, reply, member, { signal, failed, phas
     if (lastInsertRowid % 500 === 0)
       s.db.prepare('DELETE FROM usage_events WHERE seq <= ?').run(lastInsertRowid - 50000)
   }
-  return result
 }
 
 // Summaries and task plans run outside the conversation queue. Include them

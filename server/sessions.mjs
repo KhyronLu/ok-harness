@@ -7,15 +7,16 @@ import { openCodex } from './codex.mjs'
 import { imageFiles } from './local.mjs'
 import { check, hash } from './store.mjs'
 import { samePath } from './windows.mjs'
+import { estimate } from './usage.mjs'
 
 const key = (room) => 'session:' + room
 // How the history readers name the sessions this app created.
 const nativeId = { antigravity: (id) => hash('agy:antigravity-cli:' + id), dsh: (id) => hash('dsh:' + id) }
 export const ownSession = (s, source, id) => !!s.get('own-session:' + source + ':' + id)
 
-// One agent session per conversation. The process stays open between messages
-// and closes when idle; a provider that can resume reopens the same session by
-// id. The room's own messages remain the record of truth: whenever the session
+// One agent session per conversation, or per member of a group. The process
+// stays open between messages and closes when idle; a provider that can resume
+// reopens the same session by id. The room's own messages remain the record of truth: whenever the session
 // may not match them, a new one starts from the saved history.
 export function agentSessions(
   s,
@@ -23,7 +24,7 @@ export function agentSessions(
     idleMs = 15 * 60 * 1000,
     quietMs = 10 * 60 * 1000,
     cancelMs = 4000,
-    max = 4,
+    max = 6,
     open = (provider, options) => (provider === 'codex' ? openCodex(options) : openAcp(provider, options)),
   } = {},
 ) {
@@ -49,9 +50,12 @@ export function agentSessions(
     if (s.get(key(room))) s.set(key(room), null)
   }
 
-  // `fresh` is the full prompt with history, `text` only the new message.
+  // `fresh` is the full prompt with history, `text` only the new message. A
+  // group passes `since` instead: what to add for a session that has seen the
+  // discussion up to a message, or null to start over. With `most`, a session
+  // also starts over once that many tokens were added to what it began with.
   async function turn({
-    room, member, provider, cwd, sandbox = 'read-only', model, effort, first, last,
+    room, slot = room, since, most = 0, member, provider, cwd, sandbox = 'read-only', model, effort, first, last,
     text, fresh, stamp = '', restart = false, images = [], signal, delta, meter, onStart = () => {},
   }) {
     signal.throwIfAborted()
@@ -59,12 +63,12 @@ export function agentSessions(
       cwd = join(realpathSync(s.folder), 'sessions', room)
       mkdirSync(cwd, { recursive: true, mode: 0o700 })
     }
-    let entry = live.get(room)
+    let entry = live.get(slot)
     // A stopped answer may still be winding down in the same session.
     if (entry?.settling) await entry.settling
     signal.throwIfAborted()
-    const old = s.get(key(room))
-    const matches =
+    const old = s.get(key(slot))
+    let matches =
       !restart &&
       old?.member === member &&
       old.provider === provider &&
@@ -73,10 +77,14 @@ export function agentSessions(
       samePath(old.cwd, cwd) &&
       (provider !== 'codex' || old.model === (model || '')) &&
       // Something was said that this session never saw.
-      !gap.get(room, old.through, first)
-    entry = live.get(room)
+      (since || !gap.get(room, old.through, first))
+    if (matches && since) {
+      text = since(old.through)
+      matches = text != null && (!most || (old.added || 0) + estimate(text) <= most)
+    }
+    entry = live.get(slot)
     if (entry && (!matches || !entry.link.alive() || entry.id !== old.id)) {
-      release(room, entry)
+      release(slot, entry)
       entry = null
     }
     let resumed = !!entry
@@ -97,18 +105,19 @@ export function agentSessions(
     }
     if (!entry) {
       entry = { link, id: link.id }
-      live.set(room, entry)
+      live.set(slot, entry)
     }
     clearTimeout(entry.timer)
     entry.busy = true
     s.tx(() => {
-      s.set(key(room), {
+      s.set(key(slot), {
         member, provider, id: link.id, cwd, sandbox, stamp,
         model: model || '', mode: link.mode, resumable: link.resumable, through: last,
+        ...(since ? { added: resumed ? (old.added || 0) + estimate(text) : 0 } : {}),
       })
       if (nativeId[provider]) s.set('own-session:' + provider + ':' + nativeId[provider](link.id), true)
     })
-    onStart(resumed)
+    onStart(resumed, resumed ? text : fresh)
 
     let quiet, temp, stop
     const stopped = new Promise((_, reject) => {
@@ -135,7 +144,15 @@ export function agentSessions(
           if (!signal.aborted) delta(value)
         },
       })
-      return await Promise.race([running, stopped])
+      const answer = await Promise.race([running, stopped])
+      if (since)
+        try {
+          const record = s.get(key(slot))
+          if (record?.id === link.id) s.set(key(slot), { ...record, added: (record.added || 0) + estimate(answer) })
+        } catch {
+          // Only a count. A full disk must not cost the answer.
+        }
+      return answer
     } catch (err) {
       if (signal.aborted) {
         // Ask the agent to stop and keep the session. Close it if it does not.
@@ -146,21 +163,26 @@ export function agentSessions(
           .catch(() => false)
           .then((ok) => {
             entry.settling = null
-            if (!ok) release(room, entry)
+            if (!ok) release(slot, entry)
           })
-      } else drop(room)
+      } else drop(slot)
       throw err
     } finally {
       clearTimeout(quiet)
       signal.removeEventListener('abort', abort)
       entry.busy = false
-      if (live.get(room) === entry) rest(room, entry)
+      if (live.get(slot) === entry) rest(slot, entry)
       if (temp) void rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 })
     }
   }
   return {
     turn,
     drop,
+    // Every member's session of a finished group.
+    dropGroup(room) {
+      for (const slot of [...live.keys()]) if (slot.startsWith(room + '#')) release(slot)
+      s.db.prepare('DELETE FROM records WHERE k GLOB ?').run(key(room + '#*'))
+    },
     // The saved reply is part of what the session already knows.
     commit(room, seq) {
       const record = s.get(key(room))

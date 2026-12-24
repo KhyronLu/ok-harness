@@ -4,6 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod'
+import { revive } from './service.mjs'
 import { check, database, external, info, closeRoom, hash, uid } from './store.mjs'
 const text = z.string().trim().min(1).max(24000),
   id = z.string().min(1).max(120),
@@ -236,7 +237,7 @@ export async function deliver(s, send = fetch) {
     }
   })
 }
-export async function startRelay() {
+export async function startRelay(file) {
   const s = database()
   if (process.argv.includes('--stdio')) {
     const actor = process.argv.includes('--host')
@@ -246,7 +247,15 @@ export async function startRelay() {
     return
   }
   const web = relay(s)
-  if (process.send) process.once('disconnect', () => process.exit())
+  // A service that stops on purpose ends this process first. A lost connection
+  // means it crashed.
+  if (process.send)
+    process.once('disconnect', async () => {
+      web.close()
+      web.closeAllConnections()
+      if (process.argv.includes('--guard')) await revive(file)
+      process.exit()
+    })
   web.listen(Number(process.env.OKH_RELAY_PORT || 43128), '127.0.0.1', () => process.send?.('ready'))
   setInterval(() => deliver(s).catch(() => {}), 1500).unref()
 }

@@ -71,6 +71,9 @@ import { SelectionActions } from './selection'
 import { Quoted, quoteLabel, validateDraft } from './quotes'
 import { ReviewButton, Reviews } from './review'
 import { SideChat } from './side-chat'
+import { MessageResults } from './search'
+import { NewVersion, ServiceNotice, useMatchingPage } from './status'
+import { placeTurns, TurnChanges } from './turn-changes'
 import './selection.css'
 import { BrowserPane } from './browser'
 import './browser.css'
@@ -344,6 +347,23 @@ function App() {
   }
   const act = (...args) => run(...args).catch((err) => { if (!err.shown) toast(err.message) })
   const r = data?.selected?.id === id ? data.selected : null
+  useMatchingPage(data)
+  // Open a found message once its conversation is on the page.
+  const target = useRef(null)
+  const openMessage = (room, seq) => {
+    target.current = { room, seq }
+    positions.set(room, 0)
+    if (room === id) {
+      jump(seq)
+      target.current = null
+    } else select(room)
+  }
+  useEffect(() => {
+    if (!r || target.current?.room !== r.id || !r.messages.some((m) => m.seq === target.current.seq)) return
+    const { seq } = target.current
+    target.current = null
+    requestAnimationFrame(() => jump(seq))
+  }, [r?.id, r?.messages.length])
   const follow = useHistoryFollow(auth === 'yes' && !data?.loading ? r : null)
   if (auth === 'no') return <Pair login={login} error={error} />
   if (!data || data.loading)
@@ -553,9 +573,10 @@ function App() {
               {(data.rooms.length > 4 || data.projects.length > 0) && (
                 <div className="search">
                   <Search size={16} />
-                  <input placeholder="搜索会话" value={query} onChange={(ev) => search(ev.target.value)} />
+                  <input placeholder="搜索标题和聊天内容" value={query} onChange={(ev) => search(ev.target.value)} />
                 </div>
               )}
+              {query.trim() && <MessageResults query={query} agent={agent} open={openMessage} />}
               {section('等待审批', data.rooms.filter((t) => t.awaitingApproval).map(row))}
               {section('置顶', rooms.filter((t) => t.pin).map(row))}
               <ProjectTree
@@ -628,6 +649,7 @@ function App() {
                   .map(row),
               )}
             </div>
+            <NewVersion release={data.release} act={act} />
             <footer>
               <Button icon={Settings} onClick={() => open('settings')}>
                 设置
@@ -707,6 +729,7 @@ function App() {
             )}
             {newChat && <Button icon={Settings} title="设置" onClick={() => open('settings')} />}
           </header>
+          <ServiceNotice data={data} offline={auth === 'offline'} trouble={r?.trouble} />
           {newChat ? (
             <div className="welcome">
               {!initial && !data.agents.some((a) => a.id === who && canStart(a)) ? (
@@ -1296,6 +1319,7 @@ function Timeline({ r, live, agent, agents, act, picking, jump, saveMemory, quot
   const canReview = local && r.kind === 'chat' && !r.group && !r.sideOf && r.state !== 'closed'
   const reviewBusy =
     !!r.active || !!r.queue?.length || !!r.continuation?.codex || r.reviews?.some((v) => v.state === 'running')
+  const turns = placeTurns(r.messages, r.turns)
   const expandedTools = useRef(null)
   const expandedHistory = useRef(null)
   const ref = useRef(),
@@ -1425,7 +1449,9 @@ function Timeline({ r, live, agent, agents, act, picking, jump, saveMemory, quot
                     ))}
                     {m.body && <Rich body={m.body} />}
                   </div>
-                  {m.changes && <Changes changes={m.changes} />}
+                  {turns.get(m.seq)?.map((turn) => (
+                    <TurnChanges key={turn.id} turn={turn} act={act} disabled={reviewBusy || r.work?.state === 'running'} />
+                  )) || (m.changes && <Changes changes={m.changes} />)}
                   {canReview && !mine && (
                     <Reviews
                       reviews={(r.reviews || []).filter((v) => v.seq === m.seq)}
@@ -1437,7 +1463,7 @@ function Timeline({ r, live, agent, agents, act, picking, jump, saveMemory, quot
                     <ReviewButton
                       m={{ seq: m.seq, author: m.author === 'claude-history' ? 'claude-code' : m.author }}
                       {...{ agents, act }}
-                      prominent={!!m.changes?.count}
+                      prominent={!!(m.changes?.count || turns.get(m.seq)?.some((t) => t.count))}
                       disabled={reviewBusy}
                     />
                   )}

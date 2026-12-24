@@ -3,19 +3,21 @@ import { readQuotes } from './quotes.mjs'
 import { projectHint } from './tools.mjs'
 import { turnMeter } from './usage.mjs'
 import { recordTurn, meteredTask } from './usage-events.mjs'
-import { contextFor, limits } from './context.mjs'
+import { contextFor, limits, newSince } from './context.mjs'
 import { desktopChat, desktopAgent, isDesktop } from './grok.mjs'
 import { geminiAgent, geminiId, geminiDesktop } from './gemini.mjs'
 import { projectKey, verifyProject } from './projects.mjs'
 import { codeId, codeAgent } from './claude-code.mjs'
 import { answer } from './local.mjs'
 import { base } from './inventory.mjs'
-import { check, external, line, closeRoom, uid } from './store.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { check, external, hash, line, closeRoom, storageIssue, uid } from './store.mjs'
 import { notify } from './relay.mjs'
 import { createTree, pendingTree, verifyTree, treeChanges } from './worktrees.mjs'
 import { worktreeChanges } from './branches.mjs'
-import { recordFailure } from './failures.mjs'
+import { noteCrash, recordFailure } from './failures.mjs'
 import { askVerdict, readVerdict } from './verdict.mjs'
+import { turnUndo } from './undo.mjs'
 import { reviewDiff, reviewLabel, reviewPrompt } from './review.mjs'
 
 const verifyLabel = '验收结论'
@@ -31,12 +33,16 @@ export function engine(
   gemini = geminiDesktop(s),
   sessions = null,
   notice = () => {},
+  undo = turnUndo(s),
 ) {
   const running = new Map(),
     reviewing = new Map(),
     partials = new Map(),
     meters = new Map(),
-    activities = new Map()
+    activities = new Map(),
+    // Conversations that could not be saved, and what to tell the user.
+    trouble = new Map(),
+    stalled = new Set()
   function activity(r, member, meter) {
     const timeline = meter.tools.timeline()
     if (!timeline) return
@@ -44,6 +50,21 @@ export function engine(
     live.members[member] = timeline
     live.revision++
     activities.set(r.id, live)
+  }
+  // A finished answer is worth waiting for: keep it in memory and save it as
+  // soon as the disk accepts writes again, unless the user stops.
+  async function saved(id, signal, fn) {
+    for (let n = 0; ; n++)
+      try {
+        const value = s.tx(fn)
+        trouble.delete(id)
+        return value
+      } catch (err) {
+        const issue = storageIssue(err)
+        if (!issue || signal.aborted) throw err
+        trouble.set(id, issue + '。回复已经收到，会在能写入后自动保存')
+        await delay(Math.min(1000 * 2 ** n, 15000), null, { signal }).catch(() => {})
+      }
   }
   function saveActivity(seq, meter) {
     const detail = meter.tools.timeline(true)
@@ -467,7 +488,7 @@ export function engine(
     const provider = agent(a?.provider)?.provider || a?.provider || id
     const meter = turnMeter({ via: a?.name, model: r.models[id], onUpdate: () => activity(r, id, meter) })
     const write = !!task && r.work.access === 'workspace-write' && writer(id)
-    let response, issue, cwd, changes
+    let response, issue, cwd, changes, mark, turn
     try {
       check(verifying ? id === r.work.lead : task?.target === id, '分工已变化，请重新确认')
       check(groupMember(id), '成员未连接')
@@ -489,6 +510,8 @@ export function engine(
       if (signal.aborted) return
       const input = workPrompt(r, id, task, write, tools)
       meter.prompt(input)
+      if (write) mark = await undo.begin(cwd)
+      signal.throwIfAborted()
       response = (
         await ask(
           provider,
@@ -508,6 +531,7 @@ export function engine(
       issue = failure(e, r, id, signal)
     }
     // Also after stop, skip or redo: a stopped writer may leave partial edits.
+    if (mark) turn = await undo.finish(mark, r.id, { member: id, task: task.title, tree: r.work.isolated ? pendingTree(s, r.id)?.id : undefined })
     if (cwd && r.work.access === 'workspace-write' && projectKey(s, project(r.project)) === r.work.projectKey)
       changes = await (
         r.work.isolated ? treeChanges(s, project(r.project), pendingTree(s, r.id)) : inspectChanges(cwd)
@@ -527,7 +551,7 @@ export function engine(
         })
       return
     }
-    s.tx(() => {
+    await saved(r.id, signal, () => {
       const now = s.room(r.id)
       if (now.turn !== r.turn || !now.responding?.includes(id) || now.state !== 'open' || !now.work) return
       now.responding = []
@@ -546,6 +570,7 @@ export function engine(
         const m = s.post(now, id, response.slice(0, 60000))
         const usage = { ...observed, access: write ? 'workspace-write' : 'read-only' }
         s.set('detail:' + m.seq, {
+          undo: turn?.id,
           round: now.round,
           phase: verifying ? 'verify' : 'work',
           task: t?.title,
@@ -943,8 +968,10 @@ export function engine(
       return { id: r.id }
     })
     if (['close', 'stop'].includes(type) || abort) running.get(result.id)?.abort()
-    if (type === 'post' && !files.length) void steer(result.id, a.access || '', local)
-    if (type === 'close') void summarize(result.id)
+    if (type === 'close') sessions?.dropGroup(result.id)
+    if (type === 'post' && !files.length)
+      void steer(result.id, a.access || '', local).catch((err) => noteCrash(s, err, false))
+    if (type === 'close') void summarize(result.id).catch((err) => noteCrash(s, err, false))
     else void pump(result.id)
     return result
   }
@@ -1029,7 +1056,10 @@ export function engine(
     if (direct) {
       check(msg, '没有待发送的内容')
       if (r.project) cwd = await verifyProject(s, project(r.project))
-      const hint = id === 'antigravity' && cwd ? await projectHint(cwd, msg) : ''
+      const undone = s.get('undone:' + r.id)
+      const hint =
+        (undone ? '\n\n（系统说明：' + undone + '。请以文件的当前内容为准。）' : '') +
+        (id === 'antigravity' && cwd ? await projectHint(cwd, msg) : '')
       const cap = id === 'antigravity' ? 180000 : 420000
       const remaining = cap - Buffer.byteLength(msg + hint)
       check(remaining >= 0, '本次消息和附件超过成员的输入上限，请选取相关部分后重发')
@@ -1132,7 +1162,7 @@ export function engine(
       r.responding.map(async (id) => {
         const a = agent(id)
         const meter = turnMeter({ via: a?.name, model: r.models[id], onUpdate: () => activity(r, id, meter) })
-        let response, issue, input
+        let response, issue, input, resumedSession
         try {
           check(groupMember(id), '成员未连接')
           if (a.persona)
@@ -1154,19 +1184,48 @@ export function engine(
             common +
             (cwd && !reads ? '\n你本轮不能读取项目文件，只根据以上内容发言。' : '') +
             tools.hint
-          meter.prompt(input)
-          response = (
-            await ask(
+          const delta = (text) => meter.delta(text)
+          if (sessions && base.includes(provider)) {
+            // The member's own session already holds the earlier rounds, so it
+            // only gets what others said since its last answer.
+            const again =
+              '群聊继续。你仍然是 ' + name(id) + ' (' + id + ')，身份、规则和只读权限不变，只代表自己发言。\n'
+            response = await sessions.turn({
+              room: r.id,
+              slot: r.id + '#' + id,
+              member: id,
               provider,
-              input,
-              r.models[id],
+              cwd: reads || undefined,
+              model: r.models[id],
+              effort: r.efforts?.[id],
+              last: r.through,
+              since: (through) => {
+                const news = newSince(s, r, through, r.through + Number(r.review), id, 60000)
+                return news == null ? null : again + news + question + tools.hint
+              },
+              fresh: input,
+              stamp: hash(JSON.stringify([roster, r.topic, personaInfo(a), r.contextLimit, r.compaction?.at])),
+              // The history limit bounds what one fresh prompt repeats. An open
+              // session repeats nothing, so it only bounds what was added since.
+              most: limits(s, r).limit,
               signal,
-              (text) => meter.delta(text),
-              false,
-              r.efforts?.[id],
-              { ...codeOptions(id), meter, sandbox: 'read-only', ...(reads ? { cwd: reads } : {}) },
-            )
-          ).trim()
+              meter,
+              delta,
+              onStart(resumed, prompt) {
+                resumedSession = resumed
+                meter.prompt(prompt)
+              },
+            })
+          } else {
+            meter.prompt(input)
+            response = await ask(provider, input, r.models[id], signal, delta, false, r.efforts?.[id], {
+              ...codeOptions(id),
+              meter,
+              sandbox: 'read-only',
+              ...(reads ? { cwd: reads } : {}),
+            })
+          }
+          response = response.trim()
           check(response && !response.includes('\0'), '未收到可用的文本回复')
         } catch (e) {
           issue = failure(e, r, id, signal)
@@ -1177,14 +1236,16 @@ export function engine(
           provider: a?.persona ? a.provider : id,
         })
         if (signal.aborted) return
-        s.tx(() => {
+        await saved(r.id, signal, () => {
           const now = s.room(r.id)
           if (now.turn !== r.turn || !now.responding?.includes(id) || now.state !== 'open') return
           now.responding = now.responding.filter((x) => x !== id)
           now.active = now.responding[0] || null
           if (issue) now.groupIssues[id] = issue
           else {
-            const usage = { ...observed, history: past.stats }
+            const { total } = past.stats
+            const history = resumedSession ? { total, included: total, partial: false, session: true } : past.stats
+            const usage = { ...observed, history }
             const m = s.post(now, id, response.slice(0, 60000))
             s.set('detail:' + m.seq, {
               round: r.round,
@@ -1217,8 +1278,60 @@ export function engine(
       }),
     )
   }
+  // Whatever goes wrong while answering stays inside its conversation: it is
+  // paused with a reason, and the other conversations keep running.
   async function pump(id) {
-    if (running.has(id)) return
+    if (running.has(id) || stalled.has(id)) return
+    try {
+      await drive(id)
+    } catch (err) {
+      stall(id, err)
+    }
+  }
+  function stall(id, err) {
+    const issue = storageIssue(err)
+    if (!issue) noteCrash(s, err, false)
+    const message = (issue || '这条对话处理时出错，已暂停') + '。处理好后点「重试」'
+    trouble.set(id, message)
+    stalled.add(id)
+    let wait = 1000
+    const settle = () => {
+      try {
+        s.tx(() => {
+          const r = s.db.prepare('SELECT 1 FROM records WHERE k=?').get('room:' + id) && s.room(id)
+          if (!r || r.state === 'closed' || !(r.active || r.queue.length || r.responding?.length)) return
+          interrupt(r, 'error')
+          if (!r.group) r.error = message
+          s.save(r)
+        })
+        stalled.delete(id)
+        trouble.delete(id)
+      } catch {
+        wait = Math.min(wait * 2, 30000)
+        setTimeout(settle, wait).unref()
+      }
+    }
+    settle()
+  }
+  // Put a conversation whose answer was cut off into a state the user can
+  // continue from. Nothing is sent again by itself.
+  function interrupt(r, reason) {
+    if (r.group) {
+      r.queue = []
+      r.responding = []
+      r.active = null
+      r.interrupted = true
+      delete r.phase
+      delete r.lead
+      haltWork(r, 'stopped')
+      return
+    }
+    if (r.active) r.queue.unshift(r.active)
+    r.active = null
+    r.state = 'paused'
+    r.reason = reason
+  }
+  async function drive(id) {
     const ctrl = new AbortController()
     running.set(id, ctrl)
     let answered = false
@@ -1272,19 +1385,14 @@ export function engine(
             activity(r, r.active, meter)
           },
         })
-        let reply, error, changesPromise
+        let reply, error, cwd, mark
+        const linked =
+          r.project && ['workspace-write', 'danger-full-access'].includes(r.requestAccess) && project(r.project)
         try {
-          if (
-            r.project &&
-            ['workspace-write', 'danger-full-access'].includes(r.requestAccess) &&
-            project(r.project)?.path
-          ) {
-            const linked = project(r.project)
-            // Inspect the worktree in parallel so a completed reply is posted
-            // immediately. The summary is attached to that reply afterward.
-            changesPromise = verifyProject(s, linked)
-              .then((cwd) => inspectChanges(cwd))
-              .catch(() => null)
+          if (linked?.path) {
+            cwd = await verifyProject(s, linked)
+            mark = await undo.begin(cwd)
+            ctrl.signal.throwIfAborted()
           }
           reply = (await speak(r, r.active, ctrl.signal, meter)).trim()
           check(reply, '成员没有返回文本')
@@ -1299,9 +1407,26 @@ export function engine(
           provider: a?.persona ? a.provider : r.active,
           channel: a?.desktop ? 'desktop' : 'direct',
         })
-        if (ctrl.signal.aborted) break
+        // The reply is shown at once. What the turn changed is attached after it.
+        const settle = async (seq) => {
+          if (!cwd) return
+          const turn = mark && (await undo.finish(mark, id, { member: r.active, seq }))
+          const changes = seq && (await inspectChanges(cwd).catch(() => null))
+          if (seq && (turn || changes))
+            await saved(id, ctrl.signal, () =>
+              s.set('detail:' + seq, {
+                ...s.get('detail:' + seq),
+                ...(turn ? { undo: turn.id } : {}),
+                ...(changes ? { changes: { ...changes, at: Date.now() } } : {}),
+              }),
+            ).catch(() => {})
+        }
+        if (ctrl.signal.aborted) {
+          await settle()
+          break
+        }
         let postedSeq
-        s.tx(() => {
+        await saved(id, ctrl.signal, () => {
           const now = s.room(id)
           if (now.state === 'closed' || now.turn !== r.turn || !now.active) return
           now.active = null
@@ -1333,6 +1458,7 @@ export function engine(
             const same = s.recent(id, 40).find((m) => m.author === r.active)?.body === reply
             if (r.kind === 'chat' || (!same && reply !== '[PASS]')) {
               const posted = s.post(now, r.active, reply.slice(0, 60000))
+              if (s.get('undone:' + id)) s.set('undone:' + id, null)
               postedSeq = posted.seq
               sessions?.commit(id, posted.seq)
               const hasActivity = saveActivity(posted.seq, meter)
@@ -1358,30 +1484,17 @@ export function engine(
           }
           s.save(now)
         })
-        if (changesPromise && postedSeq) {
-          void changesPromise.then((changes) => {
-            if (!changes) return
-            try {
-              s.set('detail:' + postedSeq, {
-                ...(s.get('detail:' + postedSeq) || {}),
-                changes: { ...changes, at: Date.now() },
-              })
-            } catch {
-              // The room may have been closed while the background inspection
-              // finished. The completed reply is already safely stored.
-            }
-          })
-        }
+        await settle(postedSeq)
       }
     } finally {
       running.delete(id)
       activities.delete(id)
       meters.delete(id)
       partials.delete(id)
-      const r = s.room(id)
-      if (r.state === 'open' && r.queue.length && !r.active) queueMicrotask(() => pump(id))
-      else if (answered && !ctrl.signal.aborted) notice(r, 'settled')
     }
+    const r = s.room(id)
+    if (r.state === 'open' && r.queue.length && !r.active) queueMicrotask(() => pump(id))
+    else if (answered && !ctrl.signal.aborted) notice(r, 'settled')
   }
   async function summarize(id) {
     const r = s.room(id)
@@ -1611,21 +1724,7 @@ export function engine(
           s.save(r)
         }
         if (r.active || (r.queue.length && r.state === 'open')) {
-          if (r.group) {
-            r.queue = []
-            r.responding = []
-            r.active = null
-            r.interrupted = true
-            delete r.phase
-            delete r.lead
-            haltWork(r, 'stopped')
-            s.save(r)
-            continue
-          }
-          if (r.active) r.queue.unshift(r.active)
-          r.active = null
-          r.state = 'paused'
-          r.reason = 'restart'
+          interrupt(r, 'restart')
           s.save(r)
         }
         if (r.summarizing) {
@@ -1643,6 +1742,8 @@ export function engine(
     partials,
     meters,
     activities,
+    trouble,
+    undo,
     project,
     select,
     reasoning,

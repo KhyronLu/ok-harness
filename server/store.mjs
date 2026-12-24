@@ -13,6 +13,15 @@ export const uid = randomUUID,
 export function check(ok, message = '请求无效', status = 400) {
   if (!ok) throw Object.assign(new Error(message), { status })
 }
+// SQLite could not save: 8 read-only, 10 I/O error, 13 disk full, 14 cannot open,
+// 5 and 6 locked, 11 and 26 damaged. Returns what to tell the user.
+export function storageIssue(err) {
+  if (err?.code !== 'ERR_SQLITE_ERROR') return ''
+  const code = err.errcode & 255
+  if (code === 13) return '磁盘空间不足，内容暂时存不下。请先腾出空间'
+  if ([11, 26].includes(code)) return '本机数据文件可能已损坏，请先备份「OK Harness」数据目录'
+  return [5, 6, 8, 10, 14].includes(code) ? '本机数据暂时写不进去，请检查磁盘' : ''
+}
 export function line(v, max = 200) {
   check(
     typeof v === 'string' && v.trim() && v.length <= max && !v.includes('\0'),
@@ -46,7 +55,10 @@ export function database(folder = home) {
       db.exec('COMMIT')
       return v
     } catch (e) {
-      db.exec('ROLLBACK')
+      // SQLite has already rolled back after some errors, such as a full disk.
+      try {
+        db.exec('ROLLBACK')
+      } catch {}
       throw e
     }
   }
