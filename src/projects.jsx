@@ -70,7 +70,7 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
             let cursor = null
             const seen = new Set()
             do {
-              const page = await api('projectThreads', { project: project.id, cursor, archived: hidden })
+              const page = await api('projectThreads', { project: project.id, cursor, archived: hidden, removed: hidden })
               if (sequence.current !== seq) return
               page.items.forEach((t) => rows.set(t.source + t.id, t))
               for (const name of page.unavailable || []) unavailable.add(name)
@@ -134,7 +134,8 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
       (r) =>
         !r.origin?.detached && r.origin?.source === t.source && r.origin?.id === t.id,
     )
-  const merged = [...local.map((r) => ({ ...r, title: r.topic })), ...history.items.filter((t) => !find(t))]
+  const shownHere = local.filter((r) => !r.archived || archived || searching || r.id === id)
+  const merged = [...shownHere.map((r) => ({ ...r, title: r.topic })), ...history.items.filter((t) => !find(t))]
     .sort((a, b) => Number(!!b.pin) - Number(!!a.pin) || b.updated - a.updated)
     .filter((t) => t.title.toLowerCase().includes(query.trim().toLowerCase()))
   const counts = Object.entries(sources)
@@ -203,7 +204,7 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
           )}
           {matches.slice(0, showCount).map((t) => {
             const type = t.source || t.origin?.source
-            const from = t.origin?.detached ? '独立' :
+            const from = t.removed ? '已删除' : t.origin?.detached && !t.archived ? '独立' :
               t.archived || t.origin?.archived
                 ? '已归档'
                 : type === 'claude' && (t.client || t.origin?.client) === 'cli'

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Pause, Play, RefreshCw } from 'lucide-react'
+import { Pause, Play, RefreshCw, TriangleAlert } from 'lucide-react'
 import { api, Button } from './common'
 
 // This loop only reads the selected original. Normal state polling owns all
@@ -243,7 +243,7 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
 }
 
 // Keyed by the opaque, single-use server handle so input cannot leak to the next prompt.
-export function CodexApproval({ prompt, id, act }) {
+export function Approval({ prompt, id, act, op = 'codexApproval', who = 'Codex' }) {
   const [busy, setBusy] = useState(false)
   const [values, setValues] = useState({})
   const fields = prompt.fields || []
@@ -252,21 +252,24 @@ export function CodexApproval({ prompt, id, act }) {
     if (busy) return
     setBusy(true)
     try {
-      await act('codexApproval', { id, key: prompt.key, turn: prompt.turnId, allow, values })
+      await act(op, { id, key: prompt.key, turn: prompt.turnId, allow, values })
     } finally {
       setBusy(false)
     }
   }
   return (
-    <section className="codex-approval" aria-label="Codex 审批">
-      <strong role="status">{prompt.title}</strong>
+    <section className="codex-approval" aria-label={who + ' 审批'}>
+      <strong role="status">{who === 'Codex' ? '' : who + ' · '}{prompt.title}</strong>
       <small dir="ltr">{prompt.directory}</small>
       <div className="approval-body">
         {prompt.reason && <p>{prompt.reason}</p>}
+        {prompt.warning && (
+          <div className="approval-warning"><TriangleAlert size={16} />{prompt.warning}</div>
+        )}
         {prompt.detail && <pre dir="ltr">{prompt.detail}</pre>}
         {prompt.files?.map((file, index) => (
           <div className="approval-file" key={index} dir="ltr">
-            <b>{{ add: '新增', update: '修改', delete: '删除' }[file.action]} {file.path}</b>
+            <b>{file.whole ? '整份覆盖' : { add: '新增', update: '修改', delete: '删除' }[file.action]} {file.path}</b>
             {file.target && <div>移动到 {file.target}</div>}
             <pre>{file.diff.split('\n').map((line, n) => (
               <span key={n} className={line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : ''}>{line}{'\n'}</span>

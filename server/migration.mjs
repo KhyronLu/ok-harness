@@ -2,7 +2,7 @@
 // message rows. The dated SQLite snapshot includes committed WAL pages.
 import { join, isAbsolute } from 'node:path'
 import { chmodSync } from 'node:fs'
-import { identity, localRecord } from './projects.mjs'
+import { identity, localRecord, sameFolder } from './projects.mjs'
 import { samePath } from './windows.mjs'
 import { check, uid } from './store.mjs'
 
@@ -42,10 +42,13 @@ export async function migrate(s) {
     const old = registered.get(p.id)
     p.name = old?.linked.name || linked.name || p.name
     if (old) {
-      const matches = old.identity && old.identity.every((v, i) => v === record.identity?.[i])
+      const both = [old.identity, record.identity]
+      const matches =
+        both.every((saved) => sameFolder(s, saved, current)) ||
+        (both[0] && both[1] && both[0].slice(0, 3).every((v, i) => v === both[1][i]))
       record.identity = matches ? old.identity : null
     }
-    if (!current || !record.identity || current.some((v, i) => v !== record.identity[i])) p.offline = true
+    if (!sameFolder(s, record.identity, current)) p.offline = true
     ids.set(linked.id, p.id)
     registered.set(p.id, record)
   }

@@ -182,10 +182,15 @@ test('redo, stop, failed resume and directory substitution retain the isolated w
     for (let i = 0; i < 500 && calls.length < count; i++) await delay(10)
     assert.equal(calls.length, count, JSON.stringify(work()))
   }
+  // The project was added before the Mac was restarted: its disk has another number now.
+  const [row] = s.list('registered:')
+  s.set('registered:' + row.linked.id, { ...row, identity: row.identity.with(1, '1') })
   await call('teamRun', await plan())
   await started(1)
   const tree = pendingTree(s, id)
   await resolve('discard', 409)
+  // Another restart while the work is still waiting to be handled.
+  s.set('team-tree:' + id, { ...tree, identity: tree.identity.with(1, '1') })
   await call('teamTask', { id, task: work().tasks[0].id, op: 'redo' })
   await started(2)
   await call('stop', { id })

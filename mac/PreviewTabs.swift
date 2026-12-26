@@ -138,7 +138,7 @@ final class PreviewTabs: NSObject, WKScriptMessageHandler, WKNavigationDelegate,
         let type: UTType
         if let text = body["text"] as? String {
             data = Data(text.utf8)
-            type = .plainText
+            type = UTType(filenameExtension: (name as NSString).pathExtension, conformingTo: .plainText) ?? .plainText
         } else if let encoded = body["data"] as? String, let bytes = Data(base64Encoded: encoded),
                   let src = CGImageSourceCreateWithData(bytes as CFData, nil),
                   let uti = CGImageSourceGetType(src) as? String, let imageType = UTType(uti),

@@ -6,7 +6,7 @@ import { desktopCodexIndex, desktopIndexAvailable } from './codex-desktop.mjs'
 import { codexIndex } from './codex-history.mjs'
 import { desktopIndex } from './desktop-history.mjs'
 import { agentIndex } from './agent-history.mjs'
-import { identity, localRecord, verifyProject } from './projects.mjs'
+import { identity, localRecord, sameFolder, verifyProject } from './projects.mjs'
 import { check, uid } from './store.mjs'
 
 // Discovery is user-initiated. Do not walk project files or create any
@@ -50,7 +50,6 @@ function eligible(path) {
   return !excluded.some((root) => samePath(path, root) || pathKey(path).startsWith(pathKey(root) + sep))
 }
 
-const same = (a, b) => a.every((v, i) => v === b?.[i])
 // Keep paths, source session keys and directory identities bound to this
 // local browser's preview. The apply request can only select opaque keys.
 export function projectDiscovery(s, inventory, scan = historyIndex, allowed = eligible, keep = (rows) => rows) {
@@ -81,7 +80,7 @@ export function projectDiscovery(s, inventory, scan = historyIndex, allowed = el
       const path = stamp[0]
       const record = localRecord(path, stamp)
       const previous = s.get('registered:' + record.linked.id)
-      if (previous && (previous.linked.offline || !same(stamp, previous.identity))) {
+      if (previous && (previous.linked.offline || !sameFolder(s, previous.identity, stamp))) {
         skipped++
         continue
       }
@@ -127,7 +126,7 @@ export function projectDiscovery(s, inventory, scan = historyIndex, allowed = el
       const { path } = record.linked
       const current = existing(path)
       try {
-        check(same(record.identity, await identity(path)))
+        check(sameFolder(s, record.identity, await identity(path)))
         if (current) await verifyProject(s, current)
         else {
           check(!s.get('registered:' + record.linked.id))

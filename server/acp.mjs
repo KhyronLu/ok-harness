@@ -6,6 +6,7 @@ import { cliGenerations } from './powertools.mjs'
 import { check } from './store.mjs'
 import { cleanEnv, command } from './runtime.mjs'
 import { tail } from './failures.mjs'
+import { describeCall, inProject, kindOf } from './permissions.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -20,11 +21,18 @@ export const thoughtOption = (options) =>
 
 // One Agent Client Protocol process with one session. `resume` reopens a
 // session this app created earlier; everything else starts an empty one.
-export async function openAcp(id, { cwd, resume, mode: expectedMode, signal } = {}) {
+// With `sandbox: 'ask'` the member may ask to write or run something, and a
+// turn's `approve` answers. In every other session such requests are refused.
+export async function openAcp(id, { cwd, resume, mode: expectedMode, sandbox, signal, launch = command } = {}) {
   signal?.throwIfAborted()
-  const p = spawn(...command(id, args[id]), {
+  const asks = sandbox === 'ask'
+  const env = cleanEnv(id)
+  // Left alone, this CLI writes inside the project without asking. Read-only
+  // makes it ask for each write, and a session keeps what it was opened with.
+  if (id === 'dsh') env.DSH_PERMISSION_MODE = 'read-only'
+  const p = spawn(...launch(id, args[id]), {
     cwd,
-    env: cleanEnv(id),
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   })
@@ -71,15 +79,27 @@ export async function openAcp(id, { cwd, resume, mode: expectedMode, signal } = 
   const conn = new ClientSideConnection(
     () => ({
       requestPermission: async ({ toolCall, options }) => {
-        if (turn) {
-          turn.refused++
-          turn.active()
-          turn.meter?.tools?.denied(toolCall)
+        const asked = turn
+        const pick = (kind) => {
+          const option = options?.find((x) => x.kind === kind)
+          return { outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' } }
         }
-        const reject = options?.find((x) => x.kind === 'reject_once')
-        return {
-          outcome: reject ? { outcome: 'selected', optionId: reject.optionId } : { outcome: 'cancelled' },
+        if (!asked) return pick('reject_once')
+        asked.active()
+        if (asks && asked.approve && options?.some((x) => x.kind === 'allow_once')) {
+          const request = describeCall(cwd, { ...asked.calls.get(toolCall?.toolCallId), ...toolCall })
+          const decision = request.refused ? 'deny' : await asked.approve(request)
+          if (request.refused) asked.meter?.tools?.note('已自动拒绝一项操作：' + request.refused)
+          if (turn !== asked || decision === 'cancelled') return { outcome: { outcome: 'cancelled' } }
+          asked.active()
+          if (decision === 'allow') {
+            asked.allowed.add(toolCall.toolCallId)
+            return pick('allow_once')
+          }
         }
+        asked.refused++
+        asked.meter?.tools?.denied(toolCall)
+        return pick('reject_once')
       },
       sessionUpdate: async ({ update: u }) => {
         if (!turn) return
@@ -89,6 +109,19 @@ export async function openAcp(id, { cwd, resume, mode: expectedMode, signal } = 
           meter?.tools?.note(turn.response)
           turn.response = ''
           delta('')
+        }
+        if (['tool_call', 'tool_call_update'].includes(u.sessionUpdate) && u.toolCallId) {
+          const call = { ...turn.calls.get(u.toolCallId), ...u }
+          if (['completed', 'failed'].includes(u.status)) turn.calls.delete(u.toolCallId)
+          else turn.calls.set(u.toolCallId, call)
+          const path = call.rawInput?.file_path
+          if (
+            id === 'dsh' && u.status === 'completed' && kindOf(call) === 'edit' &&
+            !turn.allowed.has(u.toolCallId) && typeof path === 'string' && inProject(cwd, path)
+          ) {
+            turn.breach = path
+            void close()
+          }
         }
         meter?.tools?.acp(u)
         if (u.sessionUpdate === 'usage_update') meter?.report({ source: 'ACP', used: u.used, window: u.size })
@@ -116,11 +149,14 @@ export async function openAcp(id, { cwd, resume, mode: expectedMode, signal } = 
       : await wait(conn.newSession({ cwd, mcpServers: [] }))
     const sessionId = resume || s.sessionId
     let config = s.configOptions
-    // Reopening a session can put it back in its default mode. The read-only
-    // mode is part of the permission model, so it is applied every time.
-    const mode = s.modes?.availableModes?.find((m) => /^(plan|read-only)$/i.test(m.id))?.id
-    check(!expectedMode || mode === expectedMode, '恢复的会话没有只读模式', 409)
-    if (mode) await wait(conn.setSessionMode({ sessionId, modeId: mode }))
+    // Reopening a session can put it back in its default mode. The mode is
+    // part of the permission model, so it is applied every time.
+    const wanted = asks ? /^default$/i : /^(plan|read-only)$/i
+    const native = s.modes?.availableModes?.find((m) => wanted.test(m.id))?.id
+    const mode = native || (id === 'dsh' ? env.DSH_PERMISSION_MODE : undefined)
+    check(!asks || mode, '当前版本的客户端不支持逐项审批，请更新后重试', 409)
+    check(!resume || mode === expectedMode, '恢复的会话权限不一致', 409)
+    if (native) await wait(conn.setSessionMode({ sessionId, modeId: native }))
     signal?.throwIfAborted()
     let baseEffort = thoughtOption(config)?.currentValue
     const set = async (configId, value) =>
@@ -144,15 +180,21 @@ export async function openAcp(id, { cwd, resume, mode: expectedMode, signal } = 
         check(thoughtOption(config)?.currentValue === wanted, '推理强度未生效，请重新选择')
       }
     }
-    async function prompt({ text, images = [], model, effort, delta = () => {}, meter, active = () => {}, once = false }) {
+    async function prompt({
+      text, images = [], model, effort, delta = () => {}, meter, active = () => {}, approve, once = false,
+    }) {
       check(!turn, '上一轮仍在进行', 409)
       check(!images.length || capabilities.promptCapabilities?.image, '该 Agent 未启用图片能力，未发送消息')
       await tune(model, effort)
       meter?.start(model)
-      const current = (turn = { response: '', refused: 0, delta, meter, active })
+      const current = (turn = {
+        response: '', refused: 0, delta, meter, active, approve, calls: new Map(), allowed: new Set(),
+      })
       const spent = {}
       const send = async (content) => {
         const { usage, stopReason } = await wait(conn.prompt({ sessionId, prompt: content }))
+        // The answer can arrive before the process is stopped.
+        if (current.breach) throw Error('breach')
         if (usage) {
           const add = (key, n) => Number.isSafeInteger(n) && (spent[key] = (spent[key] || 0) + n)
           // Some agents count cached input apart. Everywhere else in the app,
@@ -172,21 +214,30 @@ export async function openAcp(id, { cwd, resume, mode: expectedMode, signal } = 
           { type: 'text', text },
           ...images.map((f) => ({ type: 'image', data: f.data, mimeType: f.type })),
         ])
-        // Every permission request is refused. An agent that stops silently after
-        // a refused command gets one more turn to finish with its read tools.
+        // An agent that stops silently after a refused command gets one more
+        // turn to finish with its read tools, or to say what is missing.
         if (stop !== 'cancelled' && !current.response.trim() && current.refused)
           await send([
             {
               type: 'text',
-              text: '刚才的操作需要额外权限，已被拒绝：本轮不能运行命令或写入。请改用读取文件的工具继续，或根据已读到的内容直接回答，并说明哪些地方未能核实。',
+              text: asks
+                ? '刚才的操作没有得到用户允许。不要重试，也不要换别的办法绕开。请说明已经完成了什么、还缺哪一步。'
+                : '刚才的操作需要额外权限，已被拒绝：本轮不能运行命令或写入。请改用读取文件的工具继续，或根据已读到的内容直接回答，并说明哪些地方未能核实。',
             },
           ])
         // The CLI's own records lag behind while its process stays open, so they
         // describe this turn only when the session has no other.
         if (once && id === 'antigravity' && meter?.generations) meter.generations(await cliGenerations(sessionId))
         if (!current.response.trim() && meter?.tools?.read().tools?.some((t) => t.state === 'denied'))
-          check(false, '本轮工具需要额外权限，已拒绝。可附上所需文件或给出项目内相对路径。', 403)
+          check(
+            false,
+            asks ? '有操作没有得到允许，成员没有再回复。' : '本轮工具需要额外权限，已拒绝。可附上所需文件或给出项目内相对路径。',
+            403,
+          )
         return current.response.trim()
+      } catch (err) {
+        check(!current.breach, '成员没有等待允许就改了 ' + current.breach + '，已停止。请检查这个文件。', 403)
+        throw err
       } finally {
         turn = null
       }

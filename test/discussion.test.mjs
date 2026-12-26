@@ -1129,3 +1129,178 @@ test('a refreshed catalog cannot redirect the next writing task to a different p
   assert.equal(s.room(id).work.state, 'failed')
   assert.match(s.room(id).work.tasks[1].error, /项目目录已变化/)
 })
+
+const waitUntil = async (test) => {
+  for (let i = 0; i < 300 && !test(); i++) await delay(10)
+  assert(test())
+}
+// Every call waits until the test answers, fails or aborts it.
+function gated(t, inspect) {
+  const calls = []
+  const f = setup(t, (id, input, _m, signal, _d, _l, _e, options) => {
+    const call = { id, input, sandbox: options.sandbox, task: input.match(/你的任务：(.+)/)?.[1] || '' }
+    calls.push(call)
+    return new Promise((ok, no) => {
+      Object.assign(call, { ok: () => ok('Report ' + call.task), no })
+      signal.addEventListener('abort', () => {
+        call.aborted = true
+        no(new Error('aborted'))
+      })
+    })
+  }, inspect)
+  f.inv.projects = [{ id: 'p', path: f.root, name: 'demo' }]
+  registerFixtures(f.s, f.inv.projects)
+  const members = ['codex', 'antigravity', 'dsh', 'workbuddy']
+  const { id } = f.e.action('create', { kind: 'meeting', group: true, members, project: 'p' })
+  const states = () => f.s.room(id).work.tasks.map((x) => x.state)
+  // Calls that start together may arrive in any order.
+  const call = (title) => calls.findLast((c) => c.task === title)
+  return { ...f, id, calls, states, call }
+}
+const together = (title, target) => ({ ...teamTask(title, target), together: true })
+
+test('read-only tasks marked to run together start at once, and a writing task waits and runs alone', async (t) => {
+  const f = gated(t, async () => ({ git: true, count: 0, files: [], stat: '' }))
+  const { id, e, s, calls, states, call } = f
+  const tasks = [
+    teamTask('A', 'antigravity'), together('B', 'dsh'), together('C', 'codex'), together('D', 'dsh'),
+    together('E', 'antigravity'), teamTask('F', 'workbuddy'),
+  ]
+  e.action('teamRun', { id, tasks, access: 'workspace-write', confirmWrite: true, verify: false }, localTeam)
+  await waitUntil(() => calls.length === 2)
+  // Codex may write here, so it neither joins the others nor lets later ones pass it.
+  assert.deepEqual(calls.map((c) => c.task).sort(), ['A', 'B'])
+  assert.deepEqual(states(), ['running', 'running', 'queued', 'queued', 'queued', 'queued'])
+  assert.deepEqual(s.room(id).responding, ['antigravity', 'dsh'])
+  call('B').ok()
+  await waitUntil(() => states()[1] === 'done')
+  assert.equal(calls.length, 2)
+  assert.equal(s.room(id).active, 'antigravity')
+  call('A').ok()
+  await waitUntil(() => calls.length === 3)
+  assert.deepEqual([calls[2].task, calls[2].sandbox], ['C', 'workspace-write'])
+  assert.match(calls[2].input, /Report A[\s\S]*Report B/)
+  calls[2].ok()
+  await waitUntil(() => calls.length === 5)
+  assert.deepEqual(calls.slice(3).map((c) => [c.task, c.sandbox]).sort(), [['D', 'read-only'], ['E', 'read-only']])
+  calls[3].ok()
+  calls[4].ok()
+  await waitUntil(() => calls.length === 6)
+  assert.equal(calls[5].task, 'F')
+  calls[5].ok()
+  await done(e)
+  assert.equal(s.room(id).work.state, 'done')
+  assert.equal(s.read(id).length, 6)
+})
+
+test('one member never runs two tasks at once, and without the mark tasks stay in order', async (t) => {
+  const { id, e, calls } = gated(t)
+  e.action('teamRun', { id, tasks: [together('A', 'dsh'), together('B', 'dsh'), teamTask('C', 'codex')], verify: false }, localTeam)
+  for (const [n, title] of ['A', 'B', 'C'].entries()) {
+    await waitUntil(() => calls.length === n + 1)
+    await delay(20)
+    assert.equal(calls.length, n + 1)
+    assert.equal(calls[n].task, title)
+    calls[n].ok()
+  }
+  await done(e)
+})
+
+test('skipping or redoing one of several running tasks leaves the others running', async (t) => {
+  const { id, e, s, calls, states, call } = gated(t)
+  e.action('teamRun', { id, tasks: [teamTask('A', 'antigravity'), together('B', 'dsh'), together('C', 'codex'), teamTask('D', 'codex')], verify: false }, localTeam)
+  await waitUntil(() => calls.length === 3)
+  const [a, b] = s.room(id).work.tasks
+  e.action('teamTask', { id, task: b.id, op: 'skip' }, localTeam)
+  await waitUntil(() => call('B').aborted)
+  assert.deepEqual(states(), ['running', 'skipped', 'running', 'queued'])
+  assert(!call('A').aborted && !call('C').aborted)
+  e.action('post', { id, body: 'Use tabs' }, localTeam)
+  e.action('teamTask', { id, task: a.id, op: 'redo' }, localTeam)
+  await waitUntil(() => calls.length === 4)
+  assert.equal(calls[3].task, 'A')
+  assert.match(calls[3].input, /<用户补充>\nUse tabs/)
+  assert(!call('C').aborted)
+  call('C').ok()
+  calls[3].ok()
+  await waitUntil(() => calls.length === 5)
+  assert.equal(calls[4].task, 'D')
+  calls[4].ok()
+  await done(e)
+  assert.deepEqual(states(), ['done', 'skipped', 'done', 'done'])
+})
+
+test('a failed task lets the ones beside it finish, then ends the run and can be continued', async (t) => {
+  const { id, e, s, calls, states, call } = gated(t)
+  e.action('teamRun', { id, tasks: [teamTask('A', 'antigravity'), together('B', 'dsh'), teamTask('C', 'codex')] }, localTeam)
+  await waitUntil(() => calls.length === 2)
+  call('A').no(new Error('quota exceeded'))
+  await waitUntil(() => states()[0] === 'failed')
+  assert.deepEqual(states(), ['failed', 'running', 'queued'])
+  assert.equal(s.room(id).work.state, 'running')
+  call('B').ok()
+  await done(e)
+  assert.deepEqual(states(), ['failed', 'done', 'skipped'])
+  assert.equal(s.room(id).work.state, 'failed')
+  assert.equal(calls.length, 2)
+  // Continuing keeps the report that was finished beside the failure.
+  e.action('teamRun', { id, tasks: [teamTask('A', 'codex')], resume: s.room(id).work.id, verify: false }, localTeam)
+  await waitUntil(() => calls.length === 3)
+  assert.match(calls[2].input, /Report B/)
+  // Stop ends every running call.
+  e.action('stop', { id }, localTeam)
+  await done(e)
+  assert(calls[2].aborted)
+})
+
+test('after a failed reply another member answers the same question, without inherited write access', async (t) => {
+  const calls = []
+  const { s, e, root, inv } = setup(t, async (id, input, _m, _s, _d, _l, _e, options) => {
+    calls.push({ id, input, sandbox: options.sandbox })
+    if (id === 'codex' && calls.length > 1) throw new Error('usage limit reached')
+    return 'answer from ' + id
+  })
+  inv.projects = [{ id: 'p', path: root, name: 'demo' }]
+  registerFixtures(s, inv.projects)
+  const { id } = e.action('create', { kind: 'chat', members: ['codex'], topic: 'T', project: 'p', body: 'first' }, localTeam)
+  await done(e)
+  e.action('post', { id, body: 'fix the parser', access: 'workspace-write' }, localTeam)
+  await done(e)
+  let r = s.room(id)
+  assert.deepEqual([r.state, r.errorKind], ['paused', 'limit'])
+  const hand = { id, member: 'antigravity', from: 'codex', resend: true }
+  assert.throws(() => e.action('handoff', hand), /本机/)
+  assert.throws(() => e.action('handoff', { ...hand, member: 'codex' }, localTeam), /直连/)
+  e.action('handoff', hand, localTeam)
+  await done(e)
+  r = s.room(id)
+  assert.deepEqual([r.state, r.error, r.errorKind, r.handoff, r.requestAccess], ['open', null, undefined, undefined, undefined])
+  assert.deepEqual(r.members, ['antigravity'])
+  assert.deepEqual(s.read(id).map((m) => [m.author, m.body]), [
+    ['me', 'first'], ['codex', 'answer from codex'], ['me', 'fix the parser'], ['antigravity', 'answer from antigravity'],
+  ])
+  assert.equal(calls.at(-1).sandbox, 'read-only')
+  assert.match(calls.at(-1).input, /first[\s\S]*fix the parser/)
+  assert.throws(() => e.action('handoff', { ...hand, member: 'codex', from: 'antigravity' }, localTeam), /等待重新回答/)
+})
+
+test('a conversation can be branched only here, and writing in an archived one brings it back', async (t) => {
+  const { s, e } = setup(t)
+  const { id } = e.action('create', { kind: 'chat', members: ['codex'], topic: 'T', body: 'one' })
+  await done(e)
+  const [q, a] = s.read(id)
+  assert.throws(() => e.action('branch', { id, seq: a.seq }), /本机/)
+  const copy = e.action('branch', { id, seq: a.seq, key: 'b1' }, localTeam)
+  // The same request sent twice makes one branch.
+  assert.equal(e.action('branch', { id, seq: a.seq, key: 'b1' }, localTeam).id, copy.id)
+  assert.equal(s.rooms().length, 2)
+  e.action('post', { id: copy.id, body: 'another way' }, localTeam)
+  await done(e)
+  assert.equal(s.read(copy.id).length, 4)
+  assert.equal(s.read(id).length, 2)
+  assert.equal(e.action('branch', { id, seq: q.seq }, localTeam).draft, 'one')
+  s.set('room:' + id, { ...s.room(id), archived: 1 })
+  e.action('post', { id, body: 'again' }, localTeam)
+  assert.equal(s.room(id).archived, undefined)
+  await done(e)
+})

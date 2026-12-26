@@ -15,9 +15,11 @@ import { check, external, hash, line, closeRoom, storageIssue, uid } from './sto
 import { notify } from './relay.mjs'
 import { createTree, pendingTree, verifyTree, treeChanges } from './worktrees.mjs'
 import { worktreeChanges } from './branches.mjs'
-import { noteCrash, recordFailure } from './failures.mjs'
+import { explain, noteCrash, recordFailure } from './failures.mjs'
 import { askVerdict, readVerdict } from './verdict.mjs'
 import { turnUndo } from './undo.mjs'
+import { permissionQueue } from './permissions.mjs'
+import { branchRoom } from './branch.mjs'
 import { reviewDiff, reviewLabel, reviewPrompt } from './review.mjs'
 
 const verifyLabel = '验收结论'
@@ -43,6 +45,16 @@ export function engine(
     // Conversations that could not be saved, and what to tell the user.
     trouble = new Map(),
     stalled = new Set()
+  let approvalChanges = 0
+  const approvals = permissionQueue((id, first) => {
+    approvalChanges++
+    if (first) notice(s.room(id), 'approval')
+  })
+  // Members that report each write and command before doing it.
+  const canAsk = (id) => {
+    const a = agent(id)
+    return !!a && !a.persona && ['antigravity', 'dsh'].includes(a.provider || id)
+  }
   function activity(r, member, meter) {
     const timeline = meter.tools.timeline()
     if (!timeline) return
@@ -222,6 +234,16 @@ export function engine(
       '请选择可用的直连 Agent',
     )
     check(local, '请在本机切换接续成员', 403)
+    // A failed reply left its question unanswered. The new member answers it.
+    const again = a.resend === true
+    const unanswered = again ? s.recent(r.id, 80).filter((m) => m.author === 'me' && m.seq > (r.delivered || 0)) : []
+    if (again) {
+      check(r.state === 'paused' && r.reason === 'error' && !r.active && unanswered.length, '没有等待重新回答的问题，请刷新', 409)
+      const images = unanswered.some((m) => m.files?.some((f) => f.type.startsWith('image/')))
+      check(!images || ['codex', 'antigravity'].includes(to), '这条消息带图片，请换成 Codex 或 Antigravity')
+      Object.assign(r, { state: 'open', reason: null, error: null, queue: [], next: null })
+      delete r.errorKind
+    }
     check(
       r.state === 'open' &&
         !r.active &&
@@ -246,6 +268,16 @@ export function engine(
     delete r.requestAccess
     delete r.hasFiles
     if (r.handoff.from === to) delete r.handoff
+    if (!again) return
+    // Permission to write was given to the previous member, so it ends here.
+    if (r.project && unanswered.some((m) => m.files?.some((f) => f.type.startsWith('image/')))) {
+      r.requestAccess = to === 'codex' ? 'read-only' : 'sandbox'
+      r.hasFiles = true
+    }
+    if (r.origin) r.origin.detached = true
+    r.mixed = true
+    delete r.handoff
+    round(r)
   }
   function startDiscussion(r, a, targets) {
     if (!a.discuss) return
@@ -271,15 +303,26 @@ export function engine(
     r.work.state = state
     r.work.ended = Date.now()
   }
-  // After a task ends (done or skipped): the next queued task, then the
+  // The next task, with the ones after it that were marked to run alongside. A
+  // task that may write always runs alone, so nobody reads files while they
+  // change, and one member never does two things at once.
+  function nextTasks(r) {
+    const left = r.work.tasks.filter((t) => t.state === 'queued')
+    const writes = (t) => r.work.access === 'workspace-write' && writer(t.target)
+    const batch = left.slice(0, 1)
+    if (batch.length && !writes(batch[0]))
+      for (const t of left.slice(1)) {
+        if (!t.together || writes(t) || batch.some((b) => b.target === t.target)) break
+        batch.push(t)
+      }
+    return batch
+  }
+  // After a task ends (done or skipped): the next queued tasks, then the
   // verifier, then finished. Verification is pointless when nothing was done.
   function advanceWork(r, verifying) {
-    r.queue = []
-    const next = r.work.tasks.find((t) => t.state === 'queued')
-    if (next) {
-      r.queue = [next.target]
-      r.round++
-    } else if (
+    r.queue = nextTasks(r).map((t) => t.target)
+    if (r.queue.length) r.round++
+    else if (
       !verifying &&
       r.work.verify &&
       r.members.includes(r.work.lead) &&
@@ -294,8 +337,21 @@ export function engine(
       r.work.ended = Date.now()
     }
   }
-  // Skip a task, or abort the running one and run it again with the latest
-  // notes. Returns true when the current call must be aborted.
+  // One member of the current tasks is finished. The others keep going, also
+  // after a failure, because their work is already paid for.
+  function leaveWork(r, id, verifying) {
+    r.responding = (r.responding || []).filter((x) => x !== id)
+    r.active = r.responding[0] || null
+    if (r.active) return
+    if (r.work.tasks.some((t) => t.state === 'failed')) {
+      delete r.phase
+      haltWork(r, 'failed')
+    } else advanceWork(r, verifying)
+  }
+  // Skip a task, or abort a running one and run it again with the latest
+  // notes. Returns the call to abort. Other running tasks are not touched.
+  const jobs = new Map()
+  const jobOf = (r, task) => r.id + ':' + (task?.id || 'verify')
   function steerWork(r, a, local) {
     check(local, '请在本机调整团队执行', 403)
     check(r.group && r.work?.state === 'running', '团队没有在执行', 409)
@@ -306,20 +362,17 @@ export function engine(
     const current = !t || t.state === 'running'
     check(current || t.state === 'queued', '这项任务已结束', 409)
     check(a.op === 'skip' || current, '只能重做正在执行的任务')
-    if (t) {
-      t.state = a.op === 'skip' ? 'skipped' : 'queued'
-      if (a.op === 'skip') t.skipped = true
-    } else r.work.verifySkipped = true
-    if (!current) {
-      // The previous member may still be winding down after skip/redo.
-      // Recompute the pending dispatch, including verification or completion.
-      if (!r.active) advanceWork(r, false)
-      return false
+    // The task stays claimed, and its member starts over once the call ended.
+    if (a.op === 'redo') return jobs.get(jobOf(r, t))
+    if (t) Object.assign(t, { state: 'skipped', skipped: true })
+    else r.work.verifySkipped = true
+    if (current) {
+      leaveWork(r, t ? t.target : r.work.lead, verifying)
+      return jobs.get(jobOf(r, t))
     }
-    r.responding = []
-    r.active = null
-    advanceWork(r, verifying)
-    return true
+    // The previous member may still be winding down after skip/redo.
+    // Recompute the pending dispatch, including verification or completion.
+    if (!r.active) advanceWork(r, false)
   }
   function startWork(r, a, local) {
     check(r.group, '只有群聊可以按分工执行')
@@ -341,7 +394,10 @@ export function engine(
         t && r.members.includes(t.target) && groupMember(t.target),
         '请把每项任务分给群里可用的成员',
       )
-      return { id: uid(), title: line(t.title), spec: line(t.spec, 5000), target: t.target, state: 'queued' }
+      return {
+        id: uid(), title: line(t.title), spec: line(t.spec, 5000), target: t.target, state: 'queued',
+        ...(t.together === true && { together: true }),
+      }
     })
     const lead = r.members.includes(a.lead) ? a.lead : r.members[0]
     const previous = r.work
@@ -396,7 +452,7 @@ export function engine(
     delete r.interrupted
     delete r.plan
     r.round++
-    r.queue = [tasks[0].target]
+    r.queue = nextTasks(r).map((t) => t.target)
   }
   function completedReports(work) {
     const done = work.tasks
@@ -480,10 +536,43 @@ export function engine(
       tools.hint
     )
   }
-  async function work(r, signal) {
-    const id = r.responding[0]
+  // Where the current tasks run. Members starting together share the result, so
+  // an isolated worktree is created once.
+  async function workFolder(r) {
+    const workspace = project(r.project)
+    check(workspace?.path, '项目已离线，请刷新')
+    if (!r.work.isolated) return verifyProject(s, workspace)
+    check(projectKey(s, workspace) === r.work.projectKey, '项目目录已变化，请重新确认分工', 409)
+    const tree = pendingTree(s, r.id) || (await createTree(s, workspace, r))
+    return verifyTree(s, workspace, tree)
+  }
+  async function workAll(r, signal) {
+    const folder = workFolder(r)
+    folder.catch(() => {})
+    await Promise.all(
+      r.responding.map(async (id) => {
+        const task = r.phase === 'verify' ? null : r.work.tasks.find((t) => t.state === 'running' && t.target === id)
+        const key = jobOf(r, task)
+        let now = r, where = folder
+        do {
+          const job = new AbortController()
+          jobs.set(key, job)
+          try {
+            await work(now, id, task, AbortSignal.any([signal, job.signal]), where)
+          } finally {
+            jobs.delete(key)
+          }
+          if (signal.aborted || !job.signal.aborted) return
+          // Stopped to start over, unless it was skipped in the meantime.
+          now = s.room(r.id)
+          where = workFolder(now)
+          where.catch(() => {})
+        } while (now.turn === r.turn && now.responding?.includes(id) && now.work.tasks.some((t) => t.id === task?.id && t.state === 'running'))
+      }),
+    )
+  }
+  async function work(r, id, task, signal, folder) {
     const verifying = r.phase === 'verify'
-    const task = verifying ? null : r.work.tasks.find((t) => t.state === 'running')
     const a = agent(id)
     const provider = agent(a?.provider)?.provider || a?.provider || id
     const meter = turnMeter({ via: a?.name, model: r.models[id], onUpdate: () => activity(r, id, meter) })
@@ -497,13 +586,7 @@ export function engine(
           r.botProviders?.[id] === a.provider && r.models[id] === a.model,
           'Bot 的运行设置已变化，请核对后重新邀请',
         )
-      const workspace = project(r.project)
-      check(workspace?.path, '项目已离线，请刷新')
-      if (r.work.isolated) {
-        check(projectKey(s, workspace) === r.work.projectKey, '项目目录已变化，请重新确认分工', 409)
-        const tree = pendingTree(s, r.id) || (await createTree(s, workspace, r))
-        cwd = await verifyTree(s, workspace, tree)
-      } else cwd = await verifyProject(s, workspace)
+      cwd = await folder
       if (signal.aborted) return
       check(projectKey(s, project(r.project)) === r.work.projectKey, '项目目录已变化，请重新确认分工', 409)
       const tools = await readTools(provider, cwd, task ? task.title + ' ' + task.spec : r.topic)
@@ -554,8 +637,6 @@ export function engine(
     await saved(r.id, signal, () => {
       const now = s.room(r.id)
       if (now.turn !== r.turn || !now.responding?.includes(id) || now.state !== 'open' || !now.work) return
-      now.responding = []
-      now.active = null
       if (changes) now.work.changes = { ...changes, at: Date.now() }
       const t = task && now.work.tasks.find((t) => t.id === task.id)
       if (issue) {
@@ -564,8 +645,12 @@ export function engine(
           t.state = 'failed'
           t.error = issue
         }
-        delete now.phase
-        haltWork(now, 'failed')
+        if (verifying) {
+          now.responding = []
+          now.active = null
+          delete now.phase
+          haltWork(now, 'failed')
+        } else leaveWork(now, id, false)
       } else {
         const m = s.post(now, id, response.slice(0, 60000))
         const usage = { ...observed, access: write ? 'workspace-write' : 'read-only' }
@@ -587,13 +672,13 @@ export function engine(
           t.seq = m.seq
         }
         if (verifying) now.work.verdict = { state: readVerdict(response, verifyLabel), seq: m.seq }
-        advanceWork(now, verifying)
+        leaveWork(now, id, verifying)
       }
       s.save(now)
     })
   }
   function action(type, a, { local = false, files = [] } = {}) {
-    let abort = false
+    let abort
     const write = (r, body, mentions = []) => {
       check(r.members[0] !== 'claude-history', '这里只读取 Claude Desktop 历史，请先选择接续成员')
       if (r.kind === 'chat' && a.expectedMember != null)
@@ -601,6 +686,7 @@ export function engine(
       // Original window and CLI sends never enter this path. Once a local continuation has
       // its own first turn, keep its imported prefix but free the native link.
       if (r.origin) r.origin.detached = true
+      delete r.archived
       if (r.handoff) {
         r.mixed = true
         delete r.handoff
@@ -645,11 +731,12 @@ export function engine(
           local &&
             chat &&
             ((id === 'codex' && ['read-only', 'workspace-write', 'danger-full-access'].includes(access)) ||
-              (id === 'antigravity' && access === 'sandbox')),
+              (id === 'antigravity' && access === 'sandbox') ||
+              (access === 'ask' && canAsk(id))),
           '当前会话无法切换此权限',
           403,
         )
-        check(access !== 'workspace-write' || project(r.project)?.path, '请先关联项目')
+        check(!['workspace-write', 'ask'].includes(access) || project(r.project)?.path, '请先关联项目')
         check(access !== 'danger-full-access' || a.confirmFull === true, '完全访问需要在本机单独确认', 403)
       }
       if (chat && r.project) check(local, '本地项目仅允许本机发起请求', 403)
@@ -771,6 +858,15 @@ export function engine(
         if (type === 'invite')
           check(!r.auto && !r.active && !r.queue.length, '请在手动会议或群聊空闲时邀请成员')
         if (['post', 'round', 'resume'].includes(type) && !r.group) codeOptions(codeId)
+      }
+      if (type === 'branch') {
+        check(local, '请在本机分叉对话', 403)
+        check(
+          !r.sideOf && (r.group || r.kind === 'chat') &&
+            r.members.every((id) => id === 'claude-history' || (id !== geminiId && !isDesktop(id) && !external(id))),
+          '这类对话不能分叉，它的历史在官方窗口里',
+        )
+        return branchRoom(s, r, a.seq)
       }
       if (type === 'pin') r.pin = !r.pin
       else if (type === 'contextPin') {
@@ -960,6 +1056,7 @@ export function engine(
             check(false)
         }
       }
+      if (!r.error) delete r.errorKind
       if (!r.error && r.failedTools) {
         delete r.failedTools
         s.set('failed-activity:' + r.id, null)
@@ -967,7 +1064,8 @@ export function engine(
       s.save(r)
       return { id: r.id }
     })
-    if (['close', 'stop'].includes(type) || abort) running.get(result.id)?.abort()
+    if (['close', 'stop'].includes(type)) running.get(result.id)?.abort()
+    abort?.abort()
     if (type === 'close') sessions?.dropGroup(result.id)
     if (type === 'post' && !files.length)
       void steer(result.id, a.access || '', local).catch((err) => noteCrash(s, err, false))
@@ -1043,6 +1141,9 @@ export function engine(
       isChat &&
       !a.persona &&
       (base.includes(a.provider || id) || id === codeId)
+    const asks = r.requestAccess === 'ask'
+    // Only a kept session can wait for the user's answer.
+    check(!asks || (direct && sessions && canAsk(id) && r.project), '当前成员不支持逐项审批', 409)
     let cwd
     let input = follow ? prompt + '\n待回答的新消息：' + follow : prompt
     if (isChat && a.persona) {
@@ -1059,7 +1160,10 @@ export function engine(
       const undone = s.get('undone:' + r.id)
       const hint =
         (undone ? '\n\n（系统说明：' + undone + '。请以文件的当前内容为准。）' : '') +
-        (id === 'antigravity' && cwd ? await projectHint(cwd, msg) : '')
+        (asks
+          ? '\n\n（系统说明：本轮可以改项目里的文件和运行命令，每一步会先请用户允许。需要时直接调用工具；没有得到允许就停下来说明，不要换别的办法绕开。）'
+          : '') +
+        (id === 'antigravity' && cwd ? await projectHint(cwd, msg, asks) : '')
       const cap = id === 'antigravity' ? 180000 : 420000
       const remaining = cap - Buffer.byteLength(msg + hint)
       check(remaining >= 0, '本次消息和附件超过成员的输入上限，请选取相关部分后重发')
@@ -1089,6 +1193,7 @@ export function engine(
           images,
           signal,
           meter,
+          approve: asks ? (request) => approvals.ask(r.id, request, signal) : undefined,
           onStart(resumed) {
             meter.prompt(resumed ? msg + hint : input)
             if (resumed)
@@ -1344,10 +1449,10 @@ export function engine(
             // Claim the task and its owner together. A stale member in the
             // wake-up queue must never determine a different task's sandbox.
             if (r.phase === 'work') {
-              const task = r.work.tasks.find((t) => t.state === 'queued')
-              if (task) {
-                task.state = 'running'
-                r.queue = [task.target]
+              const batch = nextTasks(r)
+              if (batch.length) {
+                for (const t of batch) t.state = 'running'
+                r.queue = batch.map((t) => t.target)
               } else {
                 advanceWork(r, false)
                 if (!r.queue.length) {
@@ -1369,7 +1474,7 @@ export function engine(
         answered = true
         activities.delete(id)
         if (r.group) {
-          if (r.phase === 'work' || r.phase === 'verify') await work(r, ctrl.signal)
+          if (r.phase === 'work' || r.phase === 'verify') await workAll(r, ctrl.signal)
           else await discuss(r, ctrl.signal)
           continue
         }
@@ -1385,9 +1490,9 @@ export function engine(
             activity(r, r.active, meter)
           },
         })
-        let reply, error, cwd, mark
+        let reply, error, errorKind, cwd, mark
         const linked =
-          r.project && ['workspace-write', 'danger-full-access'].includes(r.requestAccess) && project(r.project)
+          r.project && ['workspace-write', 'danger-full-access', 'ask'].includes(r.requestAccess) && project(r.project)
         try {
           if (linked?.path) {
             cwd = await verifyProject(s, linked)
@@ -1398,6 +1503,7 @@ export function engine(
           check(reply, '成员没有返回文本')
         } catch (e) {
           error = failure(e, r, r.active, ctrl.signal, a?.desktop ? 'desktop' : 'direct')
+          errorKind = explain(e).kind
         }
         meters.delete(id)
         partials.delete(id)
@@ -1434,6 +1540,7 @@ export function engine(
             now.state = 'paused'
             now.reason = 'error'
             now.error = name(r.active) + ' · ' + error
+            now.errorKind = errorKind
             now.failedTools = meter.tools.read(true)
             const records = meter.tools.timeline(true)
             s.set('failed-activity:' + id, records || null)
@@ -1557,7 +1664,7 @@ export function engine(
         (candidates.filter(writer).join('、') || '（无）') +
         ' 能修改项目文件，需要改代码或文件的任务分给它；其他成员适合调研、审查或写测试方案。全部任务完成后会另有一位成员统一验收，不要单独拆出复核或验收任务。仅返回 JSON 数组，每项字段为 title（简短中文标题）、spec（范围与验收标准）、target（从 ' +
         candidates.join('、') +
-        ' 中选一位）。'
+        ' 中选一位）、together（布尔值：只读的调研或审查，既不需要上一项的结果，又由另一位成员负责，可以和上一项同时进行时才写 true，其他一律 false）。'
       : plan
       ? '将议题拆成 2 到 5 项独立、可验收的任务，避免重复已有任务。仅返回 JSON 数组，每项字段为 title（简短中文标题）、spec（范围与验收标准）、target（从 ' +
         candidates.join('、') +
@@ -1604,6 +1711,7 @@ export function engine(
             : team
               ? candidates.find(writer) || candidates[i % candidates.length]
               : 'me',
+        ...(team && i > 0 && t?.together === true && { together: true }),
       }))
     } else value = line(out, 16000)
     s.tx(() => {
@@ -1743,6 +1851,7 @@ export function engine(
     meters,
     activities,
     trouble,
+    approvals: { ...approvals, revision: () => approvalChanges },
     undo,
     project,
     select,

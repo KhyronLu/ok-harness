@@ -3,7 +3,7 @@
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { check, uid } from './store.mjs'
-import { identity, projectKey, verifyProject } from './projects.mjs'
+import { identity, projectKey, sameFolder, verifyProject } from './projects.mjs'
 import { checkGitIdle } from './branches.mjs'
 import { git, runGit } from './git.mjs'
 import { samePath } from './windows.mjs'
@@ -62,7 +62,7 @@ export async function verifyTree(s, p, tree) {
   const path = join(await directory(s, cwd), tree.id)
   const current = await identity(path).catch(() => null)
   const message = '独立工作树目录、分支或提交已变化，已保留现场，请手动检查'
-  check(current && current.every((v, i) => v === tree.identity[i]) && samePath(path, current[0]), message, 409)
+  check(sameFolder(s, tree.identity, current) && samePath(path, current[0]), message, 409)
   const rows = await git(cwd, 'worktree', 'list', '--porcelain', '-z')
   const name = 'refs/heads/' + tree.branch
   check(

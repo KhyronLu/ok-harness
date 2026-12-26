@@ -34,7 +34,7 @@ const preferences = new Map()
 // Keep permission choices tab-local. Never grant a second full-access turn.
 export function rememberAccess(id, mode, member) {
   if (!id || mode === 'danger-full-access') return
-  if (member && ['read-only', 'workspace-write', 'sandbox'].includes(mode))
+  if (member && ['read-only', 'workspace-write', 'sandbox', 'ask'].includes(mode))
     preferences.set(id, { member, mode })
   else preferences.delete(id)
 }

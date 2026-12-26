@@ -46,6 +46,9 @@ import {
 import { projectPreview } from './preview.mjs'
 import { pendingTree, resolveTree, treeBase, treeChanges, verifyTree } from './worktrees.mjs'
 import { blockedText } from './undo.mjs'
+import { library } from './library.mjs'
+import { backups } from './backup.mjs'
+import { exportMarkdown } from './export.mjs'
 import { searchMessages } from './search.mjs'
 import { updates } from './updates.mjs'
 import { branches, checkGitIdle, switchBranch, worktreeChanges } from './branches.mjs'
@@ -93,6 +96,8 @@ export function web(
     identity = {},
     releases = updates(s, { auto: load === loadLocal && !ask && process.env.OKH_UPDATES !== 'off' }),
     system = load === loadLocal && !ask && process.env.OKH_NOTIFY !== 'off' ? macApp() : null,
+    copies = backups(s),
+    autoBackup = load === loadLocal && !ask,
     // Open with the members found last time while they are checked again.
     remember = load === loadLocal && !windows,
   } = {},
@@ -295,28 +300,55 @@ export function web(
       return s.saveTask({ ...t, state: t.state === 'completed' ? 'pending' : 'completed' })
     })
   }
-  function idleAt(p) {
-    const rooms = s.rooms().filter((r) => samePath(e.project(r.project)?.path, p.path))
-    if (
-      rooms.some(
-        (r) =>
-          r.active ||
-          e.running.has(r.id) ||
-          e.reviewing.has(r.id) ||
-          (r.origin?.source === 'codex' && shared?.owns(r.origin.id)) ||
-          r.queue.length ||
-          r.next ||
-          s.get('grok-pending:' + r.id) ||
-          phone.busy.has(r.id) ||
-          busy.has('coordinate:' + r.id),
-      )
-    )
-      return false
-    return true
+  const working = (r) =>
+    r.active ||
+    e.running.has(r.id) ||
+    e.reviewing.has(r.id) ||
+    (r.origin?.source === 'codex' && shared?.owns(r.origin.id)) ||
+    r.queue.length ||
+    r.next ||
+    s.get('grok-pending:' + r.id) ||
+    phone.busy.has(r.id) ||
+    busy.has('coordinate:' + r.id)
+  const idleAt = (p) => !s.rooms().some((r) => samePath(e.project(r.project)?.path, p.path) && working(r))
+  // Nothing is being answered, sent or written anywhere.
+  const quiet = () =>
+    !phone.busy.size &&
+    !tasks.busy() &&
+    !e.running.size &&
+    !e.reviewing.size &&
+    !s.rooms().some((r) => r.summarizing) &&
+    ![...busy].some((key) => key !== 'restore')
+  const lib = library(s, {
+    busy: (r) =>
+      working(r) || r.summarizing || s.get('gemini-pending:' + r.id)
+        ? '还有没完成的回复，请等它结束，或先取消'
+        : pendingTree(s, r.id)
+          ? '还有未处理的独立工作树，请先应用或丢弃'
+          : '',
+    released(id) {
+      sessions?.drop(id)
+      sessions?.dropGroup(id)
+      previews.delete(id)
+    },
+  })
+  async function restoreBackup(a) {
+    check(a.confirm === true, '请确认恢复这份备份', 403)
+    const ready = () => check(quiet(), '请等待所有回复和任务完成后再恢复', 409)
+    ready()
+    await exclusive('restore', () => copies.restore(a.file, ready))
+    sessions?.close()
+    previews.clear()
+    // The copy may have been made in the middle of an answer.
+    e.recover()
+    phone.forget()
+    await refresh()
+    epoch = uid()
+    projectRevision++
   }
   const tasks = routines(s, e, usageApi, {
     ready: () =>
-      settled && ![...busy].some((b) => b.startsWith('switch:')),
+      settled && ![...busy].some((b) => b.startsWith('switch:') || b === 'restore'),
   })
   function revisionOf(id, local) {
     // SQLite data_version observes the relay connection, total_changes observes our own.
@@ -328,6 +360,7 @@ export function web(
       id,
       phone.busy.has(id),
       local && shared?.revision,
+      local && e.approvals.revision(),
       e.trouble.get(id),
       e.partials.get(id)?.length,
       e.activities.get(id)?.revision,
@@ -344,6 +377,7 @@ export function web(
       await delay(e.running.size || phone.busy.size ? 120 : 400)
   }
   async function api(op, a, session, local) {
+    check(!busy.has('restore') || ['state', 'presence'].includes(op), '正在恢复备份，请稍候', 409)
     if (windows && (op === 'phone' || op === 'desktop' || op === 'gemini'))
       check(false, '此连接目前只支持 macOS', 403)
     if (op === 'phone') {
@@ -564,6 +598,10 @@ export function web(
       check(target, '原消息不在此对话中', 404)
       return exclusive('activity:' + r.id + ':' + a.seq, () => readActivity(project, r.origin, target))
     }
+    if (op === 'approve') {
+      check(local, '审批仅限本机', 403)
+      return e.approvals.decide(a)
+    }
     if (op === 'codexApproval') {
       check(local && shared, '仅限本机 Codex 桌面对话', 403)
       const r = s.room(a.id)
@@ -579,6 +617,7 @@ export function web(
       check(local, '原会话操作仅限本机', 403)
       if (op === 'continuation') return original.choose(a)
       const result = await original.submit(a)
+      if (a.command === 'send') lib.wake(a.id)
       // Only a CLI turn has finished here. The other channels report later.
       if (a.command === 'send' && result.outcome === 'submitted') void alerts.send(s.room(a.id), 'done')
       return result
@@ -602,7 +641,16 @@ export function web(
       check(p?.path, '请刷新项目列表')
       const indexOnly = op === 'projectThreads' && process.platform === 'darwin' && cachedProjectIndex(s, p)
       if (!indexOnly) await verifyProject(s, p)
-      if (op === 'projectThreads') return listProject(p, a.cursor, a.archived === true, a.recent === true)
+      if (op === 'projectThreads') {
+        const page = await listProject(p, a.cursor, a.archived === true, a.recent === true)
+        if (!page?.items) return page
+        // Deleted here, but still in the client: listed only when asked for.
+        const removed = (t) => lib.hidden(t.source, t.id, t.updated)
+        return {
+          ...page,
+          items: a.removed === true ? page.items.map((t) => (removed(t) ? { ...t, removed: true } : t)) : page.items.filter((t) => !removed(t)),
+        }
+      }
       return exclusive('import:' + a.source + ':' + a.thread, async () => {
         if (a.preserve) {
           const r = s.room(a.preserve)
@@ -626,6 +674,7 @@ export function web(
           }
         }
         if (a.bulk === true) {
+          if (lib.hidden(a.source, a.thread)) return { preserved: true }
           const old = s
             .rooms()
             .find(
@@ -650,7 +699,7 @@ export function web(
             return { id: old.id }
           }
         }
-        return importHistory(
+        const opened = await importHistory(
           s,
           p,
           a.source,
@@ -661,6 +710,8 @@ export function web(
           undefined,
           !inv.agents.find((x) => x.id === a.source)?.disabled,
         )
+        lib.reveal(a.source, a.thread)
+        return opened
       })
     }
     if (op === 'logout') {
@@ -720,6 +771,40 @@ export function web(
       }
     }
     if (op === 'search') return searchMessages(s, a.query)
+    if (op === 'library') {
+      check(local, '整理对话仅限本机', 403)
+      if (['archive', 'unarchive'].includes(a.action)) lib.archive(a.ids, a.action === 'archive')
+      else if (a.action === 'delete') {
+        lib.trash(a.ids)
+        phone.forget()
+      } else if (a.action === 'restore') lib.restore(a.ids)
+      else if (a.action === 'purge') {
+        check(a.confirm === true, '请确认永久删除', 403)
+        await exclusive('library', () => lib.purge(a.ids))
+      } else check(!a.action)
+      if (a.action) projectRevision++
+      return { deleted: lib.deleted() }
+    }
+    if (op === 'export') {
+      check(local, '导出仅限本机', 403)
+      const r = s.room(a.id)
+      const result = exportMarkdown(s, r, {
+        name: (id) =>
+          id === 'me' ? '你'
+            : id === 'claude-history' ? (r.origin?.client === 'cli' ? 'Claude Code' : 'Claude Desktop')
+              : e.roster().find((m) => m.id === id)?.name || id,
+        project: e.project(r.project)?.name,
+      })
+      check(Buffer.byteLength(result.text) <= 8 * 1024 * 1024, '这条对话超过 8 MB，暂时不能导出')
+      return result
+    }
+    if (op === 'backups') {
+      check(local, '备份仅限本机管理', 403)
+      if (a.action === 'create') await copies.make()
+      else if (a.action === 'restore') await restoreBackup(a)
+      else check(!a.action)
+      return { folder: copies.dir, issue: copies.issue()?.message, items: await copies.list() }
+    }
     if (op === 'release') {
       check(local, '仅限本机', 403)
       return releases.change(a)
@@ -838,6 +923,7 @@ export function web(
             checkingDesktop: Boolean(s.get('grok-pending:' + r.id) || s.get('gemini-pending:' + r.id)),
             geminiTitle: local && r.members.includes(geminiId) ? s.get('gemini-link:' + r.id)?.title : undefined,
             trouble: e.trouble.get(r.id),
+            approval: local ? e.approvals.current(r.id) : undefined,
             partial: e.partials.get(r.id),
             liveUsage: e.meters.get(r.id),
             liveActivity: local && r.active ? e.activities.get(r.id)?.members : undefined,
@@ -871,6 +957,8 @@ export function web(
         : null
       return {
         version: pkg.version,
+        stamp: s.get('data-stamp') || undefined,
+        backupIssue: local ? copies.issue()?.message : undefined,
         release: local ? releases.notice() : undefined,
         updateWaiting: local ? s.get('service-update')?.version : undefined,
         reminders: local ? tasks.unread() : 0,
@@ -915,10 +1003,15 @@ export function web(
             members,
             project,
             origin,
+            archived,
           }) => ({
+            archived,
             sideOf,
             group,
-            awaitingApproval: !!(local && origin?.source === 'codex' && shared?.pending?.(origin.id)),
+            awaitingApproval: !!(
+              local &&
+              (e.approvals.current(id) || (origin?.source === 'codex' && shared?.pending?.(origin.id)))
+            ),
             id,
             project,
             origin,
@@ -1025,12 +1118,7 @@ export function web(
         check(local && shutdown && s.get('stop:' + hash(line(a.token))) > Date.now(), '未授权', 403)
         s.db.prepare('DELETE FROM records WHERE k=?').run('stop:' + hash(a.token))
         check(
-          !busy.size &&
-            !phone.busy.size &&
-            !tasks.busy() &&
-            !e.running.size &&
-            !e.reviewing.size &&
-            !s.rooms().some((r) => r.summarizing),
+          quiet() && !busy.size && !copies.busy(),
           '仍有请求在运行',
           409,
         )
@@ -1077,8 +1165,13 @@ export function web(
   server.once('close', releases.stop)
   let pruning
   server.once('listening', () => {
-    pruning = setTimeout(() => void e.undo.prune().catch(() => {}), 60000).unref()
+    pruning = setTimeout(async () => {
+      await Promise.resolve(lib.sweep()).catch(() => {})
+      await e.undo.prune().catch(() => {})
+    }, 60000).unref()
+    if (autoBackup) copies.start()
   })
+  server.once('close', copies.stop)
   server.once('close', () => clearTimeout(pruning))
   server.once('close', () => shared?.close?.())
   server.once('close', () => sessions?.close())

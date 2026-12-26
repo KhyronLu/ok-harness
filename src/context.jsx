@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Activity, ChevronRight, RefreshCw, Minimize2, Undo2, Bookmark, ArrowUpRight } from 'lucide-react'
 import { api, Button } from './common'
 import { ToolActivity } from './activity'
+import { reveal } from './timeline'
 import './context.css'
 
 const format = (n) => n?.toLocaleString('en-US') ?? '—'
@@ -30,9 +31,7 @@ function Sources({ room, selected, close }) {
             disabled={!m}
             onClick={() => {
               close()
-              const el = document.querySelector('.center [data-quote-source="' + seq + '"]')
-              el?.scrollIntoView({ block: 'center', behavior: 'instant' })
-              el?.animate([{ background: 'var(--tint)' }, { background: 'transparent' }], { duration: 1600 })
+              reveal(room.id, seq)
             }}
           >
             {marked && <Bookmark size={14} />}

@@ -1,6 +1,7 @@
+import { realpathSync, statSync } from 'node:fs'
 import { mkdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, isAbsolute, parse, basename } from 'node:path'
+import { join, isAbsolute, parse, basename, dirname } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { git } from './git.mjs'
@@ -82,11 +83,19 @@ export async function registerProject(input) {
   }
   return path
 }
-// A missing or replaced root must never silently point an agent at another folder.
+// A missing or replaced root must never silently point an agent at another
+// folder: remember its path, disk, folder number and creation time.
+const big = { bigint: true }
 export async function identity(path) {
   if (windows) check(windowsPath(path), '仅支持本机项目目录')
   const full = await realpath(path)
-  const info = await stat(full, { bigint: true })
+  return describeFolder(full, await stat(full, big), await stat(dirname(full), big))
+}
+export function identitySync(path) {
+  const full = realpathSync(path)
+  return describeFolder(full, statSync(full, big), statSync(dirname(full), big))
+}
+function describeFolder(full, info, parent) {
   check(
     info.isDirectory() &&
       !samePath(full, homedir()) &&
@@ -94,27 +103,43 @@ export async function identity(path) {
       (!windows || windowsPath(full)),
     '项目目录不可用',
   )
-  return [full, String(info.dev), String(info.ino)]
+  // The top folder of a disk has the same number on every disk, and some file
+  // systems report no creation time for it. It cannot be told apart that way.
+  const born = info.dev === parent.dev && info.birthtimeNs ? String(info.birthtimeNs) : ''
+  return [full, String(info.dev), String(info.ino), born]
+}
+// The disk number only lasts until the next restart, or until the disk is
+// connected again. The folder number and creation time stay. Records without a
+// creation time are trusted on the disk that also holds our own data, where a
+// folder number is never given out twice.
+export function sameFolder(s, saved, now) {
+  if (!saved || !now || saved[0] !== now[0] || saved[2] !== now[2]) return false
+  if (saved[1] === now[1] || (saved[3] && saved[3] === now[3])) return true
+  return String(statSync(s.folder, big).dev) === now[1]
 }
 function projectRecord(s, p) {
   if (p.id?.startsWith('unbound:')) return s.get('client-root:' + p.id)
   return s.get('registered:' + p.id)
 }
-// Bind a team confirmation to the catalog entry, including the directory's
-// device and inode. verifyProject additionally checks the live filesystem.
+// Bind a team confirmation to the catalog entry. The saved disk number is part
+// of it, so an entry keeps its first one. verifyProject checks the live folder.
 export function projectKey(s, p) {
-  return p?.path && hash(JSON.stringify([p.id, p.path, projectRecord(s, p)?.identity]))
+  return p?.path && hash(JSON.stringify([p.id, p.path, projectRecord(s, p)?.identity?.slice(0, 3)]))
 }
+const keepNumber = (saved, now) => [...saved.slice(0, 3), now[3]]
 export async function verifyProject(s, p) {
+  return (await verified(s, p))[0]
+}
+async function verified(s, p) {
   check(p?.path && !p.offline, '此项目已离线，请刷新', 409)
   const record = projectRecord(s, p)
   const current = await identity(p.path).catch(() => null)
   check(
-    record && current && current.every((v, i) => v === record.identity?.[i]),
+    record && sameFolder(s, record.identity, current),
     '项目目录已变化，可能已移动或被替换，请重新确认后再使用',
     409,
   )
-  return current[0]
+  return current
 }
 export function localRecord(path, identity) {
   const id = 'folder:' + hash(pathKey(path)).slice(0, 24)
@@ -125,7 +150,10 @@ export async function rememberLocal(s, path) {
   const stamp = await identity(path)
   const record = localRecord(stamp[0], stamp)
   const old = s.get('registered:' + record.linked.id)
-  if (old) await verifyProject(s, old.linked)
+  if (old) {
+    await verifyProject(s, old.linked)
+    record.identity = keepNumber(old.identity, stamp)
+  }
   s.set('registered:' + record.linked.id, record)
   return describe(record.linked)
 }
@@ -164,9 +192,12 @@ export async function projectCatalog(s, defer = () => false) {
       if (defer(linked.path)) return linked
       const project = { ...linked }
       delete project.offline
-      if (!(await verifyProject(s, project).catch(() => null))) return { ...project, offline: true }
-      // Reconnect a temporarily missing volume only when all saved identifiers match.
-      if (linked.offline) s.set('registered:' + project.id, { linked: project, identity })
+      const now = await verified(s, project).catch(() => null)
+      if (!now) return { ...project, offline: true }
+      // Reconnect a volume that was missing, and add the creation time that
+      // 0.8.2 and earlier did not save.
+      if (linked.offline || (now[3] && !identity[3]))
+        s.set('registered:' + project.id, { linked: project, identity: keepNumber(identity, now) })
       return describe(project)
     }),
   )

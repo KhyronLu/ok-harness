@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react'
-import { Download, RefreshCw, TriangleAlert, X } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { ArrowRightLeft, Download, RefreshCw, TriangleAlert, X } from 'lucide-react'
 import { version } from '../package.json'
-import { api, Button } from './common'
+import { api, Avatar, Button } from './common'
+import { Menu } from './choices'
 import { flushDrafts } from './drafts'
 
 const inApp = !!window.webkit?.messageHandlers?.okhPreview
@@ -10,6 +11,16 @@ const reopen = inApp ? '按 ⌘R 重新连接' : '请重新打开 OK Harness'
 // After the service was replaced, an open page loads the matching version. It
 // does so once per version, so a mismatch can never reload the page forever.
 export function useMatchingPage(data) {
+  // Restoring a backup replaces everything this page has loaded.
+  const stamp = useRef()
+  useEffect(() => {
+    if (!data) return
+    if (stamp.current === undefined) stamp.current = data.stamp || ''
+    else if (stamp.current !== (data.stamp || '')) {
+      flushDrafts()
+      location.reload()
+    }
+  }, [data?.stamp, !data])
   useEffect(() => {
     if (!data?.version || data.version === version || sessionStorage.reloadedFor === data.version) return
     sessionStorage.reloadedFor = data.version
@@ -28,7 +39,7 @@ function useLongOutage(offline) {
   return long
 }
 // Trouble the user should know about, above the conversation.
-export function ServiceNotice({ data, offline, trouble }) {
+export function ServiceNotice({ data, offline, trouble, idle }) {
   const long = useLongOutage(offline)
   // Services up to 0.8.1 do not report their version.
   const old = data.local && (data.updateWaiting || !data.version)
@@ -38,7 +49,7 @@ export function ServiceNotice({ data, offline, trouble }) {
       ? trouble
       : old
         ? '新版本已经装好，后台还在用旧版处理任务。任务完成后，' + reopen + '，就会换成新版。'
-        : ''
+        : (idle && data.backupIssue) || ''
   if (!text) return null
   const Icon = old && !long && !trouble ? RefreshCw : TriangleAlert
   return (
@@ -46,6 +57,45 @@ export function ServiceNotice({ data, offline, trouble }) {
       <Icon size={15} />
       <span>{text}</span>
     </div>
+  )
+}
+// After a failed answer: let another member take the same question.
+export function HandOver({ r, providers, act }) {
+  const [anchor, set] = useState(null)
+  const others = providers.filter((a) => a.id !== r.members[0])
+  if (r.reason !== 'error' || r.checkingDesktop || !others.length) return null
+  // Trying again cannot help while the account or the CLI is the problem.
+  const urgent = ['limit', 'access', 'missing'].includes(r.errorKind)
+  return (
+    <>
+      <Button
+        className={'hand-over' + (urgent ? ' primary' : '')}
+        icon={ArrowRightLeft}
+        aria-expanded={!!anchor}
+        onClick={(ev) => set(anchor ? null : ev.currentTarget)}
+      >
+        换人接着做
+      </Button>
+      {anchor && (
+        <Menu anchor={anchor} label="换人接着做" close={() => set(null)}>
+          <div className="cap">把没答完的要求交给</div>
+          {others.map((a) => (
+            <Button
+              key={a.id}
+              className="choice"
+              onClick={() => {
+                set(null)
+                act('handoff', { member: a.id, from: r.members[0], resend: true })
+              }}
+            >
+              <Avatar id={a.id} />
+              {a.name}
+            </Button>
+          ))}
+          <p>会带上这条对话的可用历史，使用新成员的额度。改文件的权限不会带过去，需要时再重新打开。</p>
+        </Menu>
+      )}
+    </>
   )
 }
 export function NewVersion({ release, act }) {

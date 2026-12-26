@@ -137,7 +137,10 @@ function Steps({ work, agent, verifying, steer }) {
           >
             <Icon size={14} />
             <span className="cut">{t.title}</span>
-            <small>{agent(t.target).name}</small>
+            <small>
+              {agent(t.target).name}
+              {t.together ? ' · 同时' : ''}
+            </small>
             {steer && t.state === 'running' && (
               <button
                 className="step-action"
@@ -367,7 +370,7 @@ export function TeamBar({ r, data, agent, act, plan }) {
               onClick={() =>
                 plan({
                   resume: work.id || work.started,
-                  tasks: left.map(({ title, spec, target }) => ({ title, spec, target })),
+                  tasks: left.map(({ title, spec, target, together }) => ({ title, spec, target, together })),
                 })
               }
             >
@@ -418,7 +421,10 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
   const lead = members.includes(selected) ? selected : members[0]
   const planner = planners.includes(lead) ? lead : planners[0]
   const [tasks, setTasks] = useState(
-    () => initial?.tasks || r.plan?.map(({ title, spec, target }) => ({ title, spec, target })) || null,
+    () =>
+      initial?.tasks ||
+      r.plan?.map(({ title, spec, target, together }) => ({ title, spec, target, together })) ||
+      null,
   )
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -471,7 +477,7 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
     try {
       const v = await run('coordinate', { id: scope.id, mode: 'plan', leader: planner })
       setLead(planner)
-      setTasks(v.drafts.map(({ title, spec, target }) => ({ title, spec, target })))
+      setTasks(v.drafts.map(({ title, spec, target, together }) => ({ title, spec, target, together })))
     } catch (err) {
       setError(err.message)
     } finally {
@@ -488,7 +494,12 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
         ...scope,
         projectKey: writing ? tree.projectKey : undefined,
         resume: initial?.resume,
-        tasks: tasks.map((t) => ({ ...t, title: t.title.trim(), spec: t.spec.trim() || t.title.trim() })),
+        tasks: tasks.map(({ title, spec, target }, i) => ({
+          title: title.trim(),
+          spec: spec.trim() || title.trim(),
+          target,
+          ...(pairs[i].on ? { together: true } : {}),
+        })),
         access: writing ? 'workspace-write' : 'read-only',
         confirmWrite: writing && confirmed,
         isolated: writing && isolate,
@@ -504,6 +515,15 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
       setBusy('')
     }
   }
+  // Reading tasks of different members may run side by side. Writing never does.
+  const pairs = []
+  for (const [i, t] of (tasks || []).entries()) {
+    const writes = (x) => writing && canWrite(agent, x.target)
+    const before = pairs[i - 1]
+    const can = i > 0 && !writes(t) && !writes(tasks[i - 1]) && !before.members.includes(t.target)
+    const on = can && !!t.together
+    pairs.push({ can, on, members: on ? [...before.members, t.target] : [t.target] })
+  }
   const edit = (i, patch) => setTasks(tasks.map((t, n) => (n === i ? { ...t, ...patch } : t)))
   return (
     <Sheet title="让团队开工" close={close}>
@@ -514,7 +534,7 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
               {planner
                 ? '由一位成员把讨论结论拆成 1–5 项任务，或自己填写。'
                 : '当前成员不支持自动拆分，请自己填写任务。'}
-              确认后，成员会在「{project?.name}」里按顺序执行，每人做完在群里汇报。
+              确认后，成员会在「{project?.name}」里执行，每人做完在群里汇报。
             </p>
             <div className="row">
               {planner && (
@@ -592,6 +612,20 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
                       placeholder="范围与验收标准（选填）"
                       onChange={(ev) => edit(i, { spec: ev.target.value })}
                     />
+                    {i > 0 && members.length > 1 && (
+                      <label
+                        className="check plan-together"
+                        title={pairs[i].can ? undefined : '改文件的任务一个一个来，同一位成员也不能同时做两项'}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={pairs[i].on}
+                          disabled={!pairs[i].can}
+                          onChange={(ev) => edit(i, { together: ev.target.checked })}
+                        />
+                        和上一项同时进行
+                      </label>
+                    )}
                   </div>
                 </li>
               ))}
@@ -713,7 +747,7 @@ export function TeamPlan({ r, data, agent, run, close, initial }) {
               : tasks && risky && !dirtyOk
                 ? '请先处理上方的未提交改动提醒。'
                 : tasks
-                  ? '按顺序执行，共 ' + (tasks.length + (verify ? 1 : 0)) + ' 次成员调用，使用各自的额度。'
+                  ? (pairs.some((p) => p.on) ? '勾选的只读任务同时进行，其余按顺序，共 ' : '按顺序执行，共 ') + (tasks.length + (verify ? 1 : 0)) + ' 次成员调用，使用各自的额度。'
                   : planner
                     ? '拆分会调用一次所选成员。'
                     : '手动分工不会调用成员。'}

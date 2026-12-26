@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { database, hash } from '../server/store.mjs'
 import { engine } from '../server/engine.mjs'
 import { web } from '../server/web.mjs'
+import { rememberLocal } from '../server/projects.mjs'
 import { agentSessions, ownSession } from '../server/sessions.mjs'
 
 const agents = ['antigravity', 'codex', 'dsh'].map((id) => ({
@@ -26,12 +27,13 @@ function setup(t, options = {}) {
     let alive = true, stop
     const link = {
       id: o.resume || provider + '-' + ++serial,
-      mode: provider === 'antigravity' ? 'plan' : undefined,
+      mode: provider === 'codex' ? undefined : o.sandbox === 'ask' ? 'default' : 'plan',
       resumable: provider !== 'codex',
       alive: () => alive,
-      async prompt({ text, model, active }) {
+      async prompt({ text, model, active, approve }) {
         active()
-        log.push({ prompt: text, model, id: link.id })
+        log.push({ prompt: text, model, id: link.id, ...(approve ? { asks: true } : {}) })
+        if (control.wants) return control.wants(approve)
         if (control.fail) throw Error(control.fail)
         if (control.hold) await Promise.race([control.hold, new Promise((r) => { stop = r })])
         return control.reply(text)
@@ -48,7 +50,8 @@ function setup(t, options = {}) {
     return link
   }
   const sessions = agentSessions(s, { open, cancelMs: 200, ...options })
-  const e = engine(s, () => ({ agents, projects: [] }), undefined, undefined, undefined, null, sessions)
+  const projects = []
+  const e = engine(s, () => ({ agents, projects }), undefined, undefined, undefined, null, sessions)
   t.after(() => { sessions.close(); s.db.close(); rmSync(root, { recursive: true, force: true }) })
   const idle = async (id) => {
     for (let i = 0; i < 200 && (e.running.has(id) || s.room(id).active); i++) await delay(5)
@@ -60,7 +63,7 @@ function setup(t, options = {}) {
     return id
   }
   const say = async (id, body, extra) => { e.action('post', { id, body, ...extra }, { local: true }); return idle(id) }
-  return { s, e, log, control, sessions, start, say, idle, prompts: () => log.filter((x) => x.prompt) }
+  return { s, e, log, control, sessions, projects, start, say, idle, prompts: () => log.filter((x) => x.prompt) }
 }
 
 test('one session serves a conversation and later messages carry no history', async (t) => {
@@ -368,4 +371,65 @@ test('a long group discussion starts a member over only after enough was added, 
   // About 1,450 tokens are added per round, and the limit is 4,000.
   assert(fresh.length >= 3 && fresh.length <= 6, fresh.join())
   assert(fresh.every((n, i) => !i || n - fresh[i - 1] > 1), fresh.join())
+})
+
+test('each write waits for the user, and an answer reaches only the request it was given for', async (t) => {
+  const f = setup(t)
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'okh-project-')))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const linked = await rememberLocal(f.s, cwd)
+  f.projects.push(linked)
+  const { id } = f.e.action('create', { kind: 'chat', members: ['dsh'], topic: 't', project: linked.id }, { local: true })
+  assert.throws(() => f.e.action('post', { id, body: 'x', access: 'ask' }, { local: false }), /无法切换此权限|仅允许本机/)
+  const seen = []
+  f.control.wants = async (approve) => {
+    seen.push(await approve({ title: 'one' }))
+    seen.push(await approve({ title: 'two' }))
+    return 'finished'
+  }
+  f.e.action('post', { id, body: '改一下文件', access: 'ask' }, { local: true })
+  const next = async (title) => {
+    for (let i = 0; i < 200 && f.e.approvals.current(id)?.title !== title; i++) await delay(5)
+    return f.e.approvals.current(id)
+  }
+  const one = await next('one')
+  assert(one.key)
+  assert.throws(() => f.e.approvals.decide({ id, key: 'guess', allow: true }), /审批已失效/)
+  assert.throws(() => f.e.approvals.decide({ id, key: one.key, allow: 'yes' }), /审批已失效/)
+  f.e.approvals.decide({ id, key: one.key, allow: true })
+  const two = await next('two')
+  assert.throws(() => f.e.approvals.decide({ id, key: one.key, allow: true }), /审批已失效/)
+  f.e.approvals.decide({ id, key: two.key, allow: false })
+  const r = await f.idle(id)
+  assert.deepEqual(seen, ['allow', 'deny'])
+  assert.equal(r.usage.access, 'ask')
+  assert.equal(r.requestAccess, undefined)
+  assert.equal(f.e.approvals.current(id), undefined)
+  // The next message is read-only again and never enters the asking session.
+  f.control.wants = null
+  await f.say(id, '再看看')
+  const opened = f.log.filter((x) => x.open)
+  assert.deepEqual(opened.map((x) => x.sandbox), ['ask', 'read-only'])
+  assert(!f.prompts().at(-1).asks)
+  // Stopping while a card is open takes the card away and refuses.
+  let outcome
+  f.control.wants = async (approve) => { outcome = await approve({ title: 'late' }); throw Error('stopped') }
+  f.e.action('post', { id, body: '再改', access: 'ask' }, { local: true })
+  await next('late')
+  f.e.action('stop', { id }, { local: true })
+  await f.idle(id)
+  assert.equal(outcome, 'cancelled')
+  assert.equal(f.e.approvals.current(id), undefined)
+})
+
+test('a DeepSeek session opened with write access by an older version is not reopened', async (t) => {
+  const f = setup(t)
+  const id = await f.start('dsh', '第一个问题')
+  const key = 'session:' + id
+  f.s.set(key, { ...f.s.get(key), mode: undefined })
+  await f.say(id, '第二个问题')
+  const opened = f.log.filter((x) => x.open)
+  assert.equal(opened.length, 2)
+  assert.equal(opened[1].resume, undefined)
+  assert.match(f.prompts()[1].prompt, /第一个问题[\s\S]*第二个问题/)
 })

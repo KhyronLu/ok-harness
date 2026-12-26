@@ -56,7 +56,7 @@ export function agentSessions(
   // also starts over once that many tokens were added to what it began with.
   async function turn({
     room, slot = room, since, most = 0, member, provider, cwd, sandbox = 'read-only', model, effort, first, last,
-    text, fresh, stamp = '', restart = false, images = [], signal, delta, meter, onStart = () => {},
+    text, fresh, stamp = '', restart = false, images = [], signal, delta, meter, approve, onStart = () => {},
   }) {
     signal.throwIfAborted()
     if (!cwd) {
@@ -76,6 +76,8 @@ export function agentSessions(
       old.stamp === stamp &&
       samePath(old.cwd, cwd) &&
       (provider !== 'codex' || old.model === (model || '')) &&
+      // Before 0.8.3 these were opened with write access, which a session keeps.
+      (provider !== 'dsh' || !!old.mode) &&
       // Something was said that this session never saw.
       (since || !gap.get(room, old.through, first))
     if (matches && since) {
@@ -90,7 +92,7 @@ export function agentSessions(
     let resumed = !!entry
     let link = entry?.link
     if (!link && matches && old.resumable)
-      link = await open(provider, { cwd, resume: old.id, mode: old.mode, signal }).then(
+      link = await open(provider, { cwd, resume: old.id, mode: old.mode, sandbox, signal }).then(
         (link) => {
           resumed = true
           return link
@@ -139,7 +141,7 @@ export function agentSessions(
         images = imageFiles(temp, images)
       }
       running = link.prompt({
-        text: resumed ? text : fresh, images, model, effort, meter, active,
+        text: resumed ? text : fresh, images, model, effort, meter, active, approve,
         delta: (value) => {
           if (!signal.aborted) delta(value)
         },

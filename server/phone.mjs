@@ -408,8 +408,20 @@ export function phones(
       devices: devices().map((d) => ({ id: d.id, expires: d.expires, rooms: d.grants.map(view) })),
     }
   }
+  // Conversations that were deleted or replaced must not stay reachable.
+  function forget() {
+    const gone = (g) => !s.get('room:' + g.id)
+    for (const d of devices()) {
+      const grants = d.grants.filter((g) => !gone(g)).map((g) => ({ ...g, seen: Math.min(g.seen, last.get(g.id)?.seq || 0) }))
+      if (grants.length) s.set('phone:' + d.key, { ...d, grants })
+      else erase(d.key)
+    }
+    if (invite && gone(invite.g)) invite = null
+    if (pending && gone(pending.g)) pending = null
+  }
   return {
     admin,
+    forget,
     stop,
     tick,
     busy,

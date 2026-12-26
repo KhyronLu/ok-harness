@@ -29,6 +29,7 @@ import {
   labels,
   Rich,
 } from './common'
+import { BackupSettings } from './library'
 import { SystemSettings } from './system'
 import { UpdateSettings } from './status'
 import { clearDrafts } from './drafts'
@@ -704,6 +705,7 @@ export function Forms({
             )}
             {data.local && <SystemSettings />}
             {data.local && <UpdateSettings />}
+            {data.local && <BackupSettings />}
             <label>
               选中消息时
               <select

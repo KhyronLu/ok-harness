@@ -1,5 +1,5 @@
-import { realpathSync, statSync } from 'node:fs'
 import { check, hash, line, uid } from './store.mjs'
+import { identitySync, sameFolder } from './projects.mjs'
 
 // Local wall time. Reconstruct the next occurrence instead of adding 24 hours
 // across a daylight-saving transition. A skipped clock time is not replayed.
@@ -62,19 +62,23 @@ export function routines(s, e, dashboard, { ready = () => true, now = Date.now }
     }
   }
   const unread = () => list().filter((r) => r.unread).length
-  function projectKey(id) {
+  // The first key is the current form. 0.8.2 and earlier used the disk number,
+  // which changes with a restart: also accept the one the project was saved with.
+  function projectKeys(id) {
     const p = e.project(id)
     check(p?.path && !p.offline, '请选择已连接的本机项目')
-    let path, info
+    let now
     try {
-      path = realpathSync(p.path)
-      info = statSync(path, { bigint: true })
+      now = identitySync(p.path)
     } catch {}
-    check(info?.isDirectory(), '项目目录不可用，请重新确认')
-    return hash(JSON.stringify([p.path, path, String(info.dev), String(info.ino)]))
+    check(now, '项目目录不可用，请重新确认')
+    const [path, disk, folder, born] = now
+    const key = (mark) => hash(JSON.stringify([p.path, path, mark, folder]))
+    const saved = s.get('registered:' + id)?.identity
+    return [born || disk, disk, ...(sameFolder(s, saved, now) ? [saved[1]] : [])].map(key)
   }
   function validate(r) {
-    check(projectKey(r.project) === r.pathKey, '项目路径已变化，请重新确认')
+    check(projectKeys(r.project).includes(r.pathKey), '项目路径已变化，请重新确认')
     const codex = e.roster().find((a) => a.id === 'codex' && !a.disabled && !a.persona)
     check(r.model && codex?.models?.some((m) => m.id === r.model), '所选 Codex 模型暂不可用')
   }
@@ -101,7 +105,7 @@ export function routines(s, e, dashboard, { ready = () => true, now = Date.now }
     } else r.body = line(a.body, type === 'review' ? 4000 : 800)
     if (type === 'review') {
       r.project = line(a.project, 160)
-      r.pathKey = projectKey(r.project)
+      r.pathKey = projectKeys(r.project)[0]
       r.model = line(a.model, 140)
       validate(r)
     }

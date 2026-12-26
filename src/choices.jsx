@@ -9,6 +9,7 @@ import {
   Gauge,
   ShieldCheck,
   ShieldAlert,
+  ShieldQuestion,
   LockKeyhole,
   FolderPen,
   Activity,
@@ -570,6 +571,7 @@ export function Access({ a, project, local, value, onChange, disabled, images })
     [confirm, show] = useState(false)
   const codex = a.id === 'codex',
     agy = a.id === 'antigravity',
+    deep = (a.provider || a.id) === 'dsh' && !a.persona,
     code = a.id === 'claude-code',
     linked = !!project
   const direct = local && linked && (codex || agy)
@@ -591,7 +593,9 @@ export function Access({ a, project, local, value, onChange, disabled, images })
                       ? a.linkedChat ? 'Gemini' : 'Grok Bot'
                       : a.external
                         ? '外部成员'
-                        : '成员默认',
+                        : deep
+                          ? '只读'
+                          : '成员默认',
             icon: ShieldCheck,
             detail: code
               ? linked
@@ -601,7 +605,11 @@ export function Access({ a, project, local, value, onChange, disabled, images })
                   ? '在临时目录中只读运行，限制网络访问。'
                   : agy
                     ? '使用 Antigravity 本机沙盒。'
-                    : '此成员使用原应用的权限。',
+                    : deep
+                      ? linked
+                        ? '可读取项目，不允许写入。'
+                        : '在临时目录中只读运行。'
+                      : '此成员使用原应用的权限。',
           },
         ]
       : []),
@@ -610,6 +618,18 @@ export function Access({ a, project, local, value, onChange, disabled, images })
       : []),
     ...(local && linked && agy
       ? [{ id: 'sandbox', label: '沙盒', icon: ShieldCheck, detail: '在项目内通过 Antigravity 沙盒运行。' }]
+      : []),
+    ...(local && linked && (deep || agy)
+      ? [
+          {
+            id: 'ask',
+            label: '逐项审批',
+            icon: ShieldQuestion,
+            detail:
+              '可以改项目文件和运行命令，每一步都先等你允许。' +
+              (agy ? '你在 Antigravity 里设为始终允许的操作不会再问。' : ''),
+          },
+        ]
       : []),
     ...(local && codex
       ? [

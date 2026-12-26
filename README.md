@@ -26,7 +26,7 @@
 每个 Agent 都有自己的窗口、自己的历史和自己的长处。真正干活时，常常是：让一个出方案，复制给另一个挑毛病，再回到第一个去改代码。OK Harness 把这件事放进一个窗口：
 
 - **一个问题，几个脑子**：选 2–4 位成员组成群聊，大家先各自回答，再互相点评，最后由一人汇总方案和分工。
-- **讨论完直接开工**：汇总人把方案拆成任务，你确认负责人和权限后，成员在关联的项目里**按顺序执行**，每人做完在群里汇报，最后有人验收。
+- **讨论完直接开工**：汇总人把方案拆成任务，你确认负责人和权限后，成员在关联的项目里执行，改文件的一个一个来，只读的调研可以同时做，每人做完在群里汇报，最后有人验收。
 - **单聊也更顺手**：同一条时间线里随时换成员和模型接着聊，选中文字就能引用或在侧边追问，链接和项目文件在右侧预览。
 - **数据只在本机**：模型、登录和额度都来自你自己的客户端，OK Harness 只是本机上的协调层。
 
@@ -88,7 +88,7 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 
 <p align="center"><img src="docs/team-plan.png" width="760" alt="确认任务、负责人和权限，使用模拟数据" /></p>
 
-**3. 依次执行，最后验收。** 成员按顺序在项目目录里工作，后面的人能看到前面的汇报。执行时能看到每一步的状态和命令摘要。失败、停止或跳过任务后，点「继续未完成的」可以带上此前的补充说明和已完成任务的汇报。继续执行默认只读，需要写入时请重新确认。
+**3. 执行，最后验收。** 成员按顺序在项目目录里工作，后面的人能看到前面的汇报。不同成员的只读任务可以勾选「和上一项同时进行」，一起开始，互相看不到对方这一轮的汇报。改文件的任务始终一个一个来，同一位成员也不会同时做两项。执行时能看到每一步的状态和命令摘要。失败、停止或跳过任务后，点「继续未完成的」可以带上此前的补充说明和已完成任务的汇报。继续执行默认只读，需要写入时请重新确认。
 
 验收人最后要写明「通过」「不通过」或「无法确认」，界面按这一行显示结果，没写就算无法确认，不会当成通过。没有通过时点「按意见返工」，会带上验收意见重新分工，由你确认后才开始。
 
@@ -115,17 +115,21 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 | 只读（默认） | 所有成员读取项目，给出分析和改动建议。Codex 还能运行不改文件的命令（如 `git diff`、测试）；Antigravity、DeepSeek 等只用读文件工具，不能运行命令 |
 | 允许 Codex 修改项目文件 | 只对分给 Codex 的任务生效，限项目目录内，不提交、不推送、不切分支；需要你勾选确认，每次开工单独确认。其他成员仍然只读 |
 
-> 只有 Codex 有可靠的项目内写入沙盒，所以改文件的任务交给它，其他成员负责调研、审查和复核。建议在干净的 Git 工作区里开工，做完用 `git diff` 检查。
+> 上表说的是团队执行。只有 Codex 有可靠的项目内写入沙盒，所以改文件的任务交给它，其他成员负责调研、审查和复核。想让 Antigravity 或 DeepSeek 动手，可以在单聊里用[逐项审批](#逐项审批)。建议在干净的 Git 工作区里开工，做完用 `git diff` 检查。
 
 ## 其他能力
 
 | 场景 | 能做什么 |
 | --- | --- |
-| 单聊 | 选成员、模型和推理强度；Codex 可选只读 / 项目读写 / 单次完全访问；文字、代码、PDF 附件，Codex 与 Antigravity 支持图片 |
+| 单聊 | 选成员、模型和推理强度；Codex 可选只读 / 项目读写 / 单次完全访问；Antigravity、DeepSeek 和 WorkBuddy 可选[逐项审批](#逐项审批)；文字、代码、PDF 附件，Codex 与 Antigravity 支持图片 |
 | 接着聊历史 | 项目下列出同一目录的 Codex、Antigravity、Claude Desktop / Code、DeepSeek 和 WorkBuddy 本机历史，点开导入后可以换任何成员接着聊；未归档的 Codex / Antigravity 会话会**自动跟随**原窗口的新进展 |
 | 引用和侧聊 | 选中文字「添加到对话」或「在侧边聊天中提问」，侧聊只带选中的材料，不打扰主线 |
 | 中途补充 | Codex 回复时可以继续发消息，直接加入本轮，不用停下重来；其他成员会在本轮结束后处理 |
 | 撤销这轮改动 | 在 Git 项目里，成员改完文件后，回复下面列出这一轮改了哪些文件，可以一键退回，也可以再恢复。之后又被改过的文件不会被覆盖。详见[撤销的范围](#撤销一轮改动) |
+| 换人接着做 | 额度用完、登录过期或出错时，在失败提示里点「换人接着做」，把没答完的要求交给另一位成员。权限不会带过去 |
+| 从这里分叉 | 把某条消息之前的内容复制成一条新对话，换个做法再试，原对话不变。从自己的提问分叉时，原文会放回输入框 |
+| 整理对话 | 标题栏「…」里可以归档、删除或导出为 Markdown，也可以批量整理。归档的对话不在侧栏显示，仍能搜到。删除的对话在「最近删除」保留 30 天，官方客户端里的原会话不受影响 |
+| 快捷键 | **⌘K** 快速切换对话和常用操作，**⇧⌘O** 新对话，**⌘\\** 收起侧栏，**⌘,** 设置。Windows 用 Ctrl |
 | 搜索 | 左栏搜索框同时查标题和聊天内容，点结果直接跳到那条消息。还没打开过的客户端历史不在范围内 |
 | 让另一位审一下 | 单聊里成员答完后，一键请另一位成员只读审查：核对你的要求、回复和未提交的改动，给出「通过 / 需要修改」。意见放在这条回复下面，由你决定要不要引用给原来的成员 |
 | 查看过程 | 回复里展示 Agent 公开的阶段说明和命令摘要（不展示内部推理）；可写 Codex 完成后可展开查看文件变更摘要 |
@@ -136,6 +140,14 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 
 <p align="center"><img src="docs/review.png" width="760" alt="Antigravity 审查 Codex 的回复并建议修改，使用模拟数据" /></p>
 
+<a id="逐项审批"></a>
+**逐项审批。** Antigravity、DeepSeek 和 WorkBuddy 默认只读。在关联了项目的单聊里，从输入框的权限菜单选「逐项审批」后，它们可以改项目文件和运行命令，每一步都先停下来等你点「允许一次」。
+
+- 卡片会列出要改的文件和差异，或完整命令。命令要离开沙箱时会用黄色提醒：它可以联网，也能改动项目以外的文件，那部分无法撤销。
+- 直接写项目以外的文件、写 `.git`、内容不完整的请求会自动拒绝。5 分钟没有处理也按拒绝算。
+- 只能在这台电脑上选择和批准，手机和远程页面不行。群聊和团队执行里它们仍然只读。
+- 你在 Antigravity 自己的设置里设为始终允许的操作，它不会再问。
+
 <a id="撤销一轮改动"></a>
 **撤销一轮改动。** Codex 可写的每一轮开始前和结束后，Harness 会给项目各存一份快照，两份的差别就是这一轮的改动。团队执行里的每项写入任务也一样。
 
@@ -143,6 +155,8 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 - 只撤销这一轮动过的文件。其中任何一个后来又被改过，就整轮都不动，并告诉你是哪个文件。
 - 以下情况不提供撤销：项目没有用 Git、文件超过 2 万个或 500 MB、未提交的内容超过 200 MB、这一轮里提交过或切换过分支、同时有别的任务在改同一个项目。被 Git 忽略的文件不在范围内。
 - 按时间判断，所以这一轮期间你自己改的文件也会算在内，撤销前请看一眼文件列表。
+
+**每天自动备份。** 有变化的日子，Harness 每天在应用数据目录的 `backups/` 里存一份对话、附件和设置，保留最近 7 份，不含登录和配对信息，未额外加密。在「设置 → 备份」可以立即备份，或恢复到某一份。恢复之前会先把现在的内容再备份一次。永久删除的对话会留在已有的备份里，直到备份被新的替换。
 
 **意外中断后会自己恢复。** 后台服务崩溃后会自动重新启动，10 分钟内最多 3 次，之后停下来等你重新打开。磁盘写满时，已经收到的回复会先留在内存里，能写入后自动保存，其他对话不受影响。没发出的文字存在本机，刷新或重新打开后还在，附件需要重新添加。
 
@@ -155,8 +169,8 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 | 成员 | 接入方式 | 单聊 | 群聊 / 团队 | 团队执行时改文件 |
 | --- | --- | --- | --- | --- |
 | Codex | Mac 桌面对话直连已有 App Server，Windows 桌面对话使用原窗口，独立运行使用本机 CLI | ✓ | ✓ | ✓（需确认） |
-| Antigravity | 官方 CLI 的 ACP 会话；也可选择用 Mac / Windows 客户端窗口 | ✓ | ✓ | 只读 |
-| DeepSeek Harness / WorkBuddy | 本机 ACP 会话 | ✓ | ✓ | 只读 |
+| Antigravity | 官方 CLI 的 ACP 会话，单聊里可逐项审批；也可选择用 Mac / Windows 客户端窗口 | ✓ | ✓ | 只读 |
+| DeepSeek Harness / WorkBuddy | 本机 ACP 会话，单聊里可逐项审批 | ✓ | ✓ | 只读 |
 | Claude Code | 本人登录的官方 CLI，默认关闭 | ✓（只读） | ✓（只读） | — |
 | Gemini（实验） | 连接 Mac 客户端里已有的对话 | ✓ | — | — |
 | 本地 Bot | 基于上面任一模型 | ✓ | ✓ | 只读 |
@@ -175,13 +189,13 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 ```sh
 npm run test:migration  # 临时目录中记录旧命令调用次数并运行单元和界面测试
 npm test          # 单元测试覆盖权限边界、群聊与团队执行、用量去重和历史导入
-npm run test:ui   # 13 组 Playwright 界面脚本（需要 Chrome）
+npm run test:ui   # 14 组 Playwright 界面脚本（需要 Chrome）
 npm run build     # 构建界面到 dist/
 ```
 
 | 目录 | 内容 |
 | --- | --- |
-| `server/` | 本机 HTTP 服务。`engine.mjs` 调度单聊、群聊、会议和团队执行；`sessions.mjs` 管理每个对话的成员会话；`undo.mjs` 存快照和撤销；`service.mjs` 负责后台服务的升级和恢复；`acp.mjs`、`codex.mjs`、`claude-code.mjs` 连接各客户端；`store.mjs` 是 SQLite 存储 |
+| `server/` | 本机 HTTP 服务。`engine.mjs` 调度单聊、群聊、会议和团队执行；`sessions.mjs` 管理每个对话的成员会话；`undo.mjs` 存快照和撤销；`permissions.mjs` 核对并排队审批请求；`library.mjs`、`backup.mjs` 负责归档、删除和备份；`service.mjs` 负责后台服务的升级和恢复；`acp.mjs`、`codex.mjs`、`claude-code.mjs` 连接各客户端；`store.mjs` 是 SQLite 存储 |
 | `src/` | React 界面。`main.jsx` 主框架，`team.jsx` 组队与开工，`composer.jsx` 输入框，`theme.css` 视觉层 |
 | `mac/` | Swift 写的 macOS 外壳（WebKit 窗口、预览、手机桥接） |
 | `design/` | 图标源文件：`icon.svg`（App 图标）、`icon-full.svg`（手机和网页图标，满版）、`mark.svg`（界面标志，对勾跟随文字颜色）。导出的 PNG 在 `mac/Icon.png`、`public/phone/icon.png` 和 `docs/icon.png`，`npm run app` 用 `mac/Icon.png` 生成 `.icns` |
@@ -205,4 +219,4 @@ npm run build     # 构建界面到 dist/
 
 ### English summary
 
-OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members execute them one by one in your linked project, each reporting back, with a final verification step that must state pass or fail. In Git projects, the file changes of any single turn can be undone and restored with one click. In a one-to-one chat, one click asks a second member for a read-only review. While they work you can add notes, skip a task or redo the current one. Only Codex may write files, only inside the project, never commits, and only after you confirm. It can also import your local Codex, Antigravity, Claude and DeepSeek projects and conversations, and continue a conversation in its original client or as a separate thread. Runs on macOS 14+ and Windows 11; everything stays on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.
+OK Harness is a local, Chinese-first workbench that puts the coding agents you already use (Codex, Antigravity, DeepSeek Harness / WorkBuddy, Claude Code) into one conversation. Pick 2–4 members, let them answer independently, cross-review and summarize a plan; then click **让团队开工 (Start the team)**: the lead splits the plan into tasks, you confirm owners and permissions, and members work in your linked project, one at a time when writing and side by side for read-only tasks, each reporting back, with a final verification step that must state pass or fail. In Git projects, the file changes of any single turn can be undone and restored with one click. In a one-to-one chat, one click asks a second member for a read-only review. While they work you can add notes, skip a task or redo the current one. In team runs only Codex may write files, only inside the project, never commits, and only after you confirm. In a one-to-one chat, Antigravity and DeepSeek can write or run commands too, but every single step waits for your approval. Conversations can be branched, archived, exported to Markdown and backed up daily. It can also import your local Codex, Antigravity, Claude and DeepSeek projects and conversations, and continue a conversation in its original client or as a separate thread. Runs on macOS 14+ and Windows 11; everything stays on `127.0.0.1` with your own logins. `npm ci && npm run dev` to start. MIT licensed.

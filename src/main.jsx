@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   SquarePen,
@@ -20,22 +20,20 @@ import {
   Pause,
   Play,
   Square,
-  Bookmark,
-  NotebookPen,
   FileText,
-  Quote,
   RefreshCw,
   Pencil,
   Clock,
   Bot,
   UserRound,
-  ArrowDown,
   Search,
   Smartphone,
+  Activity,
+  Archive,
+  Download,
 } from 'lucide-react'
 import {
   time,
-  effortLabel,
   date,
   labels,
   api,
@@ -51,29 +49,28 @@ import {
 } from './common'
 import { Phone } from './phone'
 import { BrandMark } from './brand'
-import { Changes, MemberPicker, TeamBar, TeamPlan, TeamTasks } from './team'
+import { MemberPicker, TeamBar, TeamPlan, TeamTasks } from './team'
 import { Forms } from './forms'
 import { ProjectTree, ProjectDialog, ProjectSync, sources } from './projects'
 import { Composer, rememberAccess, moveNewDraft } from './composer'
 import { Connection, canStart, useClientStart } from './client-start'
 import { NewChatProject } from './new-chat-project'
 import { usePins, ExtensionLinks, Plugins, Routines } from './extensions'
-import { Files } from './files'
 import { ConfirmAccess } from './choices'
 import './style.css'
 import './chat.css'
 import './discussion.css'
-import { CodexApproval, Continuation, useHistoryFollow } from './follow'
-import { HistoryActivity, ToolActivity } from './activity'
+import { Approval, Continuation, useHistoryFollow } from './follow'
+import { drafts } from './drafts'
+import { DeleteConversation, exportConversation, Library, MoreActions } from './library'
+import { shortcut, Switcher, useShortcuts } from './switcher'
 import { Divider } from './panes'
 import './panes.css'
-import { SelectionActions } from './selection'
-import { Quoted, quoteLabel, validateDraft } from './quotes'
-import { ReviewButton, Reviews } from './review'
+import { validateDraft } from './quotes'
 import { SideChat } from './side-chat'
 import { MessageResults } from './search'
-import { NewVersion, ServiceNotice, useMatchingPage } from './status'
-import { placeTurns, TurnChanges } from './turn-changes'
+import { HandOver, NewVersion, ServiceNotice, useMatchingPage } from './status'
+import { reveal, Timeline } from './timeline'
 import './selection.css'
 import { BrowserPane } from './browser'
 import './browser.css'
@@ -110,7 +107,6 @@ const short = () => matchMedia('(max-width: 760px)').matches
 const narrow = () => matchMedia('(max-width: 1100px)').matches
 // One page or window, for as long as it is open.
 const viewId = crypto.randomUUID()
-const positions = new Map()
 function App() {
   const pinned = usePins()
   const memoryOpen = useRef(null)
@@ -163,11 +159,8 @@ function App() {
     if (short()) setLeft(false)
   }
   const jump = (seq) => {
-    const el = document.querySelector('.center [data-quote-source="' + seq + '"]')
-    if (!el) return
     if (narrow()) closeSide()
-    el.scrollIntoView({ block: 'center', behavior: 'instant' })
-    el.animate([{ background: 'var(--tint)' }, { background: 'transparent' }], { duration: 1500 })
+    reveal(ref.current, seq)
   }
   const ref = useRef(id),
     version = useRef(null),
@@ -348,23 +341,26 @@ function App() {
   const act = (...args) => run(...args).catch((err) => { if (!err.shown) toast(err.message) })
   const r = data?.selected?.id === id ? data.selected : null
   useMatchingPage(data)
-  // Open a found message once its conversation is on the page.
-  const target = useRef(null)
   const openMessage = (room, seq) => {
-    target.current = { room, seq }
-    positions.set(room, 0)
-    if (room === id) {
-      jump(seq)
-      target.current = null
-    } else select(room)
+    reveal(room, seq)
+    if (room !== id) select(room)
   }
-  useEffect(() => {
-    if (!r || target.current?.room !== r.id || !r.messages.some((m) => m.seq === target.current.seq)) return
-    const { seq } = target.current
-    target.current = null
-    requestAnimationFrame(() => jump(seq))
-  }, [r?.id, r?.messages.length])
   const follow = useHistoryFollow(auth === 'yes' && !data?.loading ? r : null)
+  const [switching, setSwitching] = useState(false)
+  const starting = auth === 'no' || !data || data.loading
+  useShortcuts(
+    starting
+      ? {}
+      : {
+          switcher: () => setSwitching((on) => !on),
+          fresh: () => {
+            fresh()
+            requestAnimationFrame(() => document.querySelector('.welcome textarea')?.focus())
+          },
+          sidebar: () => setLeft((on) => !on),
+          settings: () => open('settings'),
+        },
+  )
   if (auth === 'no') return <Pair login={login} error={error} />
   if (!data || data.loading)
     return (
@@ -408,8 +404,9 @@ function App() {
     setProject(id)
     requestAnimationFrame(() => document.querySelector('.welcome textarea')?.focus())
   }
+  // Archived conversations leave the lists but can still be found by name.
   const rooms = data.rooms.filter(
-    (t) => !t.sideOf && t.topic.toLowerCase().includes(query.trim().toLowerCase()),
+    (t) => !t.sideOf && (!t.archived || query.trim()) && t.topic.toLowerCase().includes(query.trim().toLowerCase()),
   )
   const row = (t) => (
     <Button
@@ -419,7 +416,7 @@ function App() {
       onClick={() => select(t.id)}
     >
       <span className="cut">{t.topic}</span>
-      {t.kind === 'meeting' ? <i className={t.state} /> : <small>{date(t.updated)}</small>}
+      {t.archived ? <small>已归档</small> : t.kind === 'meeting' ? <i className={t.state} /> : <small>{date(t.updated)}</small>}
     </Button>
   )
   const section = (heading, items) =>
@@ -505,6 +502,37 @@ function App() {
       ...options,
     })
   }
+  const branch = async (seq) => {
+    try {
+      const v = await run('branch', { seq })
+      // The question comes back as a draft, to be changed and asked again.
+      if (v.draft) drafts.set(v.id, { text: v.draft })
+      select(v.id)
+      toast('已复制到新对话，原对话不变')
+    } catch (err) {
+      toast(err.message)
+    }
+  }
+  const commands = [
+    { title: '新对话', icon: SquarePen, keys: shortcut('fresh'), run: () => fresh() },
+    { title: '新群聊', icon: MessagesSquare, run: () => fresh(who, project, true) },
+    ...(data.local
+      ? [
+          { title: '整理对话', icon: Archive, note: '归档、删除和恢复', run: () => open('library') },
+          { title: '用量中心', icon: Activity, run: () => open('usage') },
+        ]
+      : []),
+    ...(data.local && r
+      ? [{
+          title: '导出当前对话',
+          icon: Download,
+          note: 'Markdown 文件',
+          run: () => exportConversation(run, r.id).catch((err) => toast(err.message)),
+        }]
+      : []),
+    { title: left ? '收起侧栏' : '打开侧栏', icon: PanelLeft, keys: shortcut('sidebar'), run: () => setLeft(!left) },
+    { title: '设置', icon: Settings, note: '成员、备份和外观', keys: shortcut('settings'), run: () => open('settings') },
+  ]
   const selected = agent(who)
   const useDesktop = !team && selected.client && (selected.clientOnly || (route[who] ?? selected.clientFirst))
   const providers = data.agents.filter(
@@ -574,6 +602,9 @@ function App() {
                 <div className="search">
                   <Search size={16} />
                   <input placeholder="搜索标题和聊天内容" value={query} onChange={(ev) => search(ev.target.value)} />
+                  <Button className="switch-hint" title={'快速切换 ' + shortcut('switcher')} onClick={() => setSwitching(true)}>
+                    {shortcut('switcher')}
+                  </Button>
                 </div>
               )}
               {query.trim() && <MessageResults query={query} agent={agent} open={openMessage} />}
@@ -712,6 +743,7 @@ function App() {
                     </Button>
                   </>
                 )}
+                {data.local && <MoreActions {...{ r, act, run, toast, open }} />}
                 <Button
                   icon={MessageSquareText}
                   title="侧边聊天"
@@ -729,7 +761,7 @@ function App() {
             )}
             {newChat && <Button icon={Settings} title="设置" onClick={() => open('settings')} />}
           </header>
-          <ServiceNotice data={data} offline={auth === 'offline'} trouble={r?.trouble} />
+          <ServiceNotice data={data} offline={auth === 'offline'} trouble={r?.trouble} idle={newChat} />
           {newChat ? (
             <div className="welcome">
               {!initial && !data.agents.some((a) => a.id === who && canStart(a)) ? (
@@ -837,6 +869,22 @@ function App() {
                     <Button onClick={() => open('gemini')}>重新连接</Button>
                   </div>
                 )}
+                {r.archived && (
+                  <div className="origin row">
+                    <small>已归档，不在侧栏显示。继续发消息会自动移回。</small>
+                    {data.local && (
+                      <Button onClick={() => act('library', { action: 'unarchive', ids: [r.id] })}>取消归档</Button>
+                    )}
+                  </div>
+                )}
+                {r.branchOf && (
+                  <div className="origin row">
+                    <small className="cut">分叉自「{r.branchOf.topic}」 · 原对话保持不变</small>
+                    {data.rooms.some((t) => t.id === r.branchOf.id) && (
+                      <Button onClick={() => openMessage(r.branchOf.id, r.branchOf.seq)}>查看原对话</Button>
+                    )}
+                  </div>
+                )}
                 {r.contextSource && (
                   <div className="origin row">
                     <small className="cut">来自「{r.contextSource.topic}」 · 原对话保留，群聊仅讨论</small>
@@ -885,6 +933,11 @@ function App() {
                     document.querySelector('.center .box textarea')?.focus()
                   }}
                   saveMemory={data.local ? (body) => open('memory', body) : null}
+                  branch={
+                    data.local && r.kind === 'chat' && !r.sideOf && [...directIds, 'claude-history'].includes(r.members[0])
+                      ? branch
+                      : null
+                  }
                   picking={{
                     controller: quoteController,
                     quotes,
@@ -900,8 +953,12 @@ function App() {
                   }}
                 />
                 {r.continuation?.codex?.approval && (
-                  <CodexApproval key={r.continuation.codex.approval.key} prompt={r.continuation.codex.approval}
+                  <Approval key={r.continuation.codex.approval.key} prompt={r.continuation.codex.approval}
                     id={r.id} act={act} />
+                )}
+                {r.approval && (
+                  <Approval key={r.approval.key} prompt={r.approval} id={r.id} act={act} op="approve"
+                    who={agent(r.active || r.members[0]).name} />
                 )}
                 {r.usage?.history?.partial && !r.usage.preview && !r.active && (
                   <div className="origin">
@@ -921,6 +978,7 @@ function App() {
                     >
                       {r.checkingDesktop ? '读取回复' : '重试'}
                     </Button>
+                    {canHandoff && <HandOver {...{ r, providers, act }} />}
                     <Button onClick={() => act('stop')}>取消</Button>
                   </div>
                 )}
@@ -1237,8 +1295,23 @@ function App() {
             }}
           />
         )}
+        {switching && (
+          <Switcher {...{ data, agent, commands, select }} current={id} close={() => setSwitching(false)} />
+        )}
         {modal &&
-          (modal.type === 'plugins' ? (
+          (modal.type === 'library' ? (
+            <Library {...{ data, run, select }} current={id} close={() => show(null)} />
+          ) : modal.type === 'delete' && r ? (
+            <DeleteConversation
+              {...{ r, run }}
+              close={() => show(null)}
+              done={() => {
+                show(null)
+                select('')
+                toast('已删除，可在「整理全部对话」里恢复')
+              }}
+            />
+          ) : modal.type === 'plugins' ? (
             <Plugins {...{ data, open, pinned }} close={() => show(null)} />
           ) : modal.type === 'routines' ? (
             <Routines {...{ data, select }} project={r?.project || project} close={() => show(null)} />
@@ -1287,313 +1360,13 @@ function App() {
         {error && (
           <div
             className="toast"
-            role={/^已(复制|切到|同步|保存|添加|开启|取消)/.test(error) ? 'status' : 'alert'}
+            role={/^已(复制|切到|同步|保存|添加|开启|取消|删除)/.test(error) ? 'status' : 'alert'}
           >
             {error}
           </div>
         )}
       </div>
     </PreviewContext.Provider>
-  )
-}
-function HistoryReference({ item }) {
-  if (item.kind === 'quote')
-    return (
-      <div className="history-quote">
-        <blockquote>
-          <Quote size={14} />
-          <span>{item.excerpt}</span>
-        </blockquote>
-        {item.comment && <Rich body={item.comment} />}
-      </div>
-    )
-  return (
-    <div className="history-file" title="来自原会话的附件引用，未复制文件内容">
-      <FileText size={18} />
-      <span className="cut">{item.name}</span>
-      <small>历史附件</small>
-    </div>
-  )
-}
-function Timeline({ r, live, agent, agents, act, picking, jump, saveMemory, quoteReview, local }) {
-  const canReview = local && r.kind === 'chat' && !r.group && !r.sideOf && r.state !== 'closed'
-  const reviewBusy =
-    !!r.active || !!r.queue?.length || !!r.continuation?.codex || r.reviews?.some((v) => v.state === 'running')
-  const turns = placeTurns(r.messages, r.turns)
-  const expandedTools = useRef(null)
-  const expandedHistory = useRef(null)
-  const ref = useRef(),
-    [down, set] = useState(false)
-  const remember = React.useCallback(() => {
-    const el = ref.current
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 55
-    positions.set(r.id, bottom ? -1 : el.scrollTop)
-    set(!bottom)
-  }, [r.id])
-  const revealHistory = React.useCallback(
-    (section) => {
-      const el = ref.current
-      if (!el || !section) return
-      const viewport = el.getBoundingClientRect()
-      const box = section.getBoundingClientRect()
-      // Don't take the reader back if they scrolled away during the async lookup.
-      if (box.top < viewport.top - 1 || box.top >= viewport.bottom) return
-      const amount = Math.min(box.top - viewport.top - 8, box.bottom - viewport.bottom + 12)
-      if (amount > 0) el.scrollTop += amount
-      // Update synchronously, before ResizeObserver tries to follow the last message.
-      remember()
-    },
-    [remember],
-  )
-  useLayoutEffect(() => {
-    const el = ref.current
-    const last = positions.get(r.id) ?? -1
-    el.scrollTop = last < 0 ? el.scrollHeight : last
-    remember()
-  }, [r.messages.length, r.partial, r.summary, r.active, live?.version])
-  useLayoutEffect(() => {
-    const el = ref.current
-    const observer = new ResizeObserver(() => {
-      if (positions.get(r.id) === -1) el.scrollTop = el.scrollHeight
-    })
-    observer.observe(el)
-    observer.observe(el.firstElementChild)
-    return () => observer.disconnect()
-  }, [r.id])
-  return (
-    <div className="timeline" ref={ref} onScroll={remember}>
-      <div className="stream">
-        {r.group && !r.messages.length && (
-          <div className="empty-group">
-            <div>
-              {r.members.map((id) => (
-                <Avatar id={id} key={id} />
-              ))}
-            </div>
-            <h3>把同一个问题发给大家</h3>
-            <p>{r.members.map((id) => agent(id).name).join('、')} 会各自回答。输入 @ 可指定成员。</p>
-          </div>
-        )}
-        {r.messages.map((m, index) => {
-          const mine = m.author === 'me',
-            group = r.kind === 'meeting' || r.mixed || !!r.handoff
-          const marked = r.contextPins?.includes(m.seq)
-          const original =
-            local &&
-            ['codex', 'antigravity', 'claude'].includes(r.origin?.source) &&
-            r.origin.id &&
-            m.seq <= r.origin.through
-          const next = r.messages[index + 1]
-          return (
-            <React.Fragment key={m.seq}>
-              <div className={'message ' + (mine ? 'mine' : 'answer') + (group ? ' group' : '')} key={m.seq}>
-                {group && !mine && <Avatar id={m.author} />}
-                <div className="message-content">
-                  {mine && m.steered && <small className="note-tag">已加入正在进行的回复</small>}
-                  {mine && m.note && <small className="note-tag">补充说明 · 交给接下来的成员</small>}
-                  {group && !mine && (
-                    <div className="speaker">
-                      <b>{agent(m.author).name}</b>
-                      <small>
-                        {r.group
-                          ? [
-                              m.phase === 'work'
-                                ? '执行 · ' + (m.task || '分工')
-                                : m.phase === 'verify'
-                                  ? '验收'
-                                  : m.phase === 'synthesis'
-                                ? '汇总分工'
-                                : m.phase === 'review'
-                                  ? '交叉互评'
-                                  : m.phase === 'answers'
-                                    ? '独立回答'
-                                    : m.review
-                                      ? '互评'
-                                      : '第 ' + m.round + ' 轮',
-                              agent(m.author).models?.find((x) => x.id === m.model)?.label || m.model,
-                              m.effort && effortLabel(m.effort),
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')
-                          : m.author === 'claude-history'
-                            ? '历史记录'
-                            : m.author === r.host
-                              ? '主持人'
-                              : kind(agent(m.author))}
-                      </small>
-                    </div>
-                  )}
-                  {!mine && original && (
-                    <HistoryActivity
-                      room={r.id}
-                      expanded={expandedHistory}
-                      anchor={r.messages[index - 1]?.seq}
-                      seq={m.seq}
-                      onReveal={revealHistory}
-                      live={live?.through === m.seq ? live.activity : null}
-                    />
-                  )}
-                  {!mine && (
-                    <ToolActivity
-                      data={m}
-                      keepOpen={
-                        m.turn && m.turn === expandedTools.current?.turn ? expandedTools.current.index : false
-                      }
-                    />
-                  )}
-                  <div className="message-body" data-quote-source={m.seq}>
-                    <Quoted quotes={m.quotes} jump={jump} />
-                    <Files room={r.id} files={m.files} />
-                    {m.references?.map((item, i) => (
-                      <HistoryReference key={i} item={item} />
-                    ))}
-                    {m.body && <Rich body={m.body} />}
-                  </div>
-                  {turns.get(m.seq)?.map((turn) => (
-                    <TurnChanges key={turn.id} turn={turn} act={act} disabled={reviewBusy || r.work?.state === 'running'} />
-                  )) || (m.changes && <Changes changes={m.changes} />)}
-                  {canReview && !mine && (
-                    <Reviews
-                      reviews={(r.reviews || []).filter((v) => v.seq === m.seq)}
-                      {...{ agent, act }}
-                      quote={quoteReview}
-                    />
-                  )}
-                  {canReview && !mine && !next && !r.active && !r.reviews?.some((v) => v.seq === m.seq && v.state === 'running') && (
-                    <ReviewButton
-                      m={{ seq: m.seq, author: m.author === 'claude-history' ? 'claude-code' : m.author }}
-                      {...{ agents, act }}
-                      prominent={!!(m.changes?.count || turns.get(m.seq)?.some((t) => t.count))}
-                      disabled={reviewBusy}
-                    />
-                  )}
-                  <div className={'byline' + (marked ? ' marked' : '')}>
-                    <small>{time(m.at)}</small>
-                    <Clipboard
-                      body={[
-                        ...(m.quotes || []).map(quoteLabel),
-                        ...(m.references || []).map((ref) =>
-                          ref.kind === 'file'
-                            ? ref.name
-                            : [ref.excerpt, ref.comment].filter(Boolean).join('\n'),
-                        ),
-                        m.body,
-                      ]
-                        .filter(Boolean)
-                        .join('\n\n')}
-                    />
-                    {saveMemory && m.body && (
-                      <Button
-                        title="保存到 Basic Memory"
-                        icon={NotebookPen}
-                        onClick={() => saveMemory(m.body)}
-                      />
-                    )}
-                    {r.kind === 'chat' && (
-                      <Button
-                        icon={Bookmark}
-                        aria-pressed={!!marked}
-                        title={marked ? '取消重点' : '标记为上下文重点'}
-                        onClick={() => act('contextPin', { seq: m.seq })}
-                      />
-                    )}
-                  </div>
-                </div>
-              </div>
-              {original && !next && live?.through === m.seq && live.trailing && (
-                <ToolActivity activity={live.trailing} source={'after-' + m.seq} preview />
-              )}
-              {original && mine && (!next || next.author === 'me' || next.seq > r.origin.through) && (
-                <HistoryActivity
-                  room={r.id}
-                  expanded={expandedHistory}
-                  anchor={m.seq}
-                  seq={m.seq}
-                  onReveal={revealHistory}
-                  live={live?.through === m.seq ? live.activity : null}
-                />
-              )}
-            </React.Fragment>
-          )
-        })}
-        {r.group &&
-          Object.entries(r.groupIssues || {}).map(([id, error]) => (
-            <div className="group-issue" key={id}>
-              <Avatar id={id} />
-              <b>{agent(id).name}</b>
-              {error}
-            </div>
-          ))}
-        {r.group && r.interrupted && <small>本轮已停止，已收到的回复均已保留。</small>}
-        {r.group &&
-          r.responding?.map((id) => (
-            <div className="message answer group" key={id}>
-              <Avatar id={id} />
-              <div>
-                <b>{agent(id).name}</b>
-                <ToolActivity activity={r.liveActivity?.[id]} source={r.turn + '-' + id} />
-                <small className="typing">
-                  {' '}
-                  {r.phase === 'work'
-                    ? '正在执行「' + (r.work?.tasks.find((t) => t.state === 'running')?.title || '分工') + '」…'
-                    : r.phase === 'verify'
-                      ? '正在验收…'
-                      : r.phase === 'synthesis'
-                        ? '正在汇总方案和分工…'
-                        : r.review
-                          ? '正在互评…'
-                          : '正在独立回答…'}
-                </small>
-              </div>
-            </div>
-          ))}
-        {live?.preview && live.pending && live.through === r.messages.at(-1)?.seq &&
-          r.messages.at(-1)?.author === 'me' && (
-            <div className="message answer"><div><Rich body={live.preview} /></div></div>
-          )}
-        {r.error && <ToolActivity data={r.failedTools} />}
-        {r.active && !r.group && (
-          <div className="message answer">
-            {(r.kind === 'meeting' || r.mixed) && <Avatar id={r.active} />}
-            <div>
-              {(r.kind === 'meeting' || r.mixed) && <b>{agent(r.active).name}</b>}
-              <ToolActivity
-                key={r.turn}
-                data={r.liveUsage}
-                activity={r.liveActivity?.[r.active]}
-                source={r.turn}
-                remember={(index) => {
-                  expandedTools.current = index ? { turn: r.turn, index } : null
-                }}
-              />
-              {!r.partial && <small className="typing"> 正在回复…</small>}
-              <div data-quote-source={'live-' + r.turn}>
-                <Rich body={r.partial || ''} />
-              </div>
-            </div>
-          </div>
-        )}
-        {r.summary && (
-          <div className="summary" data-quote-source="summary">
-            <h3>
-              <FileText size={19} /> {r.group ? '群聊纪要' : '会议纪要'}
-            </h3>
-            <Rich body={r.summary} />
-          </div>
-        )}
-        <SelectionActions scope={ref} {...picking} />
-        {down && (
-          <Button
-            className="jump"
-            title="最新消息"
-            icon={ArrowDown}
-            onClick={() => {
-              ref.current.scrollTop = ref.current.scrollHeight
-            }}
-          />
-        )}
-      </div>
-    </div>
   )
 }
 createRoot(document.getElementById('root')).render(location.pathname === '/phone/' ? <Phone /> : <App />)

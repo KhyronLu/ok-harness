@@ -6,8 +6,8 @@
 <key>CFBundleName</key><string>OK Harness</string>
 <key>CFBundleIconFile</key><string>Icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.8.2</string>
-<key>CFBundleVersion</key><string>23</string>
+<key>CFBundleShortVersionString</key><string>0.8.3</string>
+<key>CFBundleVersion</key><string>24</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSDocumentsFolderUsageDescription</key><string>用于核对「文稿」中的项目目录、读取 Git 分支，以及处理你选择的项目文件。</string>
 <key>NSLocalNetworkUsageDescription</key><string>开启手机连接后，允许已配对的手机在同一局域网查看和操作你选定的对话。</string>

@@ -442,7 +442,16 @@ test('monitoring, discovery and Codex approvals deny remote clients even with a 
     'plugins',
     'routines',
     'context',
+    'library',
+    'export',
+    'backups',
+    'approve',
   ])
     assert.equal((await post(op, true, auth.cookie)).status, 403)
+  // Being named does not help either: nothing was moved, deleted or copied.
+  assert.equal((await post('library', true, auth.cookie, { action: 'delete', ids: [id] })).status, 403)
+  assert.equal((await post('backups', true, auth.cookie, { action: 'create' })).status, 403)
+  assert.notEqual((await post('branch', true, auth.cookie, { id, seq: 1 })).status, 200)
+  assert(s.room(id))
   assert.equal(probes, 0)
 })
