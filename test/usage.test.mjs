@@ -426,6 +426,7 @@ test('monitoring, discovery and Codex approvals deny remote clients even with a 
   assert.equal((await post('codexApproval', true, auth.cookie, decision)).status, 403)
   for (const op of [
     'projectSync',
+    'projectDirectory',
     'importHistory',
     'projectThreads',
     'gemini',

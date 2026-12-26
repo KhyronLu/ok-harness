@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { database, hash } from '../server/store.mjs'
@@ -8,6 +8,7 @@ import { identity, localRecord, projectCatalog, projectKey, rememberLocal, sameF
 import { projectDiscovery } from '../server/discovery.mjs'
 import { migrate } from '../server/migration.mjs'
 import { routines } from '../server/routines.mjs'
+import { web } from '../server/web.mjs'
 
 // macOS numbers its disks again at every start and whenever one is connected,
 // so a saved number can differ although nobody touched the folder.
@@ -63,6 +64,8 @@ test('a folder on another disk needs the same creation time', async (t) => {
   assert(sameFolder(s, now, now))
   assert(sameFolder(s, now.with(1, '6'), away))
   assert(!sameFolder(s, now.with(1, '6').with(3, '5'), away))
+  assert(!sameFolder(s, now.with(3, '5'), now.with(3, '6')))
+  assert(!sameFolder(s, now.with(1, '6').with(3, '5'), now.with(3, '6')))
   // Without a creation time only the disk with our own data is trusted.
   assert(!sameFolder(s, now.with(1, '6').slice(0, 3), away))
   assert(!sameFolder(s, now.with(1, '6').with(3, ''), away.with(3, '')))
@@ -71,6 +74,101 @@ test('a folder on another disk needs the same creation time', async (t) => {
   assert(!sameFolder(s, now.with(0, path + '-other'), now))
   assert(!sameFolder(s, null, now))
   assert(!sameFolder(s, now, null))
+})
+
+async function linkedFolder(t) {
+  const f = fixture(t)
+  const { s, path } = f
+  const p = await rememberLocal(s, path)
+  const app = web(s, f.root, { load: async () => ({ agents: [] }), historyList: async () => ({ items: [] }) })
+  await app.refresh()
+  await new Promise((done) => app.server.listen(0, '127.0.0.1', done))
+  t.after(() => { app.server.close(); app.server.closeAllConnections() })
+  const post = async (body, session = 'local', op = 'projectDirectory') => {
+    s.set('auth:' + hash(session), { expires: Date.now() + 60000 })
+    const res = await fetch('http://127.0.0.1:' + app.server.address().port + '/api/' + op, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-okh': '1', cookie: 'okh=' + session },
+      body: JSON.stringify({ project: p.id, ...body }),
+    })
+    return { status: res.status, ...await res.json() }
+  }
+  const inspect = () => post({ action: 'check' })
+  const accept = (token, session) => post({ action: 'confirm', confirm: true, token }, session)
+  return { ...f, app, p, post, inspect, accept }
+}
+
+test('checking an offline folder revives only the original, never a missing path or a redirect', async (t) => {
+  const { s, path, p, app, inspect } = await linkedFolder(t)
+  const before = projectKey(s, p)
+  renameSync(path, path + '-away')
+  await app.refresh()
+  assert(app.engine.project(p.id).offline)
+  assert.equal((await inspect()).status, 409)
+  symlinkSync(path + '-away', path, 'junction')
+  assert.equal((await inspect()).status, 409)
+  rmSync(path)
+  renameSync(path + '-away', path)
+  const { project } = await inspect()
+  assert.equal(project.id, p.id)
+  assert(!app.engine.project(p.id).offline)
+  assert.equal(projectKey(s, project), before)
+  assert.equal(await verifyProject(s, project), path)
+})
+
+test('confirmation is local to one window and one replacement, and refuses active jobs or worktrees', async (t) => {
+  const { s, path, p, replace, post, inspect, accept } = await linkedFolder(t)
+  const r = s.create({ topic: 'Working', members: ['codex'], project: p.id })
+  replace()
+  const { token } = await inspect()
+  assert(token)
+  assert.equal((await post({ action: 'confirm', token })).status, 403)
+  assert.equal((await accept(token, 'second')).status, 409)
+  renameSync(path, path + '-another')
+  mkdirSync(path)
+  assert.equal((await accept(token)).status, 409)
+  const next = (await inspect()).token
+  s.save({ ...r, active: 'codex' })
+  assert.equal((await accept(next)).status, 409)
+  s.save(r)
+  s.set('team-tree:' + r.id, { id: 'pending' })
+  assert.equal((await accept(next)).status, 409)
+  await assert.rejects(verifyProject(s, p), /被替换/)
+})
+
+test('reconnecting preserves dialogue but retires old sessions, permissions, automation and undo', async (t) => {
+  const { s, path, p, app, replace, inspect, accept, post } = await linkedFolder(t)
+  const binding = projectKey(s, p)
+  const r = s.create({ kind: 'chat', topic: 'Before', members: ['codex'], project: p.id })
+  s.append(r.id, 'me', 'keep this', [])
+  s.set('routine:work', { id: 'work', project: p.id, enabled: true, pathKey: 'old', log: [] })
+  s.set('phone:test', { key: 'test', expires: Date.now() + 60000, grants: [{ id: r.id, write: true }] })
+  s.set('session:' + r.id, { cwd: path })
+  s.set('session:' + r.id + '#codex', { cwd: path })
+  s.set('undo:' + r.id, [{ id: 'old turn' }])
+  s.set('session:unrelated', { cwd: 'other' })
+  replace()
+  const { token } = await inspect()
+  assert.equal(s.get('routine:work').enabled, true)
+  assert.equal(s.get('session:' + r.id).cwd, path)
+  const { project } = await accept(token)
+  assert.equal(project.id, p.id)
+  assert.notEqual(projectKey(s, project), binding)
+  assert.equal((await accept(token)).status, 409)
+  assert.equal(await verifyProject(s, app.engine.project(p.id)), path)
+  await assert.rejects(verifyProject(s, p), /被替换/)
+  assert.equal(s.read(r.id)[0].body, 'keep this')
+  assert.equal(s.get('routine:work').enabled, false)
+  assert.equal(s.get('routine:work').pathKey, null)
+  assert.equal(s.get('phone:test'), null)
+  assert.equal(s.get('session:' + r.id), null)
+  assert.equal(s.get('session:' + r.id + '#codex'), null)
+  assert.equal(s.get('undo:' + r.id), null)
+  assert.equal(s.get('session:unrelated').cwd, 'other')
+  assert.equal((await post({ id: r.id, access: 'workspace-write', body: 'old' }, 'local', 'post')).status, 409)
+  await app.refresh()
+  assert.equal(projectKey(s, app.engine.project(p.id)), projectKey(s, project))
+  assert.equal((await rememberLocal(s, path)).generation, project.generation)
 })
 
 test('importing again after a restart does not skip a known project', async (t) => {

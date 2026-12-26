@@ -9,12 +9,17 @@ import { SelectionActions } from './selection'
 import { Changes } from './team'
 import { placeTurns, TurnChanges } from './turn-changes'
 
-// A long conversation starts with its newest messages. Older ones are added
-// while the reader scrolls up, so opening and streaming stay equally fast.
+// Follow the last page by default. A search or quote opens one page around
+// the target. Keep up to three pages when scrolling in either direction.
 const page = 60
-const tail = (messages) => messages[messages.length - page]?.seq || 0
-// Where the reader was: the scroll position, -1 for the end, and the first
-// message that was on the page.
+const limit = page * 3
+const bounds = (start, end, total) => ({ start, end, tail: end === total })
+const around = (index, total) => {
+  const start = Math.max(0, Math.min(index - page / 2, total - page))
+  return bounds(start, Math.min(total, start + page), total)
+}
+// Message arrays are append-only. Keep the range and its scroll offset
+// together so switching rooms doesn't change which messages are on screen.
 const positions = new Map()
 
 // Show one message, even if it is not on the page yet or its conversation is
@@ -192,28 +197,42 @@ export function Timeline({ r, live, agent, agents, act, picking, jump, saveMemor
   // The roster arrives anew with every update, mostly unchanged.
   const roster = useRef(agents)
   if (roster.current !== agents && JSON.stringify(roster.current) !== JSON.stringify(agents)) roster.current = agents
-  const [from, setFrom] = useState(() => {
-    const last = positions.get(r.id)
-    return last?.top >= 0 ? last.from : tail(r.messages)
-  })
-  const start = Math.max(0, r.messages.findIndex((m) => m.seq >= from))
-  const visible = r.messages.slice(start)
+  const total = r.messages.length
+  const [range, move] = useState(() => positions.get(r.id)?.range || null)
+  // A long room may still be loading in batches when the reader returns.
+  const pending = range && range.end > total
+  const start = !pending && range ? range.start : Math.max(0, total - page)
+  // Keep adding new replies below a reader on the last page until it fills.
+  const end = !pending && range && !range.tail ? range.end : Math.min(total, start + limit)
+  const newer = end < total
+  const visible = r.messages.slice(start, end)
   const [asked, look] = useReducer((n) => n + 1, 0)
   const anchor = useRef(null)
-  const ref = useRef(),
-    [down, set] = useState(false)
+  const ref = useRef()
+  const bottom = React.useCallback(() => {
+    positions.delete(r.id)
+    move(null)
+  }, [r.id])
   const remember = React.useCallback(() => {
+    if (pending) return
     const el = ref.current
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 55
-    positions.set(r.id, { top: bottom ? -1 : el.scrollTop, from })
-    set(!bottom)
-  }, [r.id, from])
-  // Add earlier messages above without moving what is being read.
-  const older = (first = Math.max(0, start - page)) => {
-    if (!start || anchor.current) return
-    const node = ref.current.querySelector('.message')
-    anchor.current = { node, top: node?.getBoundingClientRect().top }
-    setFrom(r.messages[first].seq)
+    if (!newer && el.scrollHeight - el.scrollTop - el.clientHeight < 55) return bottom()
+    const keep = bounds(start, end, total)
+    positions.set(r.id, { top: el.scrollTop, range: keep })
+    if (!range) move(keep)
+  }, [r.id, range, start, end, total, newer, pending, bottom])
+  // When adding a page, keep the row at the edge we're reading fixed even
+  // if rows are also being dropped from the opposite end.
+  const extend = (forward) => {
+    if (pending || anchor.current || (forward ? !newer : !start)) return
+    const bodies = ref.current.querySelectorAll('.message-body')
+    const node = bodies[forward ? bodies.length - 1 : 0]
+    anchor.current = { node, top: node.getBoundingClientRect().top }
+    const first = forward ? start : Math.max(0, start - page)
+    const last = forward ? Math.min(total, end + page) : end
+    move(forward
+      ? bounds(Math.max(first, last - limit), last, total)
+      : bounds(first, Math.min(last, first + limit), total))
   }
   const latest = useRef()
   latest.current = remember
@@ -229,47 +248,32 @@ export function Timeline({ r, live, agent, agents, act, picking, jump, saveMemor
     // Update synchronously, before ResizeObserver tries to follow the last message.
     latest.current()
   }, [])
-  useLayoutEffect(() => {
-    const el = ref.current
-    const held = anchor.current
-    anchor.current = null
-    if (held?.node?.isConnected) {
-      el.scrollTop += held.node.getBoundingClientRect().top - held.top
-      remember()
-    } else if (positions.get(r.id)?.top === -1) {
-      el.scrollTop = el.scrollHeight
-      remember()
-    }
-  }, [from])
-  useLayoutEffect(() => {
-    const el = ref.current
-    const last = positions.get(r.id)?.top ?? -1
-    el.scrollTop = last < 0 ? el.scrollHeight : last
-    remember()
-  }, [r.messages.length, r.partial, r.summary, r.active, live?.version])
-  // At the end of a conversation that keeps growing, let go of old messages.
-  useEffect(() => {
-    if (visible.length > page * 3 && positions.get(r.id)?.top === -1) setFrom(tail(r.messages))
-  }, [r.messages.length])
   useEffect(() => {
     waiting.add(look)
     return () => void waiting.delete(look)
   }, [])
   useLayoutEffect(() => {
-    if (wanted?.room !== r.id) return
-    const index = r.messages.findIndex((m) => m.seq === wanted.seq)
-    if (index < 0) return
-    if (index < start) return setFrom(r.messages[Math.max(0, index - 10)].seq)
-    const el = ref.current.querySelector('[data-quote-source="' + wanted.seq + '"]')
-    wanted = null
-    el.scrollIntoView({ block: 'center', behavior: 'instant' })
-    el.animate([{ background: 'var(--tint)' }, { background: 'transparent' }], { duration: 1500 })
+    const el = ref.current
+    const held = anchor.current
+    anchor.current = null
+    const index = wanted?.room === r.id ? r.messages.findIndex((m) => m.seq === wanted.seq) : -1
+    if (index >= 0) {
+      if (pending || index < start || index >= end) return move(around(index, total))
+      const target = el.querySelector('[data-quote-source="' + wanted.seq + '"]')
+      wanted = null
+      target.scrollIntoView({ block: 'center', behavior: 'instant' })
+      target.animate([{ background: 'var(--tint)' }, { background: 'transparent' }], { duration: 1500 })
+    } else if (held?.node.isConnected) {
+      el.scrollTop += held.node.getBoundingClientRect().top - held.top
+    } else {
+      el.scrollTop = positions.get(r.id)?.top ?? el.scrollHeight
+    }
     remember()
-  }, [asked, r.messages.length, from])
+  }, [asked, range, total, r.partial, r.summary, r.active, live?.version])
   useLayoutEffect(() => {
     const el = ref.current
     const observer = new ResizeObserver(() => {
-      if (positions.get(r.id)?.top === -1) el.scrollTop = el.scrollHeight
+      if (!positions.has(r.id)) el.scrollTop = el.scrollHeight
     })
     observer.observe(el)
     observer.observe(el.firstElementChild)
@@ -280,8 +284,10 @@ export function Timeline({ r, live, agent, agents, act, picking, jump, saveMemor
       className="timeline"
       ref={ref}
       onScroll={(ev) => {
+        const el = ev.currentTarget
         remember()
-        if (ev.currentTarget.scrollTop < 500) older()
+        if (el.scrollTop < 500) extend(false)
+        else if (el.scrollHeight - el.scrollTop - el.clientHeight < 500) extend(true)
       }}
     >
       <div className="stream">
@@ -297,13 +303,13 @@ export function Timeline({ r, live, agent, agents, act, picking, jump, saveMemor
           </div>
         )}
         {start > 0 && (
-          <Button className="older" icon={ArrowUp} onClick={() => older()}>
+          <Button className="older" icon={ArrowUp} onClick={() => extend(false)}>
             更早的消息还有 {start} 条
           </Button>
         )}
         {visible.map((m, i) => {
           const mine = m.author === 'me'
-          const next = visible[i + 1]
+          const next = r.messages[start + i + 1]
           const original =
             !!local &&
             ['codex', 'antigravity', 'claude'].includes(r.origin?.source) &&
@@ -338,7 +344,12 @@ export function Timeline({ r, live, agent, agents, act, picking, jump, saveMemor
             />
           )
         })}
-        {r.group &&
+        {newer && (
+          <Button className="older" icon={ArrowDown} onClick={() => extend(true)}>
+            更新的消息还有 {total - end} 条
+          </Button>
+        )}
+        {!newer && r.group &&
           Object.entries(r.groupIssues || {}).map(([id, error]) => (
             <div className="group-issue" key={id}>
               <Avatar id={id} />
@@ -346,8 +357,8 @@ export function Timeline({ r, live, agent, agents, act, picking, jump, saveMemor
               {error}
             </div>
           ))}
-        {r.group && r.interrupted && <small>本轮已停止，已收到的回复均已保留。</small>}
-        {r.group &&
+        {!newer && r.group && r.interrupted && <small>本轮已停止，已收到的回复均已保留。</small>}
+        {!newer && r.group &&
           r.responding?.map((id) => (
             <div className="message answer group" key={id}>
               <Avatar id={id} />
@@ -369,12 +380,12 @@ export function Timeline({ r, live, agent, agents, act, picking, jump, saveMemor
               </div>
             </div>
           ))}
-        {live?.preview && live.pending && live.through === r.messages.at(-1)?.seq &&
+        {!newer && live?.preview && live.pending && live.through === r.messages.at(-1)?.seq &&
           r.messages.at(-1)?.author === 'me' && (
             <div className="message answer"><div><Rich body={live.preview} /></div></div>
           )}
-        {r.error && <ToolActivity data={r.failedTools} />}
-        {r.active && !r.group && (
+        {!newer && r.error && <ToolActivity data={r.failedTools} />}
+        {!newer && r.active && !r.group && (
           <div className="message answer">
             {(r.kind === 'meeting' || r.mixed) && <Avatar id={r.active} />}
             <div>
@@ -395,7 +406,7 @@ export function Timeline({ r, live, agent, agents, act, picking, jump, saveMemor
             </div>
           </div>
         )}
-        {r.summary && (
+        {!newer && r.summary && (
           <div className="summary" data-quote-source="summary">
             <h3>
               <FileText size={19} /> {r.group ? '群聊纪要' : '会议纪要'}
@@ -404,16 +415,7 @@ export function Timeline({ r, live, agent, agents, act, picking, jump, saveMemor
           </div>
         )}
         <SelectionActions scope={ref} {...picking} />
-        {down && (
-          <Button
-            className="jump"
-            title="最新消息"
-            icon={ArrowDown}
-            onClick={() => {
-              ref.current.scrollTop = ref.current.scrollHeight
-            }}
-          />
-        )}
+        {range && <Button className="jump" title="最新消息" icon={ArrowDown} onClick={bottom} />}
       </div>
     </div>
   )

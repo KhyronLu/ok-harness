@@ -34,6 +34,7 @@ import {
   pickFolder,
   registerProject,
   rememberLocal,
+  checkDirectory,
   projectCatalog,
   cachedProjectIndex,
   protectedProject,
@@ -311,6 +312,32 @@ export function web(
     phone.busy.has(r.id) ||
     busy.has('coordinate:' + r.id)
   const idleAt = (p) => !s.rooms().some((r) => samePath(e.project(r.project)?.path, p.path) && working(r))
+
+  // A re-clone keeps the conversation history, never the old working
+  // directory, previous approvals or Git snapshots. Include restorable chats.
+  function releaseDirectory(p) {
+    const rooms = [...s.rooms(), ...s.list('trash:').flatMap((x) => x.rooms)].filter((r) => r.project === p.id)
+    check(idleAt(p) && !rooms.some((r) => r.summarizing || r.requestAccess || s.get('gemini-pending:' + r.id)),
+      '请先完成或取消这个项目中未结束的任务', 409)
+    check(!rooms.some((r) => pendingTree(s, r.id)), '项目还有独立工作树，请恢复原目录并先处理工作树', 409)
+    const erase = s.db.prepare('DELETE FROM records WHERE k=?')
+    for (const r of rooms) {
+      if (sessions) {
+        sessions.drop(r.id)
+        sessions.dropGroup(r.id)
+      } else {
+        erase.run('session:' + r.id)
+        s.db.prepare('DELETE FROM records WHERE k GLOB ?').run('session:' + r.id + '#*')
+      }
+      erase.run('undone:' + r.id)
+      for (const scope of undoScopes(r)) erase.run('undo:' + scope)
+      previews.delete(r.id)
+    }
+    for (const task of s.list('routine:'))
+      if (task.project === p.id)
+        s.set('routine:' + task.id, { ...task, enabled: false, next: null, pathKey: null, rev: uid() })
+    phone.forget(p.id)
+  }
   // Nothing is being answered, sent or written anywhere.
   const quiet = () =>
     !phone.busy.size &&
@@ -562,6 +589,22 @@ export function web(
         projectRevision++
         return result
       })
+    }
+    if (op === 'projectDirectory') {
+      check(local, '检查目录仅限本机', 403)
+      const p = inv.projects.find((p) => p.id === a.project)
+      check(settled && p?.path, '请等待项目加载完成', 409)
+      return exclusive('register', () => exclusive('switch:' + pathKey(p.path), async () => {
+        const result = await checkDirectory(s, p, session, a, () => releaseDirectory(p))
+        if (result.project) {
+          const next = result.project
+          if (!inv.projects.some((row) => row.id === next.repo)) Object.assign(next, { repo: next.id, main: true })
+          inv.projects = inv.projects.map((row) => row.id === next.id ? next : row)
+          projectRevision++
+          epoch = uid()
+        }
+        return result
+      }))
     }
     if (op === 'projectAdd') {
       check(local, '仅限本机', 403)
@@ -1031,6 +1074,12 @@ export function web(
       }
     }
     const files = ['create', 'post'].includes(op) && a.files ? await prepareFiles(a.files) : []
+    // Attachment processing can outlive a directory change in another window.
+    if (['create', 'post'].includes(op) && ['workspace-write', 'danger-full-access', 'ask'].includes(a.access)) {
+      const p = e.project(op === 'create' ? a.project : s.room(a.id).project)
+      check(p?.generation === a.generation && !(p?.path && busy.has('switch:' + pathKey(p.path))),
+        '项目目录正在切换或已更换，请刷新并重新选择权限', 409)
+    }
     if (a.id && ['post', 'model', 'handoff', 'undoHandoff', 'resume', 'round', 'pause'].includes(op))
       check(!phone.busy.has(a.id), '正在向原会话发送，请稍候', 409)
     if (['handoff', 'close'].includes(op) && a.id && shared)

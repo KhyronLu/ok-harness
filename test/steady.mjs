@@ -60,10 +60,25 @@ try {
   const p = await browser.newPage({ viewport: { width: 1280, height: 860 } })
   p.setDefaultTimeout(6500)
   p.on('pageerror', (err) => errors.push(err.message))
-  await p.goto('http://127.0.0.1:' + port + '/#' + ticket(s))
-  await p.getByText('本机在线').waitFor()
   const create = (topic) =>
     app.engine.action('create', { kind: 'chat', topic, members: ['codex'], project: 'p', models: { codex: 'm' } }, { local: true }).id
+  // A notification can launch the Mac app, then arrive while the page is
+  // waiting for its very first state. Only the last click should win.
+  const initial = create('上次的对话')
+  const notified = create('通知里的对话')
+  await p.route('**/api/state', async (route) => {
+    const response = await route.fetch()
+    await p.evaluate((ids) => {
+      for (const id of ids) {
+        localStorage.room = id
+        window.dispatchEvent(new CustomEvent('okh-open', { detail: id }))
+      }
+    }, [initial, notified])
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await p.goto('http://127.0.0.1:' + port + '/#' + ticket(s))
+  await p.getByText('本机在线').waitFor()
+  await p.getByRole('heading', { name: '通知里的对话' }).waitFor()
   const show = (id) =>
     p.waitForFunction((id) => {
       window.dispatchEvent(new CustomEvent('okh-open', { detail: id }))

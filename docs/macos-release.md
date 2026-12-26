@@ -4,7 +4,7 @@
 
 ## 发行前
 
-- 在可信的干净工作区核对版本、代码、依赖、许可和发布范围。使用目标架构的 macOS、Xcode 和自带许可证的独立 Node.js 24。执行 `npm ci`、`npm test`、`npm run build`、`npm run test:ui`、`npm run test:mac`、`npm run test:phone` 和 `npm run check:public -- --strict`。
+- 在可信的干净工作区核对版本、代码、依赖、许可和发布范围。使用目标架构的 macOS、Xcode 和自带许可证的独立 Node.js 24。先执行 `npm ci` 和 `npm run build` 生成测试需要的 `dist/`。再执行 `npm run test:migration`（包含单元和界面测试）、`npm run test:mac`、`npm run test:phone` 和 `npm run check:public -- --strict`。
 - 通过 [Apple 开发者账户](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) 取得 **Developer ID Application** 签名身份。Apple Development 用于本机开发。运行 `security find-identity -v -p codesigning` 找到签名指纹。身份列表不能单独证明证书尚未吊销。
 - 参照 [Apple 公证指南](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)，在发布机用 `xcrun notarytool store-credentials` 交互创建钥匙串配置。不要向仓库、发布附件或日志写入证书私钥、账号密码或公证凭据。
 

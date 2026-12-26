@@ -48,14 +48,20 @@ export async function runDesktopHelper(source, native, request, signal, onPost =
     stdio: ['pipe', 'pipe', 'ignore'],
   })
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(request.text ? 190000 : 14000)])
-  const cancel = () => proc.kill()
-  proc.once('error', () => proc.stdout.destroy())
+  const lines = createInterface({ input: proc.stdout })
+  // A failed spawn closes stdout without an 'end' event. Close the reader
+  // explicitly so a missing bridge doesn't block the whole member list.
+  const cancel = () => {
+    lines.close()
+    proc.kill()
+  }
+  proc.once('error', () => lines.close())
   proc.stdin.on('error', () => {})
   timeout.addEventListener('abort', cancel, { once: true })
   try {
     timeout.throwIfAborted()
     proc.stdin.end(JSON.stringify(request))
-    for await (const line of createInterface({ input: proc.stdout })) {
+    for await (const line of lines) {
       const data = JSON.parse(line)
       if (data.posting) onPost(data.before)
       else return data

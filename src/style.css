@@ -929,6 +929,17 @@ form footer {
 .project-options .path {
   overflow-wrap: anywhere;
 }
+.project-options.reconnect {
+  gap: 16px;
+  line-height: 1.6;
+}
+.project-options.reconnect p {
+  margin: 0;
+}
+.project-options.reconnect .path {
+  min-width: 0;
+  font-size: 13px;
+}
 .switch-mode {
   padding: 3px;
   background: var(--rail);

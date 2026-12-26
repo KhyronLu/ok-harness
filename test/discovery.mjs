@@ -1,6 +1,6 @@
 import { chromium, webkit } from 'playwright'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, realpathSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { web, ticket } from '../server/web.mjs'
@@ -135,9 +135,35 @@ try {
   const updated = s.rooms().find((r) => r.origin.id === 'example-2')
   assert.equal(s.read(updated.id).at(-1).body, 'elsewhere')
   assert.equal(await draft.inputValue(), 'keep this draft')
+  // A freshly cloned folder at the same path must be confirmed in this
+  // window. Checking or dismissing the prompt never changes the registration.
+  const saved = () => s.get('registered:' + original.project)
+  const before = saved()
+  renameSync(path, path + '-old')
+  mkdirSync(path)
+  const checkDirectory = async () => {
+    await click('Example Studio 的项目选项')
+    await click('检查目录')
+    await modal.getByText('重新关联项目？').waitFor()
+    assert(await modal.getByRole('button', { name: '重新关联', exact: true }).isDisabled())
+    assert.equal(await modal.evaluate((el) => el.scrollWidth > el.clientWidth), false)
+  }
+  await checkDirectory()
+  if (process.env.OKH_SHOTS)
+    await modal.screenshot({ path: join(process.env.OKH_SHOTS, 'reconnect.png'), mask: [modal.locator('.path')] })
+  await click('取消')
+  assert.deepEqual(saved(), before)
+  await checkDirectory()
+  await modal.getByRole('checkbox').check()
+  await click('重新关联')
+  await modal.waitFor({ state: 'hidden' })
+  assert(saved().linked.generation)
+  assert.notDeepEqual(saved().identity, before.identity)
+  assert.equal(s.read(original.id).at(-1).body, 'local reply')
+  assert.equal(await draft.inputValue(), 'keep this draft')
   assert.deepEqual(errors, [])
   console.log(
-    'Local discovery: skip, preview, selection, archives, lazy and bulk sync, draft and branch preservation passed',
+    'Local discovery: skip, preview, selection, archives, lazy and bulk sync, reconnection and draft preservation passed',
   )
 } finally {
   await browser?.close()

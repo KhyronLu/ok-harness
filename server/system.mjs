@@ -26,6 +26,7 @@ export function macApp(path = exe) {
 const text = {
   approval: '等你审批，5 分钟内不处理会自动拒绝',
   review: '审查意见已经写好',
+  reviewFailed: '审查未完成',
   done: '已回复',
   failed: '没有完成回复',
 }

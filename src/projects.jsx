@@ -229,7 +229,12 @@ function ProjectRow({ p, active, data, select, id, open, compose, run, toast, qu
               </Button>
             )
           })}
-          {!matches.length && !fetching && !query && !filter && (
+          {p.offline && data.local && (
+            <Button className="more-chats" icon={FolderSync} onClick={() => open('project', p)}>
+              检查项目目录
+            </Button>
+          )}
+          {!p.offline && !matches.length && !fetching && !query && !filter && (
             <Button className="empty-project" icon={Plus} onClick={() => compose(p)}>
               新建第一条对话
             </Button>
@@ -348,6 +353,8 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
   const [mode, change] = useState('create'),
     [path, setPath] = useState(''),
     [busy, wait] = useState(false),
+    [replacement, setReplacement] = useState(''),
+    [confirmed, confirm] = useState(false),
     [error, setError] = useState('')
   const close = () => show(null)
   const submit = async (ev) => {
@@ -378,6 +385,43 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
       wait(false)
     }
   }
+  async function checkFolder(accept) {
+    if (busy || (accept && !confirmed)) return
+    const result = await invoke('projectDirectory', {
+      project: item.id,
+      action: accept ? 'confirm' : 'check',
+      ...(accept ? { token: replacement, confirm: true } : {}),
+    })
+    confirm(false)
+    setReplacement(result?.token || '')
+    if (result?.project) {
+      close()
+      toast(accept ? '已重新关联项目，原对话已保留' : '已核对并连接项目目录')
+    }
+  }
+  if (item && replacement)
+    return (
+      <Sheet title="重新关联项目？" close={close}>
+        <div className="project-options reconnect">
+          <p>「{item.name}」原路径下的文件夹已更换，可能是重新克隆的仓库。</p>
+          <div className="row">
+            <strong className="path">{item.path}</strong>
+            <Clipboard body={item.path} />
+          </div>
+          <p>原对话会保留，之后在这些对话中发出的任务将使用当前目录。旧目录的撤销记录和手机授权会失效，项目自动化将暂停，需重新编辑并保存。</p>
+          <label className="check">
+            <input type="checkbox" checked={confirmed} disabled={busy} onChange={(e) => confirm(e.target.checked)} />
+            我已核对路径，确认这是同一个项目
+          </label>
+          <footer>
+            <Button disabled={busy} onClick={close}>取消</Button>
+            <Button className="primary" disabled={!confirmed || busy} onClick={() => checkFolder(true)}>
+              重新关联
+            </Button>
+          </footer>
+        </div>
+      </Sheet>
+    )
   if (item)
     return (
       <Sheet title={item.name} close={close}>
@@ -402,7 +446,12 @@ export function ProjectDialog({ item, data, show, run, compose, toast }) {
           <Button disabled={item.offline} icon={UsersRound} onClick={() => show({ type: 'meeting', item })}>
             新建项目会议
           </Button>
-          <small>{item.offline ? '项目已离线，请核对目录后重新加载' : '本机管理 · 项目对话直接调用已安装的 Agent'}</small>
+          {data.local && (
+            <Button icon={FolderSync} disabled={busy} onClick={() => checkFolder(false)}>
+              {busy ? '正在检查…' : '检查目录'}
+            </Button>
+          )}
+          <small>{item.offline ? '项目已离线，请接回磁盘或恢复原路径，再检查目录' : '本机管理 · 项目对话直接调用已安装的 Agent'}</small>
           {error && <p role="alert">{error}</p>}
         </div>
       </Sheet>

@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { git } from './git.mjs'
 import { cleanEnv } from './runtime.mjs'
 import { windows, windowsFolder, windowsPath, samePath, pathKey } from './windows.mjs'
-import { check, line, hash } from './store.mjs'
+import { check, line, hash, uid } from './store.mjs'
 import { codexThreads, readCodex } from './codex-history.mjs'
 import { listDesktop, readDesktop } from './desktop-history.mjs'
 import { agentThreads, readAgent } from './agent-history.mjs'
@@ -114,7 +114,10 @@ function describeFolder(full, info, parent) {
 // folder number is never given out twice.
 export function sameFolder(s, saved, now) {
   if (!saved || !now || saved[0] !== now[0] || saved[2] !== now[2]) return false
-  if (saved[1] === now[1] || (saved[3] && saved[3] === now[3])) return true
+  // A reused folder number is not enough if both creation times are known.
+  if (saved[3] && now[3]) return saved[3] === now[3]
+  if (saved[1] === now[1]) return true
+  if (saved[3]) return false
   return String(statSync(s.folder, big).dev) === now[1]
 }
 function projectRecord(s, p) {
@@ -124,7 +127,11 @@ function projectRecord(s, p) {
 // Bind a team confirmation to the catalog entry. The saved disk number is part
 // of it, so an entry keeps its first one. verifyProject checks the live folder.
 export function projectKey(s, p) {
-  return p?.path && hash(JSON.stringify([p.id, p.path, projectRecord(s, p)?.identity?.slice(0, 3)]))
+  if (!p?.path) return
+  const record = projectRecord(s, p)
+  const parts = [p.id, p.path, record?.identity?.slice(0, 3)]
+  if (record?.linked.generation) parts.push(record.linked.generation)
+  return hash(JSON.stringify(parts))
 }
 const keepNumber = (saved, now) => [...saved.slice(0, 3), now[3]]
 export async function verifyProject(s, p) {
@@ -135,8 +142,8 @@ async function verified(s, p) {
   const record = projectRecord(s, p)
   const current = await identity(p.path).catch(() => null)
   check(
-    record && sameFolder(s, record.identity, current),
-    '项目目录已变化，可能已移动或被替换，请重新确认后再使用',
+    record && p.generation === record.linked.generation && sameFolder(s, record.identity, current),
+    '项目目录已变化，可能已移动或被替换。请在项目选项中点「检查目录」',
     409,
   )
   return current
@@ -152,10 +159,41 @@ export async function rememberLocal(s, path) {
   const old = s.get('registered:' + record.linked.id)
   if (old) {
     await verifyProject(s, old.linked)
+    record.linked = old.linked
     record.identity = keepNumber(old.identity, stamp)
   }
   s.set('registered:' + record.linked.id, record)
   return describe(record.linked)
+}
+
+// Check only the path already on file. A replacement needs a second local
+// action bound to both the old registration and the exact folder just seen.
+export async function checkDirectory(s, p, session, a, onReplace) {
+  const key = 'registered:' + p.id
+  const saved = s.get(key)
+  check(saved && samePath(saved.linked.path, p.path), '请刷新项目列表', 409)
+  const current = await identity(p.path).catch(() => null)
+  check(current, '找不到原目录或无权访问。请接回磁盘或恢复原路径后重试', 409)
+  check(samePath(current[0], p.path), '原路径现在指向其他目录，请先恢复原路径', 409)
+  const changed = !sameFolder(s, saved.identity, current)
+  const token = hash(JSON.stringify([session, saved, current]))
+  if (a.action === 'confirm') {
+    check(a.confirm === true, '请确认使用当前目录', 403)
+    check(changed && a.token === token, '目录已再次变化，请重新检查', 409)
+  } else {
+    check(a.action === 'check')
+    if (changed) return { token }
+  }
+  const linked = { ...saved.linked }
+  delete linked.offline
+  if (changed) linked.generation = uid()
+  const stamp = changed ? current : keepNumber(saved.identity, current)
+  s.tx(() => {
+    check(JSON.stringify(saved) === JSON.stringify(s.get(key)), '项目已变化，请重新检查', 409)
+    if (changed) onReplace()
+    s.set(key, { linked, identity: stamp })
+  })
+  return { project: await describe(linked) }
 }
 // A cached identity is only for listing projects. Reads and execution must
 // still run verifyProject against the live directory before using it.
@@ -196,7 +234,8 @@ export async function projectCatalog(s, defer = () => false) {
       if (!now) return { ...project, offline: true }
       // Reconnect a volume that was missing, and add the creation time that
       // 0.8.2 and earlier did not save.
-      if (linked.offline || (now[3] && !identity[3]))
+      if ((linked.offline || (now[3] && !identity[3])) &&
+          s.get('registered:' + project.id)?.linked.generation === linked.generation)
         s.set('registered:' + project.id, { linked: project, identity: keepNumber(identity, now) })
       return describe(project)
     }),

@@ -14,6 +14,19 @@ import { clearFailures, explain, failures, recordFailure } from '../server/failu
 import { readVerdict } from '../server/verdict.mjs'
 import { reviewDiff } from '../server/review.mjs'
 import { macApp, notices } from '../server/system.mjs'
+import { runDesktopHelper } from '../server/grok.mjs'
+
+test('an unavailable Mac bridge cannot leave startup waiting for its output', { skip: process.platform !== 'darwin' }, async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'okh-helper-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const probe = runDesktopHelper(join(root, 'absent.swift'), join(root, 'absent'), { action: 'probe' }, new AbortController().signal)
+  const timer = new AbortController()
+  try {
+    assert.deepEqual(await Promise.race([probe, delay(1500, 'timeout', { signal: timer.signal })]), { error: 'helper' })
+  } finally {
+    timer.abort()
+  }
+})
 
 const local = { local: true }
 const git = (cwd, ...args) =>
@@ -244,10 +257,27 @@ test('a second member reviews one reply read-only, beside the conversation inste
   e.stopReview({ id, review }, true)
   await until(() => !e.reviewing.size)
   assert.equal(e.reviews(id).at(-1).state, 'stopped')
+  assert.deepEqual(notes, [[id, 'settled'], [id, 'review']])
   assert.equal(failures(s).length, 0)
   s.set('reviews:' + id, [{ ...saved, state: 'running' }])
   e.recover()
   assert.equal(e.reviews(id)[0].state, 'stopped')
+})
+
+test('the Mac reports a failed review without promising an opinion or including the error', async (t) => {
+  const sent = []
+  const { s, e } = setup(
+    t,
+    async () => { throw Error('private provider error') },
+    (room, kind) => alerts.send(room, kind),
+  )
+  const alerts = notices(s, () => 'Codex', { notify: (v) => sent.push(v) })
+  const r = s.create({ kind: 'chat', topic: 'Chat', members: ['codex'] })
+  const reply = s.post(r, 'codex', 'private reply')
+  e.review({ id: r.id, seq: reply.seq, member: 'antigravity' }, true)
+  await until(() => !e.reviewing.size)
+  assert.equal(e.reviews(r.id)[0].state, 'failed')
+  assert.deepEqual(sent, [{ id: r.id, title: r.topic, body: '审查未完成' }])
 })
 
 test('the review material names private files but never includes their contents', async (t) => {

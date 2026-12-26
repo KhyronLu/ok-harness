@@ -280,12 +280,22 @@ function App() {
       document.removeEventListener('visibilitychange', report)
     }
   }, [auth, id, data?.local])
-  // The Mac app opens the conversation of a clicked notification.
-  useEffect(() => {
-    const show = (ev) => typeof ev.detail === 'string' && select(ev.detail)
+  // Selecting a room invalidates in-flight loads. Keep the latest Mac
+  // notification until the first state has authenticated this window.
+  const requestedRoom = useRef('')
+  React.useLayoutEffect(() => {
+    const show = (ev) => {
+      if (typeof ev.detail !== 'string' || !ev.detail) return
+      if (auth === 'yes') select(ev.detail)
+      else requestedRoom.current = ev.detail
+    }
     window.addEventListener('okh-open', show)
+    if (auth === 'yes' && requestedRoom.current) {
+      select(requestedRoom.current)
+      requestedRoom.current = ''
+    }
     return () => window.removeEventListener('okh-open', show)
-  }, [])
+  }, [auth])
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     localStorage.theme = theme
@@ -324,7 +334,7 @@ function App() {
     if (inspecting && ref.current === roomId)
       setWindowStatus({ ...round, message: v.outcome === 'running' ? '已匹配原窗口，任务正在运行' : '已匹配原窗口，输入框为空' })
     if ((op === 'create' || op === 'post') && 'access' in params)
-      rememberAccess(v.id, params.access, params.expectedMember || params.members?.[0])
+      rememberAccess(v.id, params.access, params.expectedMember || params.members?.[0], params.generation)
     if (op === 'projectSync' && params.action === 'apply') {
       localStorage.projects = 'open'
       if (params.archives) for (const repo of v.repos) localStorage.setItem('archives:' + repo, 'yes')
@@ -598,7 +608,7 @@ function App() {
               <ExtensionLinks {...{ open, pinned, data }} />
             </div>
             <div className="navbody">
-              {(data.rooms.length > 4 || data.projects.length > 0) && (
+              {(data.rooms.length > 0 || data.projects.length > 0) && (
                 <div className="search">
                   <Search size={16} />
                   <input placeholder="搜索标题和聊天内容" value={query} onChange={(ev) => search(ev.target.value)} />
@@ -852,7 +862,7 @@ function App() {
                   <div className="origin">
                     <small>
                       {projectName.offline
-                        ? '项目已离线，请核对原目录后刷新'
+                        ? '项目已离线，请在项目选项中点「检查目录」'
                         : r.group
                           ? '本机项目 · 讨论只读，修改需确认'
                           : meeting

@@ -32,10 +32,10 @@ export function moveNewDraft(from, to) {
 }
 const preferences = new Map()
 // Keep permission choices tab-local. Never grant a second full-access turn.
-export function rememberAccess(id, mode, member) {
+export function rememberAccess(id, mode, member, generation) {
   if (!id || mode === 'danger-full-access') return
   if (member && ['read-only', 'workspace-write', 'sandbox', 'ask'].includes(mode))
-    preferences.set(id, { member, mode })
+    preferences.set(id, { member, mode, generation })
   else preferences.delete(id)
 }
 const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
@@ -131,7 +131,7 @@ export function Composer({
   const initial = drafts.get(draftKey)
   const remembered = () => {
     const choice = preferences.get(r?.id)
-    return choice?.member === a?.id ? choice?.mode || '' : ''
+    return choice && choice.member === a?.id && choice.generation === project?.generation ? choice.mode : ''
   }
   const [lead, setLead] = useState(''),
     [mode, setMode] = useState(null)
@@ -143,6 +143,9 @@ export function Composer({
     [busy, lock] = useState(false),
     [drag, over] = useState(false),
     [access, choose] = useState(remembered)
+  useLayoutEffect(() => {
+    choose(remembered())
+  }, [project?.generation])
   const ref = useRef(),
     input = useRef(),
     reading = useRef(false)
@@ -264,6 +267,7 @@ export function Composer({
         ...(noting ? { note: true } : {}),
         files: files.map(({ name, data }) => ({ name, data })),
         access,
+        generation: project?.generation,
         confirmFull: access === 'danger-full-access',
       })
       update('')

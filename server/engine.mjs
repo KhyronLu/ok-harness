@@ -1749,7 +1749,9 @@ export function engine(
       .catch(() => saveReview(r.id, { ...value, ended: Date.now(), state: 'stopped' }))
       .finally(() => {
         reviewing.delete(r.id)
-        if (!ctrl.signal.aborted) notice(r, 'review')
+        if (ctrl.signal.aborted) return
+        const result = reviews(r.id).find((v) => v.id === value.id)
+        notice(r, result?.state === 'done' ? 'review' : 'reviewFailed')
       })
       .catch(() => {})
     return { id: r.id, review: value.id }

@@ -77,7 +77,8 @@ export function phones(
       viewOnly,
       directCodex,
       signature: hash(
-        JSON.stringify([r.members, team, route, r.project, project?.path, r.origin?.id, ...(directCodex ? ['appServer'] : []), ...(viewOnly ? ['cli'] : [])]),
+        JSON.stringify([r.members, team, route, r.project, project?.path, r.origin?.id, ...(directCodex ? ['appServer'] : []), ...(viewOnly ? ['cli'] : []),
+          ...(project?.generation ? [project.generation] : [])]),
       ),
     }
   }
@@ -409,8 +410,11 @@ export function phones(
     }
   }
   // Conversations that were deleted or replaced must not stay reachable.
-  function forget() {
-    const gone = (g) => !s.get('room:' + g.id)
+  function forget(replacedProject) {
+    const gone = (g) => {
+      const r = s.get('room:' + g.id)
+      return !r || (replacedProject && r.project === replacedProject)
+    }
     for (const d of devices()) {
       const grants = d.grants.filter((g) => !gone(g)).map((g) => ({ ...g, seen: Math.min(g.seen, last.get(g.id)?.seq || 0) }))
       if (grants.length) s.set('phone:' + d.key, { ...d, grants })
