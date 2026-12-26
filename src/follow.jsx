@@ -125,17 +125,30 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
   const source = origin.source
   const original = info?.mode === 'original'
   const direct = info?.channel === 'appServer'
+  const sidecar = info?.channel === 'sidecar'
+  const [changing, setChanging] = useState(false)
   const access = info?.codex
   const sandbox = { readOnly: '只读', workspaceWrite: '项目读写', dangerFullAccess: '完全访问', externalSandbox: '外部沙盒' }[access?.sandbox]
   const policy = { 'on-request': '按需审批', 'on-failure': '失败时审批', never: '不询问', untrusted: '审批不受信任的操作', granular: '自定义审批' }[access?.policy]
   const window = info?.channel === 'window'
   const target = { id: room.id, through: origin.through, expectedMember: room.members[0] }
+  const locked = changing || info?.busy || !!access || !!room.active || !!room.queue.length
+  async function choose(options) {
+    if (locked) return
+    setChanging(true)
+    try {
+      await act('continuation', { ...target, ...options })
+    } finally {
+      setChanging(false)
+    }
+  }
   const open = () =>
     act('importHistory', { project: room.project, source, thread: origin.id, archived: origin.archived })
   let hint
   if (!info) hint = '请在本机管理续写方式'
   else if (original && window && status?.checking) hint = '正在检查原窗口，不会发送消息'
   else if (original && (window || direct) && status?.message) hint = status.message
+  else if (original && sidecar && status?.code === 'sidecar') hint = status.message
   else if (info.busy) hint = '正在提交原会话，请勿重复发送'
   else if (info.detached) hint = '独立续写 · 原会话已保留'
   else if (origin.archived) hint = '归档记录 · 仅可独立续写'
@@ -149,6 +162,8 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
   else if (direct && follow?.current?.pending) hint = info.canInterrupt ? '正在回复 · 现在发送会加入本轮' : '原会话正在其他客户端运行，请稍后发送'
   else if (direct && !access && serviceUnconfirmed) hint = '未获取模型，请检查 Codex 本地服务，或选择独立续写'
   else if (direct) hint = info.choice ? '本地服务直连 · 下条消息使用所选模型和强度' : '本地服务直连 · 跟随原端模型'
+  else if (sidecar && follow?.current?.pending) hint = '原会话正在回复，请等待本轮结束。停止和审批请在客户端操作'
+  else if (sidecar) hint = '无需辅助功能。首次使用请先准备并启用 Sidecar，模型和审批由客户端处理'
   else if (window && info.choice) hint = '发送时在原窗口切换并核对模型'
   else if (window) hint = canInspect ? '发到原窗口 · 需要辅助功能，请保持此对话可见' : '发到原窗口 · 请保持此对话可见'
   else hint = (source === 'claude' ? 'Claude Code' : 'CLI') + ' 接续 · 请勿同时在原端输入'
@@ -160,20 +175,35 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
             <button
               type="button"
               key={mode}
-              disabled={info.busy || !!access || !!room.active || !!room.queue.length}
+              disabled={locked}
               aria-pressed={mode === info.mode}
-              onClick={() => mode !== info.mode && act('continuation', { ...target, mode })}
+              onClick={() => mode !== info.mode && choose({ mode })}
             >
               {mode === 'original' ? '原会话' : '独立续写'}
             </button>
           ))}
         </div>
       )}
-      <small role="status" className={original && (window || direct) && status?.code ? 'window-warning' : undefined}>
+      {original && info.sidecarAvailable && (
+        <div role="group" aria-label="原会话发送方式" className="continuation-options">
+          <button type="button" disabled={locked} aria-pressed={window}
+            onClick={() => !window && choose({ mode: 'original', sidecar: false })}>
+            原窗口
+          </button>
+          <button type="button" disabled={locked} aria-pressed={sidecar}
+            title="无需辅助功能。切换会清除本次原窗口模型选择，不会发送消息"
+            onClick={() => !sidecar && choose({ mode: 'original', sidecar: true })}>
+            Sidecar
+          </button>
+        </div>
+      )}
+      <small role="status" className={original && (window || direct || sidecar) && status?.code ? 'window-warning' : undefined}>
         {label} · {(original && follow?.error) || hint}
         {original && direct && ' · ' + (sandbox ? [sandbox, policy].filter(Boolean).join(' · ') : '沿用原会话权限')}
+        {original && sidecar && ' · 命令行和日志可能包含正文，请勿发送机密信息'}
         {origin.limited ? ' · 仅显示最近记录' : ''}
       </small>
+      {original && sidecar && <Button onClick={settings}>设置 Sidecar</Button>}
       {original && window && canInspect && status?.code === 'access' && (
         <Button onClick={() => act('windowAccess')}>打开辅助功能设置</Button>
       )}
@@ -194,7 +224,7 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
           应用到原窗口
         </Button>
       )}
-      {original && info.choice && (
+      {original && !sidecar && info.choice && (
         <Button disabled={info.busy} onClick={() => act('continuation', { ...target, mode: 'original', inherit: true })}>
           跟随原端模型
         </Button>
@@ -212,7 +242,7 @@ export function Continuation({ room, label, follow, act, toast, settings, canIns
       )}
       {info?.detached && <Button onClick={open}>打开原会话</Button>}
       {follow?.action}
-      {original && (window || info.canInterrupt) && follow?.current?.pending && (
+      {original && !sidecar && (window || info.canInterrupt) && follow?.current?.pending && (
         <Button
           disabled={info.busy}
           onClick={async () => {

@@ -3,6 +3,7 @@
 // See vendor/grok-bot-mcp/LICENSE. No clipboard, global keys or private API.
 import AppKit
 import ApplicationServices
+import Security
 
 typealias Element = AXUIElement
 typealias Object = [String: Any]
@@ -46,8 +47,66 @@ func normalized(_ text: String) -> String {
 }
 func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
 
+// An explicit handoff never reads a window or requests Accessibility. Only
+// Grok Bot accepts text, using the documented prompt link (a draft, not Send).
+func openTransfer(_ request: Object) -> Never {
+    let clients = ["antigravity": "com.google.antigravity", "gemini": "com.google.GeminiMacOS",
+                   "grok": "com.anysphere.sand"]
+    guard let client = request["client"] as? String, let target = clients[client] else { fail("invalid") }
+    var link: URL?
+    if request["body"] != nil || request["bot"] != nil {
+        guard client == "grok", let body = request["body"] as? String, let id = request["bot"] as? String,
+              body.utf16.count <= 1000, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !body.unicodeScalars.contains(where: { $0.value < 32 || (127...159).contains($0.value)
+                  || $0.value == 0x2028 || $0.value == 0x2029 }),
+              id.range(of: #"\A[A-Za-z0-9_-]{0,128}\z"#, options: .regularExpression) != nil
+        else { fail("invalid") }
+        // Match encodeURIComponent, including escaping '+' even in query values.
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()")
+        let prefix = "grokbot://app/v1/prompt?" + (id.isEmpty ? "" : "id=\(id)&") + "text="
+        guard let encoded = body.addingPercentEncoding(withAllowedCharacters: allowed),
+              prefix.utf8.count + encoded.utf8.count <= 2048, let url = URL(string: prefix + encoded)
+        else { fail("invalid") }
+        link = url
+    }
+    #if OKH_TRANSFER_TEST
+    emit(["bundle": target, "matches": link?.absoluteString == (request["expected"] as? String)])
+    exit(0)
+    #else
+    let workspace = NSWorkspace.shared
+    guard let destination = workspace.urlForApplication(withBundleIdentifier: target) else { fail("missing") }
+    // Explicitly address the signed app, independent of the default URL handler.
+    let team = client == "grok" ? "DCNK4UB866" : "EQHXZ8M8AV"
+    let rule = "identifier \"\(target)\" and anchor apple generic and certificate leaf[subject.OU] = \"\(team)\""
+    var code: SecStaticCode?
+    var requirement: SecRequirement?
+    guard SecStaticCodeCreateWithPath(destination as CFURL, [], &code) == errSecSuccess, let code,
+          SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess, let requirement,
+          SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSDoNotValidateResources), requirement) == errSecSuccess
+    else { fail("identity") }
+    let config = NSWorkspace.OpenConfiguration()
+    config.activates = true
+    config.createsNewApplicationInstance = false
+    config.addsToRecentItems = false
+    config.promptsUserIfNeeded = false
+    let draft = link != nil
+    func done(_ app: NSRunningApplication?, _ error: Error?) {
+        guard error == nil, app?.bundleIdentifier == target else { fail("open") }
+        emit(["opened": true, "draft": draft])
+        exit(0)
+    }
+    if let link {
+        workspace.open([link], withApplicationAt: destination, configuration: config, completionHandler: done)
+    } else {
+        workspace.openApplication(at: destination, configuration: config, completionHandler: done)
+    }
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 12))
+    fail("open")
+    #endif
+}
 let request = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? Object ?? [:]
 let action = request["action"] as? String ?? "probe"
+if action == "openTransfer" { openTransfer(request) }
 let bundle = "com.anysphere.sand"
 // Check the specific client where macOS offers per-app grants.
 func windowAccess(_ prompt: Bool = false) -> Bool {

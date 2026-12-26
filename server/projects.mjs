@@ -333,6 +333,7 @@ export async function importHistory(s, project, source, id, read, archived = fal
       updated: record.updated,
     }
     if (independent) r.independent = true
+    if (preserve && old.useSidecar && source === 'antigravity' && record.client !== 'cli') r.useSidecar = true
     if (record.messages[0]?.at) r.created = record.messages[0].at
     for (const m of record.messages) r.delivered = s.append(r.id, m.author, m.body, [], m.at).seq
     r.origin.through = r.delivered || 0

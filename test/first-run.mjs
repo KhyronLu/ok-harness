@@ -20,7 +20,12 @@ let grants = { antigravity: false, gemini: false, grok: false }
 const grokActions = []
 const tools = new Set(),
   sent = []
+const prepared = []
 const app = web(store, resolve('dist'), {
+  manageSidecar: async (action) => {
+    prepared.push(action)
+    return { installed: prepared.includes('prepare') && !prepared.includes('remove'), ready: false }
+  },
   permissions: async () => {
     accessChecks++
     return grants
@@ -105,6 +110,18 @@ try {
     await panel.getByText('已允许', { exact: true }).waitFor()
     assert.equal(await panel.getByText('打开辅助功能设置').count(), 0)
     assert.equal(accessChecks, 3)
+    const sidecar = p.getByRole('region', { name: 'Antigravity Sidecar' })
+    const option = (name) => sidecar.getByRole('button', { name, exact: true })
+    await option('准备配置').waitFor()
+    assert.deepEqual(prepared, ['status'])
+    await option('准备配置').click()
+    await option('移除配置').click()
+    await option('保留配置').click()
+    assert.deepEqual(prepared, ['status', 'prepare'])
+    await option('移除配置').click()
+    await option('确认移除配置').click()
+    await option('准备配置').waitFor()
+    assert.deepEqual(prepared, ['status', 'prepare', 'remove'])
     assert(!grokActions.includes('access'))
     assert.deepEqual(sent, [])
   } else assert.equal(await panel.count(), 0)

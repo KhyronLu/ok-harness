@@ -64,8 +64,14 @@ const marks = new Map(
     'claude-code': claudeCode,
   }),
 )
+// Transcript authors are display-only and never join the live agent roster.
+export const manualMembers = new Map([
+  ['manual-gemini', { id: 'manual-gemini', name: 'Gemini', avatar: 'gemini-mac' }],
+  ['manual-grok', { id: 'manual-grok', name: 'Grok Bot', avatar: 'grok' }],
+  ['manual-antigravity', { id: 'manual-antigravity', name: 'Antigravity', avatar: 'antigravity' }],
+])
 export function Avatar({ id }) {
-  const name = id.split(':')[0]
+  const name = manualMembers.get(id)?.avatar || id.split(':')[0]
   const mark = marks.get(name)
   const Icon = name === 'me' ? UserRound : ['grok', 'grok-local'].includes(name) ? Orbit : Bot
   return (
@@ -276,4 +282,4 @@ export function Project({ data, value, change }) {
 export const directIds = ['codex', 'antigravity', 'dsh', 'workbuddy', 'claude-code']
 export const shown = (a) => !a.disabled && !a.linkedChat
 export const kind = (a) =>
-  a?.desktop ? '原窗口' : a?.persona ? '本地 Bot' : a?.external ? '外部成员' : 'Agent'
+  manualMembers.has(a?.id) ? '手动录入' : a?.desktop ? '原窗口' : a?.persona ? '本地 Bot' : a?.external ? '外部成员' : 'Agent'

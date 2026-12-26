@@ -28,6 +28,9 @@ import { storageIssue, check, line, hash, uid, secret, stateOf } from './store.m
 import { canCoordinate, engine } from './engine.mjs'
 import { base, inventory as loadLocal } from './inventory.mjs'
 import { probeDesktop, desktopAgent, openDesktop, isDesktop } from './grok.mjs'
+import { openTransfer } from './client-transfer.mjs'
+import { saveTransfer, manualName } from './transfer-record.mjs'
+import { sidecar } from './agy-sidecar.mjs'
 import { windowPermissions } from './window-access.mjs'
 import { geminiDesktop, geminiId } from './gemini.mjs'
 import { officialLogin } from './official-login.mjs'
@@ -76,6 +79,8 @@ export function web(
     ask,
     shutdown,
     probe = !windows && load === loadLocal ? probeDesktop : async () => null,
+    transfer = openTransfer,
+    manageSidecar = sidecar.manage,
     permissions = process.platform === 'darwin' && load === loadLocal ? windowPermissions : null,
     sendDesktop,
     gemini = process.platform === 'darwin' && load === loadLocal ? geminiDesktop(s) : null,
@@ -234,7 +239,7 @@ export function web(
     ),
   )
   const phone = phones(s, dist, e, follow, { ...mobile, shared })
-  const original = continuations(s, e, follow, phone.busy, { ...continuation, shared })
+  const original = continuations(s, e, follow, phone.busy, { sidecar: process.platform === 'darwin' ? sidecar : null, ...continuation, shared })
   const startClient = desktopNew(s, e, clients, { ...clientOps, shared })
   const usageApi = dashboard(s, { readLimits: shared?.limits, ...measurements })
   // A turn is kept under its conversation, or under its Codex thread when the
@@ -531,6 +536,13 @@ export function web(
     if (op === 'gemini') {
       check(local && gemini, 'Gemini 仅限本机 Mac', 403)
       return exclusive('gemini', () => gemini.connect(a))
+    }
+    if (op === 'openTransfer' || op === 'saveTransfer' || op === 'agySidecar') {
+      check(local && process.platform === 'darwin', '仅限本机 Mac', 403)
+      if (op === 'agySidecar') return exclusive('agySidecar', () => manageSidecar(a.action))
+      if (op === 'openTransfer')
+        return exclusive(op, () => transfer({ client: a.client, body: a.body, bot: a.bot }))
+      return saveTransfer(s, a)
     }
     if (op === 'windowPermissions') {
       check(local && process.platform === 'darwin' && permissions, '仅限本机 Mac', 403)
@@ -844,7 +856,7 @@ export function web(
         name: (id) =>
           id === 'me' ? '你'
             : id === 'claude-history' ? (r.origin?.client === 'cli' ? 'Claude Code' : 'Claude Desktop')
-              : e.roster().find((m) => m.id === id)?.name || id,
+              : e.roster().find((m) => m.id === id)?.name || manualName(id) || id,
         project: e.project(r.project)?.name,
       })
       check(Buffer.byteLength(result.text) <= 8 * 1024 * 1024, '这条对话超过 8 MB，暂时不能导出')
@@ -1160,13 +1172,13 @@ export function web(
           ?.slice(cookie.length + 1) || '',
       )
       const uploads = ['post', 'create'].includes(op)
-      if (uploads) check(s.get('auth:' + session)?.expires > Date.now(), '请配对本机', 401)
+      if (uploads || op === 'saveTransfer') check(s.get('auth:' + session)?.expires > Date.now(), '请配对本机', 401)
       let size = 0,
         buf = []
       for await (const chunk of req) {
         size += chunk.length
         check(
-          size <= (uploads ? 17 * 1024 * 1024 : 200000),
+          size <= (uploads ? 17 * 1024 * 1024 : op === 'saveTransfer' ? 600000 : 200000),
           uploads ? '附件合计不能超过 12 MB' : '数据太长',
           413,
         )

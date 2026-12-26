@@ -30,7 +30,7 @@ export function WindowAccess({ openSettings }) {
         }}>重新检查</Button>
       </div>
       <small>不开启也能管理项目、查找历史、使用 CLI 直连。Codex 原会话走本地 App Server，需服务可用。Computer Use 另看执行端权限。</small>
-      <small>控制 Antigravity 原窗口、Gemini 和 Grok Bot 需要授权。Antigravity 可选「独立续写」，原对话保持不变。</small>
+      <small>控制原窗口需要授权。Antigravity 可用 Sidecar 发回原会话，或选「独立续写」。Gemini 和 Grok Bot 可用左栏「手动接续」。</small>
       {grants && !uniform && Object.entries(clients).map(([key, name]) => (
         <div className="row" key={key}><span>{name}</span><small>{label(grants[key])}</small></div>
       ))}

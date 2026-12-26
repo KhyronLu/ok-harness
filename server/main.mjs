@@ -1,3 +1,4 @@
+import { agySidecar } from './agy-sidecar.mjs'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { windows, windowsPath } from './windows.mjs'
@@ -15,6 +16,15 @@ const args = process.argv.slice(2)
 const file = fileURLToPath(import.meta.url)
 const port = Number(process.env.OKH_PORT || 43127),
   url = 'http://127.0.0.1:' + port
+if (args[0] === '--antigravity-sidecar') {
+  try {
+    check(process.platform === 'darwin' && args.length === 2 && args[1] === resolve(args[1]))
+    await agySidecar({ profile: args[1] }).listen()
+    await new Promise(() => {})
+  } catch {
+    process.exit(1)
+  }
+}
 const s = database()
 const dist = resolve(dirname(file), '../dist')
 const identity = () => ({ version: pkg.version, build: buildOf(file, dist, pkg.version), place: proof(s, file) })

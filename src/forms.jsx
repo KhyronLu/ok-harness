@@ -32,6 +32,8 @@ import {
 import { BackupSettings } from './library'
 import { SystemSettings } from './system'
 import { WindowAccess } from './window-access'
+import { Sidecar } from './sidecar.jsx'
+import { Transfer } from './transfer.jsx'
 import { UpdateSettings } from './status'
 import { clearDrafts } from './drafts'
 export function Forms({
@@ -51,14 +53,10 @@ export function Forms({
 }) {
   const { type, item } = modal
   React.useEffect(() => {
-    if (type !== 'settings' || !['claude', 'grok'].includes(item)) return
-    const handle = requestAnimationFrame(() =>
-      document
-        .querySelector(
-          item === 'claude' ? '.code-connection' : '.grok-connection'
-        )
-        ?.scrollIntoView({ block: 'center' }),
-    )
+    if (type !== 'settings') return
+    const section = { claude: '.code-connection', grok: '.grok-connection', sidecar: '.sidecar-settings' }[item]
+    if (!section) return
+    const handle = requestAnimationFrame(() => document.querySelector(section)?.scrollIntoView({ block: 'center' }))
     return () => cancelAnimationFrame(handle)
   }, [type, item])
   const group = type === 'group' || (type === 'invite' && r?.group)
@@ -214,6 +212,7 @@ export function Forms({
   }
   const options = data.agents.filter((a) => available(a) && (type !== 'invite' || !r.members.includes(a.id)))
   const local = data.agents.filter((a) => a.id !== 'claude-code' && a.models && shown(a))
+  if (type === 'transfer') return <Transfer {...{ item, run, close }} />
   if (type === 'gemini') {
     if (data.geminiState === 'missing')
       return (
@@ -239,6 +238,11 @@ export function Forms({
           <small>
             通过辅助功能核对标题和最近一轮问答。连接后可在输入框旁切换 Gemini 模型，连接时不导入历史。仅在你发送时提交文字和引用。
           </small>
+          {data.macWindowChecks && (
+            <Button className="outline" disabled={!!busy} onClick={() => show({ type: 'transfer', item: { client: 'gemini' } })}>
+              无需辅助功能 · 手动接续 Gemini
+            </Button>
+          )}
           {gemini && <div><Avatar id="gemini-mac" /><b className="cut" title={gemini.title}>{gemini.title}</b></div>}
           {gemini?.temporary && <p>这是 Gemini 临时对话。连接后收发的消息会保存在本机 Harness 历史中。</p>}
           {error && <p role="alert">{error}</p>}
@@ -671,6 +675,7 @@ export function Forms({
               </div>
             )}
             {data.canCheckPermissions && <WindowAccess openSettings={() => invoke('windowAccess')} />}
+            {data.macWindowChecks && <Sidecar run={run} />}
             <label>
               外观
               <div className="row">
@@ -815,6 +820,11 @@ export function Forms({
                     重新检测
                   </Button>
                 </div>
+                {data.macWindowChecks && (
+                  <Button className="outline" disabled={!!busy} onClick={() => show({ type: 'transfer', item: { client: 'grok' } })}>
+                    无需辅助功能 · 预填 Grok Bot 草稿
+                  </Button>
+                )}
                 {data.desktop.bot &&
                   (botNames.length ? (
                     <div className="row">

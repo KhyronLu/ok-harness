@@ -44,3 +44,11 @@ Claude Code 由用户自己安装和授权，调用方式见[官方 CLI 参考](
 2026-12-25（洛杉矶）核对。[Zed 的外部 Agent](https://zed.dev/docs/ai/external-agents) 通过 [ACP](https://agentclientprotocol.com/protocol/initialization) 协商能力。对照 [Zed 适配层](https://github.com/zed-industries/zed/blob/main/crates/agent_servers/src/acp.rs) 和 [Codex App Server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md) 后，Harness 继续区分接口能力、模型发现、窗口权限和本轮控制权。手机对 Codex 的停止按钮和实际调用都校验连接、线程、目录和轮次。没有新增依赖或复制上游代码。
 
 本机 SDK 的 AXUIElement.h 说明 macOS 27.3 支持按目标应用检查授权。此版发行包在支持的系统上分别检查三个目标，较早系统使用进程级检查。所有检查均由对应组件执行，系统允许的具体操作以执行时为准。检查结果不写入数据库。
+
+## 0.8.6 桌面会话接续
+
+2026-12-25（洛杉矶）核对公开资料和本机已登录客户端。实现与限制见[实测记录](verification.md)。
+
+- [Antigravity ACP 的 Sessions 说明](https://antigravity.google/docs/ide/extensions/acp/#sessions)将桌面端和命令行的会话分开。[CLI 导入](https://antigravity.google/docs/cli/commands/resume/)会产生独立副本。[Sidecars 与 agentapi](https://antigravity.google/docs/sidecars/#agentapi)提供向已知对话发送消息的入口。本机命令帮助和真实往返均确认了 Sidecar 的 `send-message --as-user`。新建命令会使用专属项目，不能替代指定任意桌面项目新建。[Remote Control](https://antigravity.google/docs/remote-control/)提供官方远程界面。
+- [Gemini Mac 官方帮助](https://support.google.com/gemini/answer/17011627?hl=en)介绍快捷启动和窗口操作。所测版本没有可用的应用脚本词典，系统快捷指令里的 Ask Gemini 没有可指定目标对话的问题参数和回答输出。此次未找到可供第三方应用完成桌面原会话自动收发的公开接口。
+- [grok-bot-mcp](https://github.com/rthomas24/grok-bot-mcp)通过辅助功能访问桌面窗口。对照 [Grok Bot 深层链接](https://docs.grok.com/grok-bot/deep-links)后，实现了只预填草稿的入口。[Routine 触发器](https://docs.grok.com/grok-bot/routine-triggers)的成功响应代表已接受触发，不能据此推断回答内容。[MCP](https://docs.grok.com/grok-bot/mcp)需要另行配置。本次没有复制外部项目代码或增加运行时依赖。

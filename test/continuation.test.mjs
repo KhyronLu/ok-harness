@@ -334,13 +334,16 @@ test('explicit CLI model and effort reach the pinned native session only', async
 test('replacing a diverged mirror keeps its destination even when the old copy becomes independent', async (t) => {
   for (const source of ['antigravity', 'codex']) {
     for (const mode of ['independent', 'original']) {
-      const { s, id, project, choose, request, messages, describe, sent } = await fixture(t, source)
+      const { s, id, project, choose, request, messages, describe, sent } =
+        await fixture(t, source, { sidecar: { send: async () => assert.fail('unexpected send') } })
+      if (source === 'antigravity') choose({ ...request(), mode: 'original', sidecar: true })
       choose({ ...request(), mode })
       const { id: thread, through } = s.room(id).origin
       messages[1].body = '原端调整过的回答'
       const fresh = await importHistory(s, project, source, thread,
         async () => ({ agent: source, title: '同步完成', messages }), false, null, { id, through })
       assert.equal(describe(s.room(fresh.id)).mode, mode)
+      if (source === 'antigravity') assert.equal(describe(s.room(fresh.id)).channel, 'sidecar')
       assert.equal(describe(s.room(id)).mode, 'independent')
       assert.deepEqual(sent, [])
     }
@@ -478,4 +481,38 @@ test('direct Codex continuation never falls back, consumes the override and foll
   f.messages.push({ author: 'me', body: 'peer' }, { author: 'codex', body: 'reply' })
   await f.follow(f.project, f.id, undefined, true, true)
   assert.equal(f.s.recent(f.id, 1)[0].body, 'reply')
+})
+
+test('Sidecar requires an explicit local desktop channel and a verified idle original', async (t) => {
+  const sends = []
+  const sidecar = { send: async (_, ...args) => sends.push(args) }
+  const f = await fixture(t, 'antigravity', { sidecar })
+  const choose = (enabled) => f.choose({ ...f.request(), mode: 'original', sidecar: enabled })
+  const request = () => ({ ...f.request(), channel: 'sidecar' })
+  assert.equal(f.mode().channel, 'window')
+  assert.equal(f.mode().sidecarAvailable, true)
+  await assert.rejects(f.submit(request()), /方式/)
+  choose(true)
+  assert.equal(f.mode().channel, 'sidecar')
+  assert.equal(f.mode().tunable, false)
+  await assert.rejects(f.submit(f.request()), /方式/)
+  for (const command of ['stop', 'inspectWindow', 'applyModel'])
+    await assert.rejects(f.submit({ ...request(), command }), /Sidecar/)
+  const turn = request()
+  assert.equal((await f.submit(turn)).outcome, 'sent')
+  await f.submit(turn)
+  assert.deepEqual(sends, [[f.native.uuid, turn.body]])
+  sidecar.send = async () => { throw Error('offline') }
+  const failed = request()
+  await assert.rejects(f.submit(failed), /offline/)
+  await assert.rejects(f.submit(failed), /已提交/)
+  f.messages.push({ author: 'me', body: turn.body })
+  await assert.rejects(f.submit(request()), /更新/)
+  await assert.rejects(f.submit(request()), /仍在运行/)
+  const stale = request()
+  choose(false)
+  await assert.rejects(f.submit(stale), /方式/)
+  assert.equal(f.sent.length, 0)
+  const c = await fixture(t, 'codex', { sidecar })
+  assert.throws(() => c.choose({ ...c.request(), mode: 'original', sidecar: true }), /Sidecar/)
 })

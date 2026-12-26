@@ -68,7 +68,7 @@ export function phones(
     check(!original || !r.origin.archived, scopeReason.archived)
     check(!original || !r.independent, scopeReason.independent)
     const directCodex = !!(shared && original && member === 'codex' && r.origin.client !== 'cli')
-    const viewOnly = original && (r.origin.client === 'cli' || !!r.nativeChoice)
+    const viewOnly = original && (r.origin.client === 'cli' || !!r.nativeChoice || !!r.useSidecar)
     // Lock each grant to the reviewed route. A desktop handoff or local
     // continuation invalidates a grant rather than redirecting a phone message.
     const route = team ? 'harness' : original ? 'native' : 'harness'
@@ -412,7 +412,9 @@ export function phones(
     try {
       room = view(scope(id))
       if (room.viewOnly)
-        reason = s.room(id).origin.client === 'cli'
+        reason = s.room(id).useSidecar
+          ? 'Sidecar 仅限本机操作，请在 Mac 上续写。'
+          : s.room(id).origin.client === 'cli'
           ? '命令行原会话在手机上仅可查看，请在 Mac 上续写。'
           : '已指定原会话模型，手机仅可查看。要从手机发言，请先在 Mac 上选择「跟随原端模型」。'
     } catch (err) {

@@ -53,7 +53,7 @@ npm run dev
 
 **找回离线项目。** 接回磁盘后，在左栏点项目旁的「… → 检查目录」。如果在原路径重新克隆了仓库，请先核对完整路径，确认是同一个项目后再点「重新关联」。对话和文字草稿保留，原目录的撤销记录和手机授权失效，项目自动化暂停。需要继续的自动化请重新编辑并保存。详见[目录检查](docs/connections.md#目录检查)。
 
-**Mac 上可以不开辅助功能吗？** 日常直连、群聊、项目管理、搜索和备份可以照常用。Codex 桌面对话需要可用的本地 App Server。控制 Antigravity 原窗口、Gemini 和 Grok Bot 仍需授权。想保留关闭状态，可以给 Antigravity 选择「独立续写」。在「设置 → 辅助功能」查看本次检测结果，详见[各项功能与权限](docs/connections.md#mac-辅助功能)。
+**Mac 上可以不开辅助功能吗？** 日常直连、群聊、项目管理、搜索和备份可以照常用。Codex 桌面对话需要可用的本地 App Server。Antigravity 可选「独立续写」，也可通过[可选的 Sidecar](docs/connections.md#antigravity-sidecar)向桌面原会话发文字并自动回读。Gemini 和 Grok Bot 可从左栏「手动接续」，Grok Bot 还可预填草稿。控制原窗口仍需授权。在「设置 → 辅助功能」查看本次检测结果，详见[各项功能与权限](docs/connections.md#mac-辅助功能)。
 
 **新对话建在哪里。** 在「选择项目」中搜索已有项目、新建项目或选「不在项目中工作」。Mac 上的 Codex 直接连接客户端已有的本地 App Server，Antigravity 直连官方 CLI，都无需辅助功能。每个对话保持一个会话，后续只发送新消息，重启后也能接上。需要时仍可选择在 Antigravity 客户端里新建。详见[各客户端的会话入口](docs/connections.md#新对话与客户端)。
 
@@ -194,7 +194,7 @@ App 会在回复完成、失败、团队做完或 Codex 等你审批时发系统
 npm ci && npm run build  # 首次运行先安装依赖并生成 dist/
 npm run test:migration  # 临时目录中记录旧命令调用次数并运行单元和界面测试
 npm test          # 单元测试覆盖权限边界、群聊与团队执行、用量去重和历史导入
-npm run test:ui   # 15 组 Playwright 界面脚本（需要 Chrome）
+npm run test:ui   # 16 组 Playwright 界面脚本（需要 Chrome）
 ```
 
 | 目录 | 内容 |

@@ -44,6 +44,7 @@ import {
   Clipboard,
   Model,
   kind,
+  manualMembers,
   shown,
   directIds,
 } from './common'
@@ -323,7 +324,8 @@ function App() {
         // A state poll can observe the in-flight lock. Refresh after errors
         // too, without replaying the send or resetting the composer.
         if (ref.current === roomId) {
-          const code = r?.continuation?.channel === 'appServer' ? 'appServer' : err.windowCode
+          const code = params.channel === 'sidecar' ? 'sidecar'
+            : r?.continuation?.channel === 'appServer' ? 'appServer' : err.windowCode
           err.shown = !!code || inspecting
           setWindowStatus(err.shown ? { ...round, code, message: err.message } : null)
         }
@@ -340,7 +342,7 @@ function App() {
       if (params.archives) for (const repo of v.repos) localStorage.setItem('archives:' + repo, 'yes')
     }
     if (op === 'handoff' || op === 'undoHandoff') rememberAccess(v.id, '')
-    if (op === 'create' || op === 'importHistory' || (op === 'gemini' && params.action === 'connect')) {
+    if (['create', 'importHistory', 'saveTransfer'].includes(op) || (op === 'gemini' && params.action === 'connect')) {
       show(null)
       select(v.id)
     }
@@ -383,7 +385,7 @@ function App() {
       ? { id: 'me', name: '你' }
       : m === 'claude-history'
         ? { id: m, name: r?.origin?.client === 'cli' ? 'Claude Code' : 'Claude Desktop', historyOnly: true }
-        : data.agents.find((a) => a.id === m) || { id: m, name: m }
+        : data.agents.find((a) => a.id === m) || manualMembers.get(m) || { id: m, name: m }
   const open = (type, item) => {
     if (type === 'basic') {
       show(null)
@@ -470,6 +472,7 @@ function App() {
       toast('')
       const result = await run('original', {
         id: r.id, command: 'send', through: r.origin.through,
+        ...(r.continuation.channel === 'sidecar' && { channel: 'sidecar' }),
         expectedMember: options.expectedMember ?? r.members[0], body, quotes: options.quotes,
       })
       if (!result.echoed && r.continuation.channel !== 'appServer')
@@ -669,6 +672,11 @@ function App() {
                       </small>
                     </Button>
                   )}
+                {data.macWindowChecks && (
+                  <Button icon={ArrowLeftRight} onClick={() => open('transfer')}>
+                    手动接续
+                  </Button>
+                )}
               </section>
               {section(
                 '群聊',
@@ -921,7 +929,7 @@ function App() {
                     serviceUnconfirmed={!data.checking && agent('codex').shared && agent('codex').observed}
                     canInspect={data.macWindowChecks}
                     status={windowStatus?.id === r.id && windowStatus.through === r.origin.through ? windowStatus : null}
-                    settings={() => open('settings')} />
+                    settings={() => open('settings', r.continuation?.channel === 'sidecar' ? 'sidecar' : undefined)} />
                 )}
                 <Timeline
                   key={id}
@@ -960,7 +968,8 @@ function App() {
                     hidden:
                       !!modal || !!retryAccess || (narrow() && (showRight || !!pane)) || (short() && left),
                     canPost: r.state !== 'closed' && !r.readOnly,
-                    canQuick: !r.continuation?.busy && !r.active && r.state === 'open' && !r.readOnly && !r.requestAccess && !r.group,
+                    canQuick: !r.continuation?.busy && !r.active && r.state === 'open' && !r.readOnly && !r.requestAccess && !r.group &&
+                      !(native && r.continuation.channel === 'sidecar' && follow?.current?.pending),
                     who: meeting ? '会议' : agent(r.members[0]).name,
                   }}
                 />
@@ -994,7 +1003,19 @@ function App() {
                     <Button onClick={() => act('stop')}>取消</Button>
                   </div>
                 )}
-                {r.state === 'closed' ? (
+                {r.state === 'closed' && r.transfer ? (
+                  <div className="notice">
+                    {agent(r.members[0]).name} · 手动录入
+                    {data.macWindowChecks && (
+                      <Button
+                        icon={ArrowLeftRight}
+                        onClick={() => open('transfer', { client: r.transfer, room: r.id, through: r.messages.at(-1)?.seq })}
+                      >
+                        继续手动接续
+                      </Button>
+                    )}
+                  </div>
+                ) : r.state === 'closed' ? (
                   <div className="notice">
                     {r.summarizing ? '正在整理纪要…' : r.group ? '群聊已结束' : '会议已结束'}
                     <Button icon={FileText} onClick={details}>
@@ -1033,6 +1054,7 @@ function App() {
                     <Composer
                       key={id + (meeting ? '' : r.members[0])}
                       draftKey={id}
+                      originalPending={!!follow?.current?.pending}
                       {...{ send, toast, r, agent, act, data, quotes, updateQuotes, memoryOpen }}
                       editQuote={(q) => quoteController.current?.edit(q)}
                       project={projectName}

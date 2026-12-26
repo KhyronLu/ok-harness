@@ -1,0 +1,97 @@
+dialog:has(.transfer-form) {
+  width: min(560px, 94vw);
+}
+.transfer-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 13px;
+  padding: 18px 22px 0;
+  font-size: 14px;
+}
+.transfer-source,
+.transfer-actions,
+.transfer-form footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.transfer-source select {
+  flex: 1 1 130px;
+  font-weight: 500;
+}
+.transfer-source .avatar {
+  width: 36px;
+  height: 36px;
+  background: var(--soft);
+  color: var(--text);
+}
+.transfer-source select:disabled {
+  opacity: 1;
+  color: var(--text);
+  cursor: default;
+}
+.transfer-form label > span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-weight: 550;
+}
+.transfer-form label small {
+  font-variant-numeric: tabular-nums;
+}
+.transfer-form p {
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.transfer-form p[role='alert'] {
+  color: var(--red);
+}
+.transfer-form .transfer-actions,
+.transfer-form .transfer-actions + small {
+  margin-top: -4px;
+}
+.transfer-form textarea {
+  min-height: 72px;
+  max-height: 42dvh;
+  line-height: 1.55;
+}
+.transfer-form footer {
+  position: sticky;
+  bottom: 0;
+  padding: 14px 0 18px;
+  justify-content: flex-end;
+  background: var(--popup);
+  border-top: 1px solid var(--line);
+}
+.transfer-form footer small {
+  flex: 1 1 200px;
+}
+.transfer-form footer button {
+  min-width: 100px;
+}
+@media (max-width: 460px) {
+  .transfer-form {
+    gap: 11px;
+    padding: 14px 14px 0;
+  }
+  .transfer-form button {
+    gap: 6px;
+    padding: 8px;
+  }
+  .transfer-source select {
+    flex-basis: 92px;
+  }
+  .transfer-actions button {
+    flex: 1 0 auto;
+  }
+  .transfer-form footer small {
+    flex-basis: 140px;
+  }
+}
+@media (max-height: 520px) {
+  .transfer-form footer {
+    position: static;
+  }
+}

@@ -62,6 +62,7 @@ const errors = [],
   local = []
 let localPhase = false
 const geminiCalls = []
+const sidecarCalls = [], agyWindowSends = []
 const app = web(s, resolve('dist'), {
   gemini: geminiDesktop(s, async (req) => {
     if (req.action === 'availability') return { state: 'running' }
@@ -83,6 +84,14 @@ const app = web(s, resolve('dist'), {
   readActivity: async () => ({ steps: [] }),
   readHistory: async () => turn,
   continuation: {
+    sidecar: {
+      async send(db, uuid, text) {
+        assert.equal(db, s)
+        sidecarCalls.push({ uuid, text })
+        if (sidecarCalls.length === 1) throw Object.assign(Error('测试 Sidecar 未连接'), { status: 409 })
+        alt.messages.push({ author: 'me', body: text })
+      },
+    },
     control: async ({ command, choice, agent, title, text }) => {
       if (command === 'inspectWindow') {
         assert.equal(text, undefined)
@@ -91,6 +100,7 @@ const app = web(s, resolve('dist'), {
         return 'ready'
       }
       if (agent === 'antigravity') {
+        agyWindowSends.push(text)
         assert.equal(command, 'send')
         assert.equal(text, '保留未发送的内容')
         fail('draft', '原窗口还有草稿')
@@ -215,6 +225,40 @@ try {
     await status.filter({ hasText: '已匹配原窗口' }).waitFor()
   }
   assert.equal(await draft.inputValue(), '保留未发送的内容')
+  await click('Sidecar')
+  await button('设置 Sidecar').waitFor()
+  assert.equal(await button('Sidecar').getAttribute('aria-pressed'), 'true')
+  assert.equal(await button('检查原窗口').count(), 0)
+  assert.equal(await page.locator('.model-trigger, .box input[type=file]').count(), 0)
+  await page.setViewportSize({ width: 390, height: 820 })
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await shot('follow-sidecar-mobile')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  assert.equal(await draft.inputValue(), '保留未发送的内容')
+  const submitting = page.waitForRequest((req) => req.url().endsWith('/api/original'))
+  await draft.press('Enter')
+  assert.equal((await submitting).postDataJSON().channel, 'sidecar')
+  await status.filter({ hasText: '测试 Sidecar 未连接' }).waitFor()
+  assert.equal(await draft.inputValue(), '保留未发送的内容')
+  assert.deepEqual(sidecarCalls, [{ uuid: alt.native.uuid, text: '保留未发送的内容' }])
+  await draft.fill('通过 Sidecar 继续')
+  await draft.press('Enter')
+  await output.getByText('通过 Sidecar 继续').waitFor()
+  await status.filter({ hasText: '原会话正在回复' }).waitFor()
+  await draft.fill('等待期间的新草稿')
+  assert(await page.locator('.box .send').isDisabled())
+  assert.equal(await button('停止原任务').count(), 0)
+  await draft.press('Enter')
+  alt.messages.push({ author: 'antigravity', body: '已通过 Sidecar 收到。' })
+  await output.getByText('已通过 Sidecar 收到。').waitFor()
+  await page.locator('.box .send:enabled').waitFor()
+  assert.equal(sidecarCalls.length, 2)
+  assert.deepEqual(sidecarCalls[1], { uuid: alt.native.uuid, text: '通过 Sidecar 继续' })
+  assert.deepEqual(agyWindowSends, ['保留未发送的内容'])
+  await click('原窗口')
+  await page.locator('.model-trigger').waitFor()
+  assert.equal(await draft.inputValue(), '等待期间的新草稿')
+  assert.equal(await button('原窗口').getAttribute('aria-pressed'), 'true')
   await click(turn.title)
   await output.getByText('两份草稿均已保留。').waitFor()
   assert.equal(await button('原会话').getAttribute('aria-pressed'), 'true')

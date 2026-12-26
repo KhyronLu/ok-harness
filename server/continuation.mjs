@@ -168,7 +168,7 @@ export async function resumeCLI(
   }
 }
 
-export function continuations(s, engine, follow, busy, { control = bridge, resume = resumeCLI, shared } = {}) {
+export function continuations(s, engine, follow, busy, { control = bridge, resume = resumeCLI, shared, sidecar } = {}) {
   function validateChoice(agent, model, effort, forWindow = false) {
     const selected = engine.select([agent], { [agent]: model }, forWindow)[agent]
     check(selected && selected === model, '请选择可用的模型')
@@ -185,17 +185,20 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
     )
     const linked = !detached && !r.handoff && !o.archived && !!project?.path && !project.offline
     const followable = linked && !!o.id && !!follow && sources.includes(o.source)
-    const channel = ['claude', 'dsh'].includes(o.source) || o.client === 'cli'
+    const desktopAgy = o.source === 'antigravity' && o.client !== 'cli'
+    const channel = desktopAgy && r.useSidecar ? 'sidecar'
+      : ['claude', 'dsh'].includes(o.source) || o.client === 'cli'
         ? 'cli'
         : shared && o.source === 'codex' ? 'appServer' : 'window'
     const available = followable && r.members[0] === (o.source === 'claude' ? 'claude-history' : o.source)
     const mode = available && !r.independent ? 'original' : 'independent'
-    const tunable = ['codex', 'antigravity', 'claude'].includes(o.source)
+    const tunable = channel !== 'sidecar' && ['codex', 'antigravity', 'claude'].includes(o.source)
     return {
       mode,
       available,
       followable,
       channel,
+      sidecarAvailable: desktopAgy && (!!sidecar || !!r.useSidecar),
       canInterrupt: channel === 'appServer' && shared.owns(o.id),
       codex: channel === 'appServer' && mode === 'original' ? shared.status?.(o.id, project.path) : undefined,
       tunable,
@@ -222,6 +225,15 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       )
       check(['original', 'independent'].includes(a.mode))
       check(!info.codex || a.mode === 'original', '请先等待当前 Codex 任务完成或停止任务', 409)
+      if (a.sidecar !== undefined) {
+        check(info.sidecarAvailable && info.mode === 'original' && a.mode === 'original' &&
+          typeof a.sidecar === 'boolean' && (!a.sidecar || sidecar) && !a.inherit && a.model === undefined,
+          '当前会话无法切换 Sidecar', 409)
+        if (a.sidecar) {
+          r.useSidecar = true
+          delete r.nativeChoice
+        } else delete r.useSidecar
+      }
       if (a.inherit === true) {
         check(a.mode === 'original' && info.tunable && a.model === undefined)
         delete r.nativeChoice
@@ -252,7 +264,8 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       '原会话只接收文字和引用',
     )
     const receipt = 'original-action:' + hash(JSON.stringify([id, a.key]))
-    const intent = hash(JSON.stringify([command, a.body, a.quotes, a.through, a.expectedMember]))
+    const intent = hash(JSON.stringify([command, a.body, a.quotes, a.through, a.expectedMember,
+      ...(a.channel === 'sidecar' ? ['sidecar'] : [])]))
     const old = s.get(receipt)
     if (old) {
       check(old.intent === intent && old.result, '已提交过该操作，请先核对原会话', 409)
@@ -275,6 +288,11 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
     }
     const r = current()
     const originalChannel = describe(r).channel
+    const useSidecar = originalChannel === 'sidecar'
+    check(useSidecar === (a.channel === 'sidecar'), '原会话发送方式已变化，请核对后再试', 409)
+    if (useSidecar)
+      check(sidecar && command === 'send' && !a.model && !a.effort && !r.nativeChoice,
+        'Sidecar 仅支持发送文字和引用，请在客户端切换模型或停止任务', 409)
     const inspecting = command === 'inspectWindow'
     if (inspecting)
       check(originalChannel === 'window' && !a.body && !a.quotes?.length && process.platform === 'darwin',
@@ -303,9 +321,9 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
       const origin = mirror(s, project, id)
       check(origin.id === r.origin.id && snap.through === a.through, '原项目或会话已变化，请刷新', 409)
       check(describe(now).channel === originalChannel, '原会话的发送方式已变，请核对后重新操作', 409)
-      if (window)
+      if (window || useSidecar)
         check(snap.native?.client !== 'cli' && snap.native?.app !== 'antigravity-cli', '请刷新 CLI 会话', 409)
-      const dest = window && target(s, now, snap)
+      const dest = (window || useSidecar) && target(s, now, snap)
       if (dest && origin.source === 'codex' && command !== 'stop' && uuid.test(origin.id))
         dest.threadId = origin.id
       // A check carries no prompt or model, navigates nowhere and never reserves a send receipt.
@@ -315,11 +333,14 @@ export function continuations(s, engine, follow, busy, { control = bridge, resum
         return { id, outcome }
       }
       if (command === 'stop') check((window || originalChannel === 'appServer') && snap.pending, '当前没有可以停止的原会话任务', 409)
-      if (originalChannel === 'cli') check(!snap.pending, '原会话仍在运行，请等本轮结束', 409)
+      if (originalChannel === 'cli' || useSidecar) check(!snap.pending, '原会话仍在运行，请等本轮结束', 409)
       const at = Date.now()
       s.set(receipt, { at, intent })
       let outcome
-      if (originalChannel === 'appServer') {
+      if (useSidecar) {
+        await sidecar.send(s, dest.uuid, text)
+        outcome = 'sent'
+      } else if (originalChannel === 'appServer') {
         const choice = command === 'send' && describe(now).choice
         if (choice) validateChoice('codex', choice.model, choice.effort, true)
         const sent = await shared.submit({ threadId: origin.id, native: snap.native, cwd, text, choice, command })

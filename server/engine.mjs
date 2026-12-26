@@ -861,6 +861,7 @@ export function engine(
       }
       if (type === 'branch') {
         check(local, '请在本机分叉对话', 403)
+        check(!r.transfer, '手动接续记录不能直接分叉')
         check(
           !r.sideOf && (r.group || r.kind === 'chat') &&
             r.members.every((id) => id === 'claude-history' || (id !== geminiId && !isDesktop(id) && !external(id))),

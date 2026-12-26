@@ -126,8 +126,10 @@ export function Composer({
   editQuote,
   updateQuotes,
   team,
+  originalPending,
 }) {
   const original = r?.continuation?.mode === 'original' && r.continuation.followable
+  const sidecar = original && r.continuation.channel === 'sidecar'
   const initial = drafts.get(draftKey)
   const remembered = () => {
     const choice = preferences.get(r?.id)
@@ -150,7 +152,7 @@ export function Composer({
     input = useRef(),
     reading = useRef(false)
   const meeting = r?.kind === 'meeting',
-    replying = r?.active && (!meeting || r.group),
+    replying = !sidecar && r?.active && (!meeting || r.group),
     // While a team works, a message is a note for the members still to come.
     noting = r?.group && r.work?.state === 'running',
     // Set while the draft was started as a note. If the team stops before it
@@ -227,6 +229,7 @@ export function Composer({
     !(a?.id === 'claude-code' && a.disabled && !meeting) &&
     !(a?.linkedChat && (!data.local || r.active || r.queue.length || r.checkingDesktop)) &&
     !r?.continuation?.busy &&
+    !(sidecar && (originalPending || r.active || r.queue.length)) &&
     (original ? !r.continuation.needsCode : !a?.historyOnly) &&
     (!!text.trim() || !!files.length || quotes.some((q) => q.comment))
   useEffect(() => {
@@ -310,6 +313,8 @@ export function Composer({
           placeholder={
             a?.linkedChat
               ? data.local ? '发送到 Gemini 当前对话…' : '请在 Mac 上继续对话'
+              : sidecar
+              ? originalPending ? '原会话正在回复，可先写草稿…' : '通过 Sidecar 发送文字和引用到原会话…'
               : original
               ? r.continuation.needsCode ? '请先启用 Claude Code，或选择独立续写' : '发送到原会话…'
               : team
@@ -462,7 +467,8 @@ export function Composer({
           {a?.linkedChat && r && data.local && (
             <GeminiModel room={r} act={act} lock={lock} disabled={busy || !!r.active || !!r.queue.length} />
           )}
-          {!a?.linkedChat && !team && (!meeting || (r.group && data.local)) && (
+          {sidecar && <small className="cut model-name">Sidecar · 由客户端选择模型</small>}
+          {!sidecar && !a?.linkedChat && !team && (!meeting || (r.group && data.local)) && (
             <ModelTools
               {...tune}
               native={original && r.continuation}
