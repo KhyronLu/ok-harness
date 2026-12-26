@@ -11,20 +11,20 @@ import { importHistory, rememberLocal } from '../server/projects.mjs'
 import { historyFollower } from '../server/follow.mjs'
 import { subscription } from '../server/phone-push.mjs'
 
-async function scenario(t, relay = false) {
+async function scenario(t, relay = false, shared) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'okh-scope-')))
   const s = database(join(root, 'state')),
     project = await rememberLocal(s, root)
   const uuid = uid()
-  const source = 'antigravity'
+  const source = shared ? 'codex' : 'antigravity'
   const record = {
     title: '本地任务',
     agent: source,
-    native: { app: source, uuid },
+    native: shared ? { client: 'vscode', turn: uid(), running: true } : { app: source, uuid },
     messages: [{ author: 'me', body: '任务起点' }],
     activity: { steps: [{ index: 1, type: 'note', text: '确认输入' }] },
   }
-  const { id } = await importHistory(s, project, source, hash('agy:antigravity:' + uuid), async () => record)
+  const { id } = await importHistory(s, project, source, shared ? uuid : hash('agy:antigravity:' + uuid), async () => record)
   const engine = { project: () => project, activities: new Map(), partials: new Map() }
   let stamp = Date.now(),
     cookie = ''
@@ -43,6 +43,7 @@ async function scenario(t, relay = false) {
       interfaces: () => [{ address: '127.0.0.1', mask: '255.255.255.255' }],
       port: 0,
       domain: 'test.example.org',
+      shared,
       control: async (input) => {
         calls.push(input)
         return input.command === 'stop' ? 'stopped' : 'sent'
@@ -222,13 +223,83 @@ test('paired phones can follow team task progress and receive state revisions', 
 })
 
 test('native CLI histories can be viewed on the phone without granting command access', async (t) => {
-  const { s, id, pair, send, calls } = await scenario(t)
+  const { s, id, pair, send, calls, admin } = await scenario(t)
   const room = s.room(id)
   room.origin.client = 'cli'
   s.save(room)
+  assert.match((await admin('status')).reason, /命令行/)
   await pair(true)
   const state = await send('read', { id })
   assert.equal(state.messages.length, 1)
   assert.equal((await send('send', { id, key: uid(), token: state.token, text: 'test' })).status, 403)
+  assert.deepEqual(calls, [])
+})
+
+test('phone settings explain unavailable routes locally and hide internal failures', async (t) => {
+  const { s, id, engine, admin } = await scenario(t)
+  const room = s.room(id)
+  room.nativeChoice = { model: 'demo' }
+  s.save(room)
+  const choice = await admin('status')
+  assert.equal(choice.room.viewOnly, true)
+  assert.match(choice.reason, /模型/)
+  room.independent = true
+  s.save(room)
+  assert.match((await admin('status')).reason, /独立续写/)
+  room.origin.archived = true
+  s.save(room)
+  assert.match((await admin('status')).reason, /归档/)
+  engine.project = () => ({ offline: true })
+  assert.match((await admin('status')).reason, /项目未连接/)
+  engine.project = () => { throw Object.assign(Error('private error'), { status: 409 }) }
+  assert.doesNotMatch((await admin('status')).reason, /private/)
+})
+
+test('mobile Codex waits for the answer and can only stop the matching Harness turn', async (t) => {
+  let owned = false
+  const sent = []
+  const shared = {
+    canInterrupt: (thread, turn, cwd) =>
+      owned && thread === uuid && turn === record.native.turn && cwd === engine.project().path,
+    submit: async (params) => {
+      sent.push(params)
+      return { outcome: params.command === 'stop' ? 'stopped' : 'sent' }
+    },
+  }
+  const { id, uuid, record, engine, admin, pair, send, calls, advance } = await scenario(t, true, shared)
+  await pair(false)
+  owned = true
+  const readOnly = await send('read', { id })
+  assert.equal(readOnly.canStop, undefined)
+  assert.equal((await send('stop', { id, key: uid(), token: readOnly.token })).status, 403)
+  const device = (await admin('status')).devices[0].id
+  await admin('share', { device, write: true })
+  const active = await send('read', { id })
+  assert.equal(active.status, 'running')
+  assert.equal(active.canStop, true)
+  for (const value of [uuid, record.native.turn, engine.project().path]) assert(!JSON.stringify(active).includes(value))
+  const request = { id, key: uid(), token: active.token }
+  assert.equal((await send('send', { ...request, text: 'wait' })).status, 409)
+  owned = false
+  const stale = await send('read', { id, rev: active.rev })
+  assert.equal(stale.canStop, false)
+  assert.equal((await send('stop', request)).status, 409)
+  assert.equal((await send('stop', { ...request, token: stale.token })).status, 409)
+  assert.equal(sent.length, 0)
+  owned = true
+  const renewed = await send('read', { id, rev: stale.rev })
+  assert.equal(renewed.canStop, true)
+  assert.equal((await send('stop', { ...request, token: renewed.token })).outcome, 'stopped')
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].phone, true)
+  assert.equal(sent[0].command, 'stop')
+  assert.equal((await send('read', { id })).status, 'stopped')
+  // The next turn can be visible to Codex before another message arrives.
+  owned = false
+  record.native.turn = uid()
+  advance(1600)
+  const next = await send('read', { id })
+  assert.equal(next.status, 'running')
+  assert.equal(next.canStop, false)
   assert.deepEqual(calls, [])
 })

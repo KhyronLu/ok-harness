@@ -353,6 +353,10 @@ test('monitoring, discovery and Codex approvals deny remote clients even with a 
   const approval = { key: randomUUID(), turnId: randomUUID(), detail: 'private-command' }
   let probes = 0
   const app = web(s, resolve('dist'), {
+    permissions: async () => {
+      probes++
+      return {}
+    },
     load: async () => ({ agents: [], projects: [] }),
     readSnapshot: async () => assert.fail('No native call needed'),
     shared: {
@@ -408,6 +412,7 @@ test('monitoring, discovery and Codex approvals deny remote clients even with a 
   }
   assert.equal((await post('usageQuotas')).status, 401)
   assert.equal((await post('projectSync')).status, 401)
+  assert.equal((await post('windowPermissions')).status, 401)
   const auth = await post('pair', true, '', { token: ticket(s) })
   assert.equal(auth.status, 200)
   const desktop = await post('pair', false, '', { token: ticket(s) })
@@ -417,6 +422,7 @@ test('monitoring, discovery and Codex approvals deny remote clients even with a 
   assert(local.body.rooms.find((room) => room.id === id).awaitingApproval)
   const remote = await post('state', true, auth.cookie, { id })
   assert.equal(remote.status, 200)
+  assert.equal(remote.body.canCheckPermissions, false)
   assert.equal(remote.body.selected.continuation, undefined)
   assert(!remote.body.rooms.find((room) => room.id === id).awaitingApproval)
   assert(!JSON.stringify(remote.body).includes(approval.key))
@@ -429,6 +435,8 @@ test('monitoring, discovery and Codex approvals deny remote clients even with a 
     'projectDirectory',
     'importHistory',
     'projectThreads',
+    'windowPermissions',
+    'windowAccess',
     'gemini',
     'officialLogin',
     'original',

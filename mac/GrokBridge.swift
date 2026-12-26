@@ -49,13 +49,26 @@ func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
 let request = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? Object ?? [:]
 let action = request["action"] as? String ?? "probe"
 let bundle = "com.anysphere.sand"
+// Check the specific client where macOS offers per-app grants.
+func windowAccess(_ prompt: Bool = false) -> Bool {
+    var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt]
+    #if compiler(>=6.4.4)
+    if #available(macOS 27.3, *) {
+        options[kAXTrustedCheckOptionTargetBundleIdentifier as String] = bundle
+    }
+    #endif
+    return AXIsProcessTrustedWithOptions(options as CFDictionary)
+}
+if action == "permissionStatus" {
+    emit(["trusted": windowAccess()])
+    exit(0)
+}
 guard NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil else { fail("missing") }
 guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first else { fail("closed") }
 if action == "access" {
-    let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-    if !AXIsProcessTrustedWithOptions(options) { fail("access") }
+    if !windowAccess(true) { fail("access") }
 }
-guard AXIsProcessTrusted() else { fail("access") }
+guard windowAccess() else { fail("access") }
 let root = AXUIElementCreateApplication(app.processIdentifier)
 AXUIElementSetMessagingTimeout(root, 2)
 _ = AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)

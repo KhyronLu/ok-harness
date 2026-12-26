@@ -8,6 +8,21 @@ typealias Element = AXUIElement
 let input = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [String:Any] ?? [:]
 let command = input["command"] as? String ?? ""
 let codex = input["agent"] as? String == "codex"
+let bundle = codex ? "com.openai.codex" : "com.google.antigravity"
+// Check the specific client where macOS offers per-app grants.
+func windowAccess(_ prompt: Bool = false) -> Bool {
+    var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt]
+    #if compiler(>=6.4.4)
+    if #available(macOS 27.3, *) {
+        options[kAXTrustedCheckOptionTargetBundleIdentifier as String] = bundle
+    }
+    #endif
+    return AXIsProcessTrustedWithOptions(options as CFDictionary)
+}
+if command == "permissionStatus" {
+    print(windowAccess() ? "{\"trusted\":true}" : "{\"trusted\":false}")
+    exit(0)
+}
 let title = input["title"] as? String ?? ""
 let anchors = input["anchors"] as? [String] ?? []
 let uuid = input["uuid"] as? String ?? ""
@@ -153,11 +168,9 @@ func find(_ el:Element,_ role:String,_ depth:Int=64) -> [Element] {
     return result
 }
 if command == "access" {
-    let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String:true] as CFDictionary
-    finish(AXIsProcessTrustedWithOptions(opts) ? "ready":"access")
+    finish(windowAccess(true) ? "ready":"access")
 }
-guard AXIsProcessTrusted() else {finish("access")}
-let bundle = codex ? "com.openai.codex" : "com.google.antigravity"
+guard windowAccess() else {finish("access")}
 if command == "new", NSRunningApplication.runningApplications(withBundleIdentifier:bundle).isEmpty,
    let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundle),
    installed.deletingLastPathComponent().path == "/Applications" {

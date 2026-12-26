@@ -134,7 +134,8 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
     ask('')
     // A lost reply can arrive after the turn has already advanced. Retry
     // the original receipt so the server cannot post the same message twice.
-    if (!pending.current || pending.current.op !== op || (op === 'send' && pending.current.text !== draft))
+    if (!pending.current || pending.current.op !== op ||
+        (op === 'send' ? pending.current.text !== draft : pending.current.token !== token))
       pending.current = { op, text: op === 'send' ? draft : '', key: newKey(), token }
     try {
       const result = await phone(op, { id, ...pending.current })
@@ -154,7 +155,12 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
     }
   }
   const running = state?.status === 'running'
-  const native = entry.route === 'native'
+  const native = state?.route === 'native'
+  const waiting = running && state.directCodex
+  const canStop = running && state.write && (!state.directCodex || state.canStop)
+  useEffect(() => {
+    if (confirm && (!canStop || state.token !== confirm)) ask('')
+  }, [confirm, canStop, state?.token])
   const disabled = busy || !!offline || !state
   return (
     <div className="ph-thread">
@@ -253,7 +259,7 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
             {error}
           </p>
         )}
-      {state?.write ? (
+        {state?.write ? (
           <>
             <div className="ph-editor">
               <textarea
@@ -263,17 +269,19 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
                 rows="2"
                 maxLength={6000}
                 aria-label="消息"
-                placeholder={running ? '补充指令…' : '发送消息…'}
+                placeholder={waiting ? '先写下一条消息…' : running ? '补充指令…' : '发送消息…'}
               />
               <div className="ph-actions">
                 <small>
-                  {native
-                    ? '原对话 · ' + provider(entry.member)
-                    : running
-                      ? '补充将在下一轮发送'
-                      : '当前 Harness 对话'}
+                  {waiting
+                    ? '本轮回复结束后可发送'
+                    : native
+                      ? '原对话 · ' + provider(state.member)
+                      : running
+                        ? '补充将在下一轮发送'
+                        : '当前 Harness 对话'}
                 </small>
-                {running && (
+                {canStop && (
                   <Button
                     className="ph-stop"
                     icon={Square}
@@ -287,8 +295,8 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
                 <Button
                   className="ph-send"
                   icon={ArrowUp}
-                  title={running ? '补充指令' : '发送'}
-                  disabled={disabled || !draft.trim()}
+                  title={running && !waiting ? '补充指令' : '发送'}
+                  disabled={disabled || waiting || !draft.trim()}
                   onClick={() => act('send', state.token)}
                 />
               </div>
@@ -304,7 +312,7 @@ function Session({ entry, back, authLost, bell, alerts, notice }) {
             <p>将停止「{entry.topic}」正在执行的这一轮。已完成的修改会保留。</p>
             <Button
               className="ph-stop"
-              disabled={disabled || state.token !== confirm}
+              disabled={disabled || !canStop || state.token !== confirm}
               onClick={() => act('stop', confirm)}
             >
               确认停止

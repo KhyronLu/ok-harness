@@ -5,6 +5,13 @@ import { bridge, target } from './phone-bridge.mjs'
 import { phoneListener } from './phone-listener.mjs'
 import { push, pushKey, subscription } from './phone-push.mjs'
 
+const scopeReason = {
+  select: '请先打开 Codex 或 Antigravity 单聊，或已关联项目的群聊',
+  offline: '项目未连接，请先在 Mac 上检查项目目录',
+  archived: '归档对话无法实时跟随，请先在原客户端取消归档',
+  independent: '已选择独立续写，请先在 Mac 发出第一条消息或切回原会话',
+}
+
 export function phones(
   s,
   dist,
@@ -48,12 +55,9 @@ export function phones(
         r.members.length === 1 &&
         ['codex', 'antigravity'].includes(member),
       team = r.kind === 'meeting' && r.group && !r.sideOf && r.members.length >= 2
-    check(
-      direct || team,
-      '请先选择 Codex 或 Antigravity 单聊，或已关联项目的群聊',
-    )
+    check(direct || team, scopeReason.select)
     const project = e.project(r.project)
-    check(!r.project || (project?.path && !project.offline), '项目未连接', 409)
+    check(!r.project || (project?.path && !project.offline), scopeReason.offline, 409)
     const original =
       direct &&
       r.origin?.source === member &&
@@ -61,8 +65,8 @@ export function phones(
       r.origin.through === last.get(id)?.seq &&
       !r.active &&
       !r.queue.length
-    check(!original || !r.origin.archived, '归档对话无法实时跟随')
-    check(!original || !r.independent, '已选择独立续写，请先在 Mac 发出第一条消息或切回原会话')
+    check(!original || !r.origin.archived, scopeReason.archived)
+    check(!original || !r.independent, scopeReason.independent)
     const directCodex = !!(shared && original && member === 'codex' && r.origin.client !== 'cli')
     const viewOnly = original && (r.origin.client === 'cli' || !!r.nativeChoice)
     // Lock each grant to the reviewed route. A desktop handoff or local
@@ -129,21 +133,27 @@ export function phones(
       team: teamView(r),
     }
   }
-  async function snapshot(g) {
+  async function snapshot(g, force = false) {
     valid(g)
     const project = e.project(s.room(g.id).project)
     if (project) await verifyProject(s, project)
     let snap
     if (g.route === 'native') {
       check(follow, '自动同步未就绪', 503)
-      snap = await follow(project, g.id, undefined, true)
+      snap = await follow(project, g.id, undefined, true, force)
     }
     valid(g)
     const r = s.room(g.id),
       end = last.get(g.id)
-    const interrupted = snap && (snap.native?.ended || (stopped.has(g.id) && stopped.get(g.id) === end?.seq))
+    const turn = g.directCodex ? snap.native?.turn : end?.seq
+    const interrupted = snap && (snap.native?.ended || (stopped.has(g.id) && stopped.get(g.id) === turn))
     const active = snap ? !!snap.pending && !interrupted : !!(r.active || r.queue.length)
-    const token = hash(JSON.stringify([g.signature, active, r.turn, r.state, end?.seq, snap?.native?.turn]))
+    // The live connection can close while the same turn is still running.
+    // A paired phone only needs the decision, never the desktop identifiers.
+    const canStop = g.directCodex && g.write
+      ? !!(active && shared.canInterrupt(r.origin.id, snap.native?.turn, project?.path))
+      : undefined
+    const token = hash(JSON.stringify([g.signature, active, r.turn, r.state, end?.seq, snap?.native?.turn, canStop]))
     const activeMember = r.active || r.queue?.[0] || r.work?.lead || g.member
     const activity =
       snap?.trailing || (snap ? snap.activity : active ? e.activities.get(g.id)?.members?.[activeMember] : null)
@@ -168,7 +178,7 @@ export function phones(
             : end?.author === g.member
               ? 'done'
               : 'idle'
-    return { r, snap, end, token, status, active, activity, partial, team }
+    return { r, snap, end, token, status, active, canStop, activity, partial, team }
   }
   function rows(r, before) {
     const ids = s.db
@@ -221,7 +231,7 @@ export function phones(
       return rows(s.room(g.id), a.before)
     }
     if (op === 'read') {
-      const { r, snap, token, status, activity, partial, end, team } = await snapshot(g)
+      const { r, snap, token, status, canStop, activity, partial, end, team } = await snapshot(g)
       auth()
       const rev = hash(
         JSON.stringify([
@@ -237,7 +247,7 @@ export function phones(
       )
       if (a.rev === rev) return { unchanged: true }
       const seq = end?.seq || 0
-      return { ...view(g), rev, token, status, seq, activity, partial, ...(a.seq === seq ? {} : rows(r)) }
+      return { ...view(g), rev, token, status, canStop, seq, activity, partial, ...(a.seq === seq ? {} : rows(r)) }
     }
     check(['send', 'stop'].includes(op) && g.write, '这台手机仅可查看', 403)
     const request = line(a.key, 80)
@@ -254,9 +264,13 @@ export function phones(
     busy.add(g.id)
     if (g.route === 'native') busy.add('native')
     try {
-      const { r, snap, token, active } = await snapshot(g)
+      const { r, snap, token, active, canStop } = await snapshot(g, true)
       check(auth().write && a.token === token, '对话已更新，请确认后再操作', 409)
       if (op === 'stop') check(active, '该任务已结束', 409)
+      if (g.directCodex) {
+        if (op === 'stop') check(canStop, '只能停止由本机 Harness 发起的当前任务', 409)
+        else check(!active, '请等 Codex 本轮回复结束后再发送', 409)
+      }
       s.set(receipt, { intent, at: now() })
       let result
       if (g.route === 'native') {
@@ -267,7 +281,7 @@ export function phones(
               phone: true, threadId: origin.id, native: snap.native, cwd: e.project(r.project).path, command: op, text: body,
             })).outcome
           : await control({ ...target(s, r, snap), command: op, text: body })
-        if (outcome === 'stopped') stopped.set(g.id, origin.through)
+        if (outcome === 'stopped') stopped.set(g.id, g.directCodex ? snap.native.turn : origin.through)
         result = { outcome }
       } else {
         check(g.route === 'harness' && r.state === 'open', '请在 Mac 处理当前状态', 409)
@@ -397,8 +411,12 @@ export function phones(
     let room, reason
     try {
       room = view(scope(id))
-    } catch {
-      reason = '请先打开 Codex 或 Antigravity 单聊，或已关联项目的群聊'
+      if (room.viewOnly)
+        reason = s.room(id).origin.client === 'cli'
+          ? '命令行原会话在手机上仅可查看，请在 Mac 上续写。'
+          : '已指定原会话模型，手机仅可查看。要从手机发言，请先在 Mac 上选择「跟随原端模型」。'
+    } catch (err) {
+      reason = Object.values(scopeReason).includes(err.message) ? err.message : scopeReason.select
     }
     return {
       ...listener.options(),

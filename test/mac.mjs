@@ -9,6 +9,7 @@ import { database, hash, uid } from '../server/store.mjs'
 import { importHistory, rememberLocal } from '../server/projects.mjs'
 import { web, ticket } from '../server/web.mjs'
 import { cleanEnv } from '../server/runtime.mjs'
+import { windowPermissions } from '../server/window-access.mjs'
 if (process.platform !== 'darwin') {
   console.log('Requires macOS and WebKit')
   process.exit(0)
@@ -57,6 +58,10 @@ const fixture = createServer((req, res) => {
 })
 const listen = (server) => new Promise((ok) => server.listen(0, '127.0.0.1', ok))
 try {
+  // Test the installed SDK and the actual helper request formats without
+  // opening the clients or depending on the developer's grants.
+  const access = await windowPermissions()
+  for (const name of ['antigravity', 'gemini', 'grok']) assert.equal(typeof access[name], 'boolean', name)
   const matcher = join(folder, 'ModelLabelTest')
   await run('swiftc', ['-D', 'OKH_MODEL_LABEL_TEST', 'mac/PhoneBridge.swift', '-o', matcher])
   const inspect = (params) => execFileSync(matcher, { input: JSON.stringify(params), encoding: 'utf8' })

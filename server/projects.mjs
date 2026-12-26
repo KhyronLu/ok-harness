@@ -294,6 +294,9 @@ export async function importHistory(s, project, source, id, read, archived = fal
   check(record.messages.length, '没有可保存的消息', 404)
   return s.tx(() => {
     const old = find()
+    // Capture the destination before the old mirror becomes a detached copy.
+    const independent = preserve ? !!old?.independent :
+      direct && !windows && source === 'antigravity' && record.client !== 'cli'
     if (preserve) {
       check(
         !archived &&
@@ -329,9 +332,7 @@ export async function importHistory(s, project, source, id, read, archived = fal
       limited: !!record.limited,
       updated: record.updated,
     }
-    // This original can only be reached by operating the client's window.
-    // Continue in our own session unless the user picks the original.
-    if (direct && !windows && source === 'antigravity' && record.client !== 'cli') r.independent = true
+    if (independent) r.independent = true
     if (record.messages[0]?.at) r.created = record.messages[0].at
     for (const m of record.messages) r.delivered = s.append(r.id, m.author, m.body, [], m.at).seq
     r.origin.through = r.delivered || 0

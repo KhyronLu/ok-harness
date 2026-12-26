@@ -26,9 +26,45 @@ const positions = new Map()
 // still being opened.
 let wanted = null
 const waiting = new Set()
-export function reveal(room, seq) {
-  wanted = { room, seq }
+export function reveal(room, seq, words) {
+  wanted = { room, seq, words }
   for (const look of waiting) look()
+}
+
+// Find the first occurrence of each search term in the rendered body. Using
+// ranges keeps Markdown, copied text and the reader's own selection intact.
+function passages(target, words) {
+  const body = target.querySelector(':scope > .rich')
+  if (!words?.length || !body) return []
+  const patterns = words.map((word) => new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu'))
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+  const hits = []
+  let remaining = patterns.length
+  for (let node; (node = walker.nextNode());) {
+    for (const [i, pattern] of patterns.entries()) {
+      if (hits[i]) continue
+      const match = pattern.exec(node.data)
+      if (!match) continue
+      const range = document.createRange()
+      range.setStart(node, match.index)
+      range.setEnd(node, match.index + match[0].length)
+      hits[i] = range
+      remaining--
+    }
+    if (!remaining) break
+  }
+  return hits.filter(Boolean)
+}
+
+function centerHit(el, hit) {
+  const box = hit.getBoundingClientRect()
+  const view = el.getBoundingClientRect()
+  el.scrollTop += box.top - view.top + (box.height - view.height) / 2
+  const scroller = hit.startContainer.parentElement.closest('pre, .table-scroll')
+  if (!scroller) return
+  const area = scroller.getBoundingClientRect()
+  if (box.left < area.left || box.right > area.right)
+    scroller.scrollLeft += box.left - area.left + (box.width - area.width) / 2
 }
 
 function HistoryReference({ item }) {
@@ -180,7 +216,7 @@ const Message = React.memo(function Message({
   )
 }, alike)
 
-export function Timeline({ r, live, agent, agents, act, picking, jump, saveMemory, quoteReview, branch, local }) {
+export function Timeline({ r, loadingMore, live, agent, agents, act, picking, jump, saveMemory, quoteReview, branch, local }) {
   const canReview = local && r.kind === 'chat' && !r.group && !r.sideOf && r.state !== 'closed'
   const reviewBusy =
     !!r.active || !!r.queue?.length || !!r.continuation?.codex || r.reviews?.some((v) => v.state === 'running')
@@ -252,24 +288,40 @@ export function Timeline({ r, live, agent, agents, act, picking, jump, saveMemor
     waiting.add(look)
     return () => void waiting.delete(look)
   }, [])
+  const flash = useRef()
+  const clearFlash = () => {
+    clearTimeout(flash.current)
+    CSS.highlights?.delete('harness-search')
+  }
+  useLayoutEffect(() => clearFlash, [])
   useLayoutEffect(() => {
     const el = ref.current
     const held = anchor.current
     anchor.current = null
     const index = wanted?.room === r.id ? r.messages.findIndex((m) => m.seq === wanted.seq) : -1
-    if (index >= 0) {
+    // A hit at the end of an intermediate batch would look like the end of
+    // the conversation, causing the next batch to scroll it out of view.
+    if (index >= 0 && !(loadingMore && index >= total - page / 2)) {
       if (pending || index < start || index >= end) return move(around(index, total))
       const target = el.querySelector('[data-quote-source="' + wanted.seq + '"]')
+      const hits = passages(target, wanted.words)
       wanted = null
-      target.scrollIntoView({ block: 'center', behavior: 'instant' })
-      target.animate([{ background: 'var(--tint)' }, { background: 'transparent' }], { duration: 1500 })
+      clearFlash()
+      if (hits.length) centerHit(el, hits[0])
+      else target.scrollIntoView({ block: target.offsetHeight > el.clientHeight ? 'start' : 'center', behavior: 'instant' })
+      if (hits.length && window.Highlight && CSS.highlights) {
+        CSS.highlights.set('harness-search', new Highlight(...hits))
+        flash.current = setTimeout(clearFlash, 3500)
+      } else {
+        target.animate([{ background: 'var(--tint)' }, { background: 'transparent' }], { duration: 1500 })
+      }
     } else if (held?.node.isConnected) {
       el.scrollTop += held.node.getBoundingClientRect().top - held.top
     } else {
       el.scrollTop = positions.get(r.id)?.top ?? el.scrollHeight
     }
     remember()
-  }, [asked, range, total, r.partial, r.summary, r.active, live?.version])
+  }, [asked, range, total, loadingMore, r.partial, r.summary, r.active, live?.version])
   useLayoutEffect(() => {
     const el = ref.current
     const observer = new ResizeObserver(() => {

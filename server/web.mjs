@@ -28,6 +28,7 @@ import { storageIssue, check, line, hash, uid, secret, stateOf } from './store.m
 import { canCoordinate, engine } from './engine.mjs'
 import { base, inventory as loadLocal } from './inventory.mjs'
 import { probeDesktop, desktopAgent, openDesktop, isDesktop } from './grok.mjs'
+import { windowPermissions } from './window-access.mjs'
 import { geminiDesktop, geminiId } from './gemini.mjs'
 import { officialLogin } from './official-login.mjs'
 import {
@@ -75,6 +76,7 @@ export function web(
     ask,
     shutdown,
     probe = !windows && load === loadLocal ? probeDesktop : async () => null,
+    permissions = process.platform === 'darwin' && load === loadLocal ? windowPermissions : null,
     sendDesktop,
     gemini = process.platform === 'darwin' && load === loadLocal ? geminiDesktop(s) : null,
     accounts = load === loadLocal ? officialLogin() : null,
@@ -125,6 +127,7 @@ export function web(
   const others = (rows) => rows.filter((row) => !ownSession(s, row.source, row.id))
   const discovery = projectDiscovery(s, () => inv, scanHistory, undefined, others)
   let projectRevision = 0
+  let checkingPermissions
   // Sidebar searches may expand every project at once. Bound simultaneous
   // CLI processes and database reads across all windows.
   const waiting = []
@@ -528,6 +531,12 @@ export function web(
     if (op === 'gemini') {
       check(local && gemini, 'Gemini 仅限本机 Mac', 403)
       return exclusive('gemini', () => gemini.connect(a))
+    }
+    if (op === 'windowPermissions') {
+      check(local && process.platform === 'darwin' && permissions, '仅限本机 Mac', 403)
+      // Several settings windows can open together during a cold Swift launch.
+      checkingPermissions ??= permissions().finally(() => { checkingPermissions = null })
+      return checkingPermissions
     }
     if (op === 'windowAccess') {
       check(local && process.platform === 'darwin', '仅限本机 Mac', 403)
@@ -1012,6 +1021,7 @@ export function web(
         relayOnline,
         revision: selected?.messages.length === 2000 ? null : revision,
         macWindowChecks: local && process.platform === 'darwin',
+        canCheckPermissions: local && process.platform === 'darwin' && !!permissions,
         local,
         projects: inv.projects.map((p) =>
           process.platform === 'darwin' && protectedProject(p.path) ? { ...p, deferGit: true } : p,

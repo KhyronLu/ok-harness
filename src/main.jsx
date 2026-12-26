@@ -351,8 +351,8 @@ function App() {
   const act = (...args) => run(...args).catch((err) => { if (!err.shown) toast(err.message) })
   const r = data?.selected?.id === id ? data.selected : null
   useMatchingPage(data)
-  const openMessage = (room, seq) => {
-    reveal(room, seq)
+  const openMessage = (room, seq, words) => {
+    reveal(room, seq, words)
     if (room !== id) select(room)
   }
   const follow = useHistoryFollow(auth === 'yes' && !data?.loading ? r : null)
@@ -819,7 +819,7 @@ function App() {
                         change={chooseProject}
                         create={() => show({ type: 'projectAdd', fromPicker: true })}
                       />
-                      {!team && <Connection agent={selected} client={useDesktop} pending={clientStart.pending}
+                      {!team && <Connection data={data} agent={selected} client={useDesktop} pending={clientStart.pending}
                         setClient={(on) => setRoute({ ...route, [who]: on })} />}
                       {team && (
                         <Button className="meetlink" onClick={() => open('group')}>
@@ -918,12 +918,14 @@ function App() {
                   </div>
                 ) : r.origin && (
                   <Continuation room={r} label={originLabel} {...{ follow, act, toast }}
+                    serviceUnconfirmed={!data.checking && agent('codex').shared && agent('codex').observed}
                     canInspect={data.macWindowChecks}
                     status={windowStatus?.id === r.id && windowStatus.through === r.origin.through ? windowStatus : null}
                     settings={() => open('settings')} />
                 )}
                 <Timeline
                   key={id}
+                  loadingMore={data.revision === null}
                   live={follow?.current}
                   {...{ r, agent, act, jump }}
                   local={data.local}

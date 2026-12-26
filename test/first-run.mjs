@@ -15,10 +15,16 @@ let desktop = null
 let authenticated = false
 let authRequests = 0
 let loginChecks = 0
+let accessChecks = 0
+let grants = { antigravity: false, gemini: false, grok: false }
 const grokActions = []
 const tools = new Set(),
   sent = []
 const app = web(store, resolve('dist'), {
+  permissions: async () => {
+    accessChecks++
+    return grants
+  },
   gemini: { availability: async () => 'missing' },
   accounts: {
     list: async () => {
@@ -73,11 +79,35 @@ try {
   assert.equal(await p.getByText('前往 Google 下载').getAttribute('href'), 'https://gemini.google/mac')
   await p.keyboard.press('Escape')
   if (process.platform !== 'win32') assert.equal(loginChecks, 0)
+  assert.equal(accessChecks, 0)
   await click('管理连接')
   await p.getByText('OAuth 登录', { exact: true }).waitFor()
   assert(!authenticated)
   await p.getByRole('button', { name: '使用 Google 登录' }).waitFor()
   assert.equal(loginChecks, 1)
+  const panel = p.getByRole('region', { name: '辅助功能权限' })
+  if (process.platform === 'darwin') {
+    const status = panel.getByRole('status')
+    await panel.getByText('未允许', { exact: true }).waitFor()
+    assert.match(await panel.innerText(), /独立续写/)
+    assert.match(await panel.innerText(), /本地 App Server/)
+    assert.equal(await panel.getByText('打开辅助功能设置').count(), 1)
+    if (process.env.OKH_SHOTS)
+      await panel.screenshot({ path: join(process.env.OKH_SHOTS, 'window-grants.png') })
+    grants = { antigravity: true, gemini: false, grok: null }
+    await click('重新检查')
+    await panel.getByText('未能确认', { exact: true }).waitFor()
+    assert.equal(await status.innerText(), '权限不一致')
+    assert.match(await panel.locator('.row').filter({ hasText: 'Antigravity' }).innerText(), /已允许/)
+    assert.match(await panel.locator('.row').filter({ hasText: 'Gemini' }).innerText(), /未允许/)
+    grants = { antigravity: true, gemini: true, grok: true }
+    await click('重新检查')
+    await panel.getByText('已允许', { exact: true }).waitFor()
+    assert.equal(await panel.getByText('打开辅助功能设置').count(), 0)
+    assert.equal(accessChecks, 3)
+    assert(!grokActions.includes('access'))
+    assert.deepEqual(sent, [])
+  } else assert.equal(await panel.count(), 0)
   await click('使用 Google 登录')
   await p.locator('.desktop-connection .row').filter({ hasText: 'Antigravity CLI' }).getByText('已登录').waitFor()
   assert(authenticated)

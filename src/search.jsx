@@ -44,7 +44,7 @@ export function MessageResults({ query, agent, open }) {
       {found?.error && <small role="alert">{found.error}</small>}
       {found && !found.error && !found.items.length && <small>聊天内容里没有找到。还没打开过的客户端历史不在搜索范围内。</small>}
       {found?.items.map((m, i) => (
-        <Button key={m.seq} className="message-result" title={m.topic} onClick={() => open(m.room, m.seq)}>
+        <Button key={m.seq} className="message-result" title={m.topic} onClick={() => open(m.room, m.seq, found.words)}>
           <span className="cut">
             <b>{m.topic}</b>
             {m.hits > 3 && found.items.findIndex((x) => x.room === m.room) === i && <small> · 共 {m.hits} 处</small>}

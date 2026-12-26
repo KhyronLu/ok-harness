@@ -276,4 +276,4 @@ export function Project({ data, value, change }) {
 export const directIds = ['codex', 'antigravity', 'dsh', 'workbuddy', 'claude-code']
 export const shown = (a) => !a.disabled && !a.linkedChat
 export const kind = (a) =>
-  a?.desktop ? '本机直连' : a?.persona ? '本地 Bot' : a?.external ? '外部成员' : 'Agent'
+  a?.desktop ? '原窗口' : a?.persona ? '本地 Bot' : a?.external ? '外部成员' : 'Agent'

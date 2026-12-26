@@ -3,7 +3,7 @@ import { api } from './common'
 
 export const canStart = (a) => a.client || (!a.disabled && !a.linkedChat)
 
-export function Connection({ agent, client, setClient, pending }) {
+export function Connection({ agent, client, setClient, pending, data }) {
   if (agent.client)
     return (
       <>
@@ -15,10 +15,12 @@ export function Connection({ agent, client, setClient, pending }) {
         >
           {!agent.clientOnly && <option value="local">在 Harness 中对话 · 直连</option>}
           <option value="client">
-            在 {agent.name} 客户端新建{agent.shared ? '' : ' · 需要辅助功能'}
+            在 {agent.name} 客户端新建{agent.shared ? '' : data.macWindowChecks ? ' · 需要辅助功能' : ' · 原窗口'}
           </option>
         </select>
-        {client && agent.shared && !pending && <small>使用 Codex 项目默认权限</small>}
+        {client && agent.shared && !pending && (
+          <small>{!data.checking && agent.observed ? '未获取模型，请检查 Codex 本地服务' : '使用 Codex 项目默认权限'}</small>
+        )}
         {pending && <small role="status">{pending}</small>}
       </>
     )

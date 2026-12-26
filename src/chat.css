@@ -1049,6 +1049,15 @@ dialog:has(.file-preview) h2 {
   border-radius: 12px;
   padding: 12px;
 }
+.window-access .row {
+  flex-wrap: wrap;
+}
+.window-access .row > :last-child {
+  margin-left: auto;
+}
+.window-access > small {
+  line-height: 1.55;
+}
 .client-connection .check {
   margin-bottom: 5px;
 }

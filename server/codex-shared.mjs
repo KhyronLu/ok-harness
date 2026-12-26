@@ -183,6 +183,10 @@ export function sharedCodex(connect = connectCodex) {
   }
   const list = () => read(models)
   const limits = () => read((call) => call('account/rateLimits/read', {}))
+  function canInterrupt(threadId, turnId, cwd) {
+    const entry = active.get(threadId)
+    return !!entry && entry.turnId === turnId && entry.cwd === cwd && !entry.client.closed
+  }
   async function submit({ threadId, native, cwd, text, choice, onCreated, command = 'send', phone = false }) {
     const existing = !!threadId
     check(
@@ -193,12 +197,8 @@ export function sharedCodex(connect = connectCodex) {
       409,
     )
     if (command === 'stop') {
+      check(canInterrupt(threadId, native.turn, cwd), '只能停止由本机 Harness 发起的当前任务', 409)
       const entry = active.get(threadId)
-      check(
-        entry && entry.turnId === native.turn && entry.cwd === cwd,
-        '只能停止由本机 Harness 发起的当前任务',
-        409,
-      )
       await entry.client.call('turn/interrupt', { threadId, turnId: entry.turnId })
       return { outcome: 'stopped' }
     }
@@ -416,6 +416,7 @@ export function sharedCodex(connect = connectCodex) {
   return {
     list,
     limits,
+    canInterrupt,
     submit,
     preview,
     status,

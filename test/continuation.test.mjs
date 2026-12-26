@@ -331,6 +331,22 @@ test('explicit CLI model and effort reach the pinned native session only', async
   assert.equal(args[2][1][args[2][1].indexOf('--model') + 1], 'gemini-4-neon-medium')
 })
 
+test('replacing a diverged mirror keeps its destination even when the old copy becomes independent', async (t) => {
+  for (const source of ['antigravity', 'codex']) {
+    for (const mode of ['independent', 'original']) {
+      const { s, id, project, choose, request, messages, describe, sent } = await fixture(t, source)
+      choose({ ...request(), mode })
+      const { id: thread, through } = s.room(id).origin
+      messages[1].body = '原端调整过的回答'
+      const fresh = await importHistory(s, project, source, thread,
+        async () => ({ agent: source, title: '同步完成', messages }), false, null, { id, through })
+      assert.equal(describe(s.room(fresh.id)).mode, mode)
+      assert.equal(describe(s.room(id)).mode, 'independent')
+      assert.deepEqual(sent, [])
+    }
+  }
+})
+
 test('resolving a diverged mirror preserves the previous version and rejects stale recovery', async (t) => {
   const { id, s, messages, project, follow, request } = await fixture(t)
   const { id: thread } = s.room(id).origin

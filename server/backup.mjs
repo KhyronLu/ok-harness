@@ -6,7 +6,7 @@ import { backup, DatabaseSync } from 'node:sqlite'
 import { chmod, mkdir, readdir, rename, rm, stat, statfs } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { check, storageIssue, uid } from './store.mjs'
+import { backupRecord, check, storageIssue, uid } from './store.mjs'
 import { newer } from './service.mjs'
 import pkg from '../package.json' with { type: 'json' }
 
@@ -41,6 +41,13 @@ const matches = (db, info) => {
 }
 const invalid = '这份备份没有通过检查，现在的内容没有改动'
 
+// Update preferences share a record with automatic check times. Only the
+// user's choices matter for a backup.
+function updatePreferences(s) {
+  const release = s.get('release')
+  return release?.off || release?.skipped ? JSON.stringify([!!release.off, release.skipped]) : ''
+}
+
 export function backups(s, { now = Date.now, free = async (dir) => { const v = await statfs(dir); return v.bavail * v.bsize } } = {}) {
   const dir = join(s.folder, 'backups')
   let running, timer
@@ -49,22 +56,16 @@ export function backups(s, { now = Date.now, free = async (dir) => { const v = a
     running = fn().finally(() => (running = null))
     return running
   }
-  // Changes when conversations, members or tasks do, not with every request.
-  const mark = () => {
-    const m = s.db.prepare('SELECT count(*) AS n, max(seq) AS last FROM msgs').get()
-    const r = s.db
-      .prepare(
-        "SELECT count(*) AS n, sum(length(v)) AS size FROM records WHERE k GLOB 'room:*' OR k GLOB 'trash:*' OR k GLOB 'persona:*' OR k GLOB 'routine:*' OR k GLOB 'task:*' OR k GLOB 'registered:*'",
-      )
-      .get()
-    return [m.n, m.last, r.n, r.size].join(':')
-  }
   async function make(kind, restoring) {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     const size = (await stat(join(s.folder, 'data.sqlite'))).size
     check((await free(dir)) > size + spare, '磁盘空间不足，没有备份', 507)
     const at = now()
-    const state = mark()
+    // Install a fresh marker before copying. A write made while SQLite is
+    // copying removes it, so that change can't be mistaken for a saved one.
+    // Only a successful copy publishes the matching token in backup-last.
+    const state = s.set('backup-clean', uid())
+    const prefs = updatePreferences(s)
     const temp = join(dir, '.' + uid() + '.tmp')
     try {
       await backup(s.db, temp, { rate: 500 })
@@ -89,8 +90,11 @@ export function backups(s, { now = Date.now, free = async (dir) => { const v = a
       check(Number.isSafeInteger(next), '备份文件名有冲突，请稍后重试', 409)
       const file = stem + (next > 1 ? '-' + next : '') + '.sqlite'
       await rename(temp, join(dir, file))
-      s.set('backup-last', { at, day: kind === 'daily' ? day(at) : s.get('backup-last')?.day, state })
+      s.set('backup-last', { at, day: kind === 'daily' ? day(at) : s.get('backup-last')?.day, state, prefs })
       await tidy([file, restoring])
+      // A manual copy can also resolve an automatic failure. Otherwise the
+      // matching clean marker would leave the warning visible indefinitely.
+      if (s.get('backup-issue')) s.set('backup-issue', null)
       return { file, ...info }
     } finally {
       for (const end of ['', '-journal', '-wal', '-shm']) await rm(temp + end, { force: true })
@@ -181,12 +185,19 @@ export function backups(s, { now = Date.now, free = async (dir) => { const v = a
     return info
   }
   async function daily() {
-    if (running || !s.db.prepare('SELECT 1 FROM msgs LIMIT 1').get()) return
-    const last = s.get('backup-last')
-    if (last?.day === day(now()) || (last && last.state === mark())) return
+    if (running) return
     try {
+      const last = s.get('backup-last')
+      if (last?.day === day(now())) return
+      const prefs = updatePreferences(s)
+      if (last && last.prefs === prefs && last.state === s.get('backup-clean')) return
+      if (
+        !last &&
+        !prefs &&
+        !s.db.prepare('SELECT 1 FROM msgs LIMIT 1').get() &&
+        !s.db.prepare(`SELECT 1 FROM records WHERE ${backupRecord('k')} LIMIT 1`).get()
+      ) return
       await one(() => make('daily'))
-      if (s.get('backup-issue')) s.set('backup-issue', null)
     } catch (err) {
       try {
         s.set('backup-issue', { at: now(), message: err.status ? err.message : storageIssue(err) || '自动备份没有成功' })

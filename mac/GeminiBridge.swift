@@ -48,6 +48,20 @@ let args =
     (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? JSON ?? [:]
 let action = args["action"] as? String ?? "inspect"
 let bundle = "com.google.GeminiMacOS"
+// Check the specific client where macOS offers per-app grants.
+func windowAccess(_ prompt: Bool = false) -> Bool {
+    var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt]
+    #if compiler(>=6.4.4)
+    if #available(macOS 27.3, *) {
+        options[kAXTrustedCheckOptionTargetBundleIdentifier as String] = bundle
+    }
+    #endif
+    return AXIsProcessTrustedWithOptions(options as CFDictionary)
+}
+if action == "permissionStatus" {
+    emit(["trusted": windowAccess()])
+    exit(0)
+}
 if action == "availability" {
     // Installation discovery must never read chat content or request AX access.
     let present = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) != nil
@@ -68,7 +82,7 @@ guard
     let code, SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess,
     let requirement, SecCodeCheckValidity(code, [], requirement) == errSecSuccess
 else { fail("identity") }
-guard AXIsProcessTrusted() else { fail("access") }
+guard windowAccess() else { fail("access") }
 let root = AXUIElementCreateApplication(app.processIdentifier)
 AXUIElementSetMessagingTimeout(root, 1)
 func window() -> AX {

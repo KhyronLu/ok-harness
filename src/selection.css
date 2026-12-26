@@ -10,6 +10,10 @@
   background-color: light-dark(#d7eaff, #254568);
   color: var(--ink);
 }
+::highlight(harness-search) {
+  background-color: #ffe087;
+  color: #2c2106;
+}
 .selection-float {
   position: fixed;
   z-index: 30;

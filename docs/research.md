@@ -38,3 +38,9 @@ Claude Code 由用户自己安装和授权，调用方式见[官方 CLI 参考](
 2026-12-19 UTC 核对。Codex 通过独立的 App Server 读取当前项目的会话摘要和最近一轮公开事件。只对客户端返回的对应记录检查文件变化，不恢复原线程。Antigravity 按工作区核验本地索引和可见日志。两者均在本机窗口按需轮询，过程详情不写入问答或用量事件。
 
 模型菜单和成员头像使用 [Lobe Icons](https://github.com/lobehub/lobe-icons) 1.107.0 的静态 SVG。[来源和许可](../vendor/agent-icons/README.md) 与图标一起保留，应用无需访问外部图标服务。
+
+## 0.8.5 窗口权限与接入方式
+
+2026-12-25（洛杉矶）核对。[Zed 的外部 Agent](https://zed.dev/docs/ai/external-agents) 通过 [ACP](https://agentclientprotocol.com/protocol/initialization) 协商能力。对照 [Zed 适配层](https://github.com/zed-industries/zed/blob/main/crates/agent_servers/src/acp.rs) 和 [Codex App Server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md) 后，Harness 继续区分接口能力、模型发现、窗口权限和本轮控制权。手机对 Codex 的停止按钮和实际调用都校验连接、线程、目录和轮次。没有新增依赖或复制上游代码。
+
+本机 SDK 的 AXUIElement.h 说明 macOS 27.3 支持按目标应用检查授权。此版发行包在支持的系统上分别检查三个目标，较早系统使用进程级检查。所有检查均由对应组件执行，系统允许的具体操作以执行时为准。检查结果不写入数据库。

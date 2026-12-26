@@ -29,6 +29,28 @@ export function line(v, max = 200) {
   )
   return v.trim()
 }
+// A backup puts a clean marker in records. Only the first relevant write
+// after that needs to remove it. TEMP triggers cover this connection (web or
+// relay), roll back with the write and never enter the database schema.
+export const backupRecord = (k) => [
+  ...['room', 'trash', 'persona', 'routine', 'task', 'registered', 'reviews', 'detail', 'files', 'blob', 'text', 'undo']
+    .map((prefix) => `${k} GLOB '${prefix}:*'`),
+  `${k} IN ('notify','limit','usage-settings','usage-prices','data-stamp')`,
+].join(' OR ')
+const trackChanges = [
+  ['msgs', 'insert'],
+  ['msgs', 'update'],
+  ['msgs', 'delete'],
+  // set() uses INSERT OR REPLACE. Compare before replacing an identical value.
+  ['records', 'insert', `(${backupRecord('NEW.k')}) AND NOT EXISTS (SELECT 1 FROM records WHERE k=NEW.k AND v=NEW.v)`],
+  ['records', 'update', `(OLD.k IS NOT NEW.k OR OLD.v IS NOT NEW.v) AND (${backupRecord('NEW.k')} OR ${backupRecord('OLD.k')})`],
+  ['records', 'delete', backupRecord('OLD.k')],
+].map(([table, op, when]) =>
+  `CREATE TEMP TRIGGER backup_${table}_${op} BEFORE ${op} ON main.${table}
+   WHEN EXISTS (SELECT 1 FROM records WHERE k='backup-clean') ${when ? 'AND (' + when + ')' : ''}
+   BEGIN DELETE FROM records WHERE k='backup-clean'; END;`,
+).join('\n')
+
 export function database(folder = home) {
   mkdirSync(folder, { recursive: true, mode: 0o700 })
   const db = new DatabaseSync(join(folder, 'data.sqlite'))
@@ -38,9 +60,13 @@ export function database(folder = home) {
  CREATE INDEX IF NOT EXISTS timeline on msgs(room,seq);
  CREATE TABLE IF NOT EXISTS usage_events(seq INTEGER PRIMARY KEY,at INTEGER NOT NULL,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS receipts(actor text,op text,key text,v text,primary key(actor,op,key));`)
+  db.exec(trackChanges)
+  // Reuse the two hottest writes, including their compiled trigger programs.
+  const put = db.prepare('INSERT OR REPLACE INTO records VALUES (?,?)')
+  const addMessage = db.prepare('INSERT INTO msgs(room,author,body,at,mentions) VALUES (?,?,?,?,?)')
   const get = (k) => JSON.parse(db.prepare('SELECT v FROM records WHERE k=?').get(k)?.v ?? 'null')
   const set = (k, v) => {
-    db.prepare('INSERT OR REPLACE INTO records VALUES (?,?)').run(k, JSON.stringify(v))
+    put.run(k, JSON.stringify(v))
     return v
   }
   const list = (prefix) =>
@@ -156,9 +182,7 @@ export function database(folder = home) {
     return m
   }
   const append = (roomId, author, body, mentions, at = Date.now()) => {
-    const seq = db
-      .prepare('INSERT INTO msgs(room,author,body,at,mentions) VALUES (?,?,?,?,?)')
-      .run(roomId, author, body, at, JSON.stringify(mentions)).lastInsertRowid
+    const seq = addMessage.run(roomId, author, body, at, JSON.stringify(mentions)).lastInsertRowid
     return { seq, author, body, at, mentions }
   }
   const task = (id) => {

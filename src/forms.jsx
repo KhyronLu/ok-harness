@@ -31,6 +31,7 @@ import {
 } from './common'
 import { BackupSettings } from './library'
 import { SystemSettings } from './system'
+import { WindowAccess } from './window-access'
 import { UpdateSettings } from './status'
 import { clearDrafts } from './drafts'
 export function Forms({
@@ -660,7 +661,7 @@ export function Forms({
                 {signingIn && <small>如果没有弹出浏览器，请检查官方客户端。登录后可以再次检查状态。</small>}
                 {data.gemini && (
                   <div className="row">
-                    <span>Gemini</span>
+                    <span>Gemini · 原窗口</span>
                     <small>{{ running: '运行中', closed: '已安装', missing: '未安装' }[data.geminiState] || '待检测'}</small>
                     <Button disabled={!!busy} onClick={() => show({ type: 'gemini' })}>
                       {data.geminiState === 'missing' ? '安装说明' : '连接对话'}
@@ -669,6 +670,7 @@ export function Forms({
                 )}
               </div>
             )}
+            {data.canCheckPermissions && <WindowAccess openSettings={() => invoke('windowAccess')} />}
             <label>
               外观
               <div className="row">
@@ -741,7 +743,7 @@ export function Forms({
             {data.local && (
               <div className="client-connection">
                 <b>{data.windows ? 'Codex 和 Antigravity 原窗口' : 'Codex 和 Antigravity 桌面客户端'}</b>
-                <small>打开并登录桌面客户端后点「刷新」。{!data.windows && 'Codex 使用已有的本地 App Server，在 Harness 中和 Antigravity 对话使用官方 CLI，都无需辅助功能。只有选择发到 Antigravity 客户端时，才需要'}保持目标对话可见、输入框空白，选好模型和推理强度后可先点「应用到原窗口」。无法核对时会停止，不会改用 CLI 发送。</small>
+                <small>打开并登录桌面客户端后点「刷新」。{!data.windows && 'Codex 通过本地服务连接。'}使用原窗口时，保持目标对话可见、输入框空白，选好模型和推理强度后可先点「应用到原窗口」。无法核对时会停止，不会改用 CLI 发送。</small>
               </div>
             )}
             {data.local && (
@@ -808,7 +810,7 @@ export function Forms({
             {data.desktop && (
               <div className="desktop-connection grok-connection">
                 <div className="row">
-                  <b>Grok Bot · 本机直连</b>
+                  <b>Grok Bot · 原窗口</b>
                   <Button disabled={busy} icon={RefreshCw} onClick={() => invoke('desktop')}>
                     重新检测
                   </Button>
@@ -898,7 +900,9 @@ export function Forms({
                     {a.id === 'grok' ? ' · MCP' : ''}
                   </span>
                   <small>
-                    {a.client ? (a.shared ? '桌面客户端 · 本地服务' : '桌面客户端 · 原窗口') : a.disabled
+                    {a.client ? (a.shared
+                      ? data.checking ? '本地服务 · 检测中' : a.observed ? '本地服务 · 未获取模型' : '本地服务 · 已获取模型'
+                      : '桌面客户端 · 原窗口') : a.disabled
                       ? a.installed === false
                         ? '未找到 CLI'
                         : '未接入'

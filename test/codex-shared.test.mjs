@@ -61,6 +61,10 @@ test('existing connection resumes by id, checks the last turn and applies model 
   assert(!('approvalPolicy' in calls[3].params))
   assert.equal(result.turnId, turnId)
   assert(service.owns(threadId))
+  assert(service.canInterrupt(threadId, turnId, cwd))
+  assert(!service.canInterrupt(threadId, native.turn, cwd))
+  assert(!service.canInterrupt(threadId, turnId, '/other'))
+  assert(!service.canInterrupt(uid(), turnId, cwd))
   const p = { threadId, turnId, itemId: 'visible' }
   client.onEvent('item/started', { ...p, item: { type: 'agentMessage', id: p.itemId } })
   for (const extra of [{ threadId: uid() }, { turnId: uid() }, { itemId: 'other' }])
@@ -83,6 +87,7 @@ test('existing connection resumes by id, checks the last turn and applies model 
   assert.deepEqual(calls.at(-1), { method: 'turn/interrupt', params: { threadId, turnId } })
   client.onEvent('turn/completed', { threadId, turn: { id: turnId } })
   assert(!service.owns(threadId))
+  assert(!service.canInterrupt(threadId, turnId, cwd))
 })
 
 test('new threads bind the server-assigned id before submitting any text', async () => {
@@ -218,6 +223,10 @@ test('mobile requests keep read-only and cannot surface or grant desktop approva
   assert.equal(client.onRequest, undefined)
   assert.equal(service.status(threadId, cwd), undefined)
   assert.throws(() => service.decide(threadId, cwd, { allow: true }), /没有待处理/)
+  assert(service.canInterrupt(threadId, turnId, cwd))
+  client.closed = true
+  assert(!service.canInterrupt(threadId, turnId, cwd))
+  await assert.rejects(service.submit({ ...input, command: 'stop', native: { ...native, turn: turnId } }), /只能停止/)
   client.close()
 })
 

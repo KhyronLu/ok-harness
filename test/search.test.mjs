@@ -51,6 +51,23 @@ test('one long conversation cannot fill the results, and side chats and deleted 
   assert(items[0].text.length < 130)
 })
 
+test('only visible messages count toward per-room hits and the result limit', (t) => {
+  const { s, chat } = store(t)
+  const main = chat('导入记录', 'needle in first message')
+  for (let i = 0; i < 4; i++)
+    s.post(s.room(main.id), 'me', '# Files mentioned by the user:\n\n## note: /needle/note.md\n\n## My request:\n只看正文')
+  const last = s.post(s.room(main.id), 'me', 'needle in latest message')
+  s.save({ ...s.room(main.id), origin: { source: 'codex', through: last.seq } })
+  const { items } = searchMessages(s, 'needle')
+  assert.deepEqual(items.map((m) => [m.text, m.hits]), [
+    ['needle in latest message', 2],
+    ['needle in first message', 2],
+  ])
+  const side = chat('侧聊', 'needle in side', 'another needle in side')
+  s.save({ ...s.room(side.id), sideOf: main.id })
+  assert.deepEqual(searchMessages(s, 'needle', 1).items, items.slice(0, 1))
+})
+
 test('a newer version is announced once a day at most, can be skipped and turned off', async (t) => {
   const { s } = store(t)
   const calls = []
